@@ -299,6 +299,17 @@ internal sealed class Bridge
             }
             case "launch.server":
             {
+                if (Bool(a, "vanilla"))
+                {
+                    // plain DayZ: no mods at all, to check the server itself works
+                    var plain = RequireServer();
+                    if (ServerProcesses(plain).Count > 0) throw new InvalidOperationException("Your DayZ Server is already running. Stop it first.");
+                    _server = Process.Start(new ProcessStartInfo(Path.Combine(plain, "DayZServer_x64.exe"), Launcher.ServerArgs(Array.Empty<string>(), Array.Empty<string>()))
+                    {
+                        WorkingDirectory = plain, UseShellExecute = true,
+                    });
+                    return new[] { "Started DayZ Server with no mods. It takes a minute or two to load; its window shows when it's ready." };
+                }
                 var mod = ModArg(a);
                 var server = RequireServer();
                 if (!Directory.Exists(Path.Combine(server, "@" + mod))) throw new InvalidOperationException("Install the mod on the server first.");
@@ -460,6 +471,16 @@ internal sealed class Bridge
             }
             case "launch.game":
             {
+                if (Bool(a, "vanilla"))
+                {
+                    var dir = _settings.DayZDir;
+                    if (!SteamLocator.IsGameDir(dir)) throw new InvalidOperationException("Set your DayZ game folder first.");
+                    Process.Start(new ProcessStartInfo(Path.Combine(dir!, "DayZ_x64.exe"), Launcher.GameArgs(Array.Empty<string>()))
+                    {
+                        WorkingDirectory = dir, UseShellExecute = true,
+                    });
+                    return new[] { $"Started DayZ with no mods. Steam must be running. It joins your local server on port {Launcher.Port}." };
+                }
                 var mod = ModArg(a);
                 var client = Bool(a, "client");
                 var testMenu = Bool(a, "test");

@@ -1517,6 +1517,10 @@
       </div>
       ${testMenuCard(r)}
       ${gameChangesCard()}
+      <div class="card"><h3>Plain DayZ (no mods)</h3>
+        <p class="hint">Check that your server and game work on their own: no mods and no Test menu. Do "Set the server up for local testing" below once first. Stop the server before going back to testing your mod.</p>
+        <div class="row"><button data-act="launch-server-plain" ${pth.server.ok ? '' : 'disabled'}>Start server with no mods</button><button data-act="stop-server" ${pth.server.ok ? '' : 'disabled'}>Stop server</button><button class="primary" data-act="launch-game-plain" ${pth.dayz.ok ? '' : 'disabled'}>Play with no mods</button></div>
+      </div>
       <div class="card"><h3>Step by step</h3>
         <ol class="steps">
           <li><div><b>Build it</b>${isBuilt ? ` <span class="okt">done at ${esc(built.at)}</span>` : ''}</div><button data-act="build" ${r.errors.length ? 'disabled' : ''}>${isBuilt ? 'Build again' : 'Build mod'}</button></li>
@@ -1939,6 +1943,8 @@
       const r = await act(() => call('app.associate'));
       if (r) { associated = r.associated; renderEditor(); toast('.dzmod files now open in DayZ Mod Maker'); }
     },
+    'launch-server-plain': async () => { await runStep('launch.server', { vanilla: true }); pollServer(); },
+    'launch-game-plain': () => runStep('launch.game', { vanilla: true }),
     'launch-game': () => { const md = moddedLaunch(gen()); runStep('launch.game', md ? md.game : testArgs(last)); },
     logs: () => readLogs(true),
     convert: async () => {
@@ -1957,7 +1963,7 @@
   };
   // actions that don't change the project
   const VIEW_ONLY = new Set(['go', 'sel-item', 'sel-ov', 'sel-rec', 'build', 'save', 'open-recent', 'forget', 'choose-output', 'open-build',
-    'open-file', 'sign', 'export-zip', 'choose-path', 'detect', 'install-server', 'install-game', 'prepare', 'launch-server', 'launch-game',
+    'open-file', 'sign', 'export-zip', 'choose-path', 'detect', 'install-server', 'install-game', 'prepare', 'launch-server', 'launch-game', 'launch-server-plain', 'launch-game-plain',
     'logs', 'convert', 'del-item', 'clear-obj', 'loot-server', 'loot-pick', 'loot-files', 'loot-page', 'loot-mul', 'loot-life', 'loot-off', 'loot-reset-all',
     'cfg-load', 'cfg-save', 'cfg-clear', 'stop-server', 'restore-server', 'quick', 'quick-join', 'quick-cancel', 'publish', 'associate',
     'clear-rm', 'map-tool', 'map-fit', 'map-go', 'map-show', 'map-del', 'map-pic', 'map-pic-del', 'mod-link', 'ws-find', 'show-file',
