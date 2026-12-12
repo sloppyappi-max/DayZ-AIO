@@ -317,9 +317,21 @@ public class LauncherAndLogsTests
         using var t = new TempDir();
         File.WriteAllText(System.IO.Path.Combine(t.Path, "serverDZ.cfg"), "verifySignatures = 2;\nBattlEye = 1;\n");
         Launcher.PrepareTestServer(t.Path);
-        Assert.Equal("verifySignatures = 0;\nBattlEye = 0;\n", File.ReadAllText(System.IO.Path.Combine(t.Path, "serverDZ.cfg")));
+        // BattlEye is left as it is: DayZ servers run it anyway, and Play starts the game with it
+        Assert.Equal("verifySignatures = 0;\nBattlEye = 1;\n", File.ReadAllText(System.IO.Path.Combine(t.Path, "serverDZ.cfg")));
         Assert.Single(Directory.GetFiles(t.Path, "serverDZ.cfg.bak-*"));
         Assert.Contains("already", Launcher.PrepareTestServer(t.Path)[0]);
+    }
+
+    [Fact]
+    public void ExplainsKnownKicks()
+    {
+        var log = " 9:43:02 Player Survivor kicked off by BattlEye: Game restart required\n 9:43:02 Player Survivor (1) kicked from server: 240 ( (Game restart required))\n";
+        var h = Logs.Hints(log);
+        Assert.Single(h);
+        Assert.Contains("started without BattlEye", h[0]);
+        Assert.Empty(Logs.Hints(" 9:41:32 BattlEye Server: Initialized (v1.220)\n"));
+        Assert.Equal(2, Logs.Problems(log, "MyMod").Count); // both kick lines are listed
     }
 
     [Fact]

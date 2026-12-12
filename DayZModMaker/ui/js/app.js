@@ -1358,6 +1358,7 @@
   function logsHtml() {
     const lg = (title, l) => !l ? `<h4>${title}</h4><p class="hint">No log found yet.</p>` :
       `<h4>${title} <small class="hint">${esc(fileName(l.file))} · ${esc(l.modified)}</small> <button class="small" data-act="open-file" data-v="${esc(l.file)}">Show file</button></h4>
+       ${(l.hints || []).map((h) => `<div class="msg w">${esc(h)}</div>`).join('')}
        ${l.problems.length ? `<pre class="log">${esc(l.problems.join('\n'))}</pre>` : '<div class="msg ok">No errors found in this log.</div>'}
        <details><summary>Whole log (end)</summary><pre class="log">${esc(l.tail)}</pre></details>`;
     return logs ? lg('Game', logs.client) + lg('Server', logs.server) : '';
@@ -1518,7 +1519,7 @@
       ${testMenuCard(r)}
       ${gameChangesCard()}
       <div class="card"><h3>Plain DayZ (no mods)</h3>
-        <p class="hint">Check that your server and game work on their own: no mods and no Test menu. Do "Set the server up for local testing" below once first. Stop the server before going back to testing your mod.</p>
+        <p class="hint">Check that your server and game work on their own: no mods and no Test menu. Play starts DayZ through Steam with BattlEye, so close DayZ first if it's open. Stop the server before going back to testing your mod.</p>
         <div class="row"><button data-act="launch-server-plain" ${pth.server.ok ? '' : 'disabled'}>Start server with no mods</button><button data-act="stop-server" ${pth.server.ok ? '' : 'disabled'}>Stop server</button><button class="primary" data-act="launch-game-plain" ${pth.dayz.ok ? '' : 'disabled'}>Play with no mods</button></div>
       </div>
       <div class="card"><h3>Step by step</h3>
@@ -1526,9 +1527,9 @@
           <li><div><b>Build it</b>${isBuilt ? ` <span class="okt">done at ${esc(built.at)}</span>` : ''}</div><button data-act="build" ${r.errors.length ? 'disabled' : ''}>${isBuilt ? 'Build again' : 'Build mod'}</button></li>
           <li><div><b>Install it on your server</b><br><small class="hint">Copies @${esc(r.mod)}${r.client ? '' : ' (server only)'}, its key if signed${last && last.files.some((f) => f.path === 'server/types.xml') ? ', and your loot settings into the mission' : ''}.</small></div><button data-act="install-server" ${pth.server.ok ? '' : 'disabled'}>Install on server</button></li>
           ${r.client || r.test ? `<li><div><b>Copy it to your game</b><br><small class="hint">${r.client ? 'Players need it too. ' : 'Your game needs it for the Test menu. '}This copies @${esc(r.mod)}${r.test ? ` and @${esc(r.test.name)}` : ''} into your DayZ folder.</small></div><button data-act="install-game" ${pth.dayz.ok ? '' : 'disabled'}>Copy to DayZ</button></li>` : ''}
-          <li><div><b>Set the server up for local testing</b> <small class="hint">(once)</small><br><small class="hint">Turns off signature checks and BattlEye in serverDZ.cfg so an unsigned test mod and a game started from here can join. A backup is made. Undo it before opening the server to players.</small></div><button data-act="prepare" ${pth.server.ok ? '' : 'disabled'}>Set up</button></li>
+          <li><div><b>Set the server up for local testing</b> <small class="hint">(once)</small><br><small class="hint">Turns off signature checks (verifySignatures = 0 in serverDZ.cfg) so your unsigned test mod can join. A backup is made. Undo it before opening the server to players.</small></div><button data-act="prepare" ${pth.server.ok ? '' : 'disabled'}>Set up</button></li>
           <li><div><b>Start the server</b><br><small class="hint">Wait until its window says it's ready (a minute or two). Stop it before starting a new build.</small></div><div class="row"><button data-act="stop-server" ${pth.server.ok ? '' : 'disabled'}>Stop</button><button data-act="launch-server" ${pth.server.ok ? '' : 'disabled'}>Start server</button></div></li>
-          <li><div><b>Start DayZ and join</b><br><small class="hint">Starts DayZ through Steam with BattlEye, like Steam's Play button, and joins your server.</small></div><button class="primary" data-act="launch-game" ${pth.dayz.ok ? '' : 'disabled'}>Play</button></li>
+          <li><div><b>Start DayZ and join</b><br><small class="hint">Starts DayZ through Steam with BattlEye, like Steam's Play button, and joins your server. Close DayZ first if it's open.</small></div><button class="primary" data-act="launch-game" ${pth.dayz.ok ? '' : 'disabled'}>Play</button></li>
         </ol>
         <div id="actionLog">${actionLogHtml()}</div>
       </div>
@@ -1929,7 +1930,7 @@
     },
     'install-server': () => runStep('install.server', { test: !!(last && last.test) }),
     'install-game': () => runStep('install.game', { test: !!(last && last.test) }),
-    prepare: async () => { if (await ask('Change serverDZ.cfg for local testing (verifySignatures = 0, BattlEye = 0)? A backup is made first.')) runStep('test.prepare'); },
+    prepare: async () => { if (await ask('Change serverDZ.cfg for local testing (verifySignatures = 0, so unsigned test mods can join)? A backup is made first.')) runStep('test.prepare'); },
     'launch-server': async () => { const md = moddedLaunch(gen()); await runStep('launch.server', md ? md.server : testArgs(last)); pollServer(); },
     'stop-server': async () => { await runStep('server.stop', {}, false); await pollServer(); if (ui.sec === 'test' || ui.sec === 'modded') renderEditor(); },
     'restore-server': async () => {

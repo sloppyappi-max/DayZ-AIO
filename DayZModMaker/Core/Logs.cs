@@ -39,8 +39,22 @@ public static class Logs
     private static readonly string[] Markers =
     {
         "SCRIPT    (E)", "SCRIPT (E)", "Can't compile", "NULL pointer", "Error", "error:", "Undefined", "Unknown",
-        "missing", "Cannot open", "No entry", "Updating base class", "requires addon",
+        "missing", "Cannot open", "No entry", "Updating base class", "requires addon", "kicked",
     };
+
+    private static readonly (string Find, string Hint)[] KnownHints =
+    {
+        ("kicked off by BattlEye: Game restart required",
+            "BattlEye kicked you because DayZ was started without BattlEye. Close DayZ completely (Exit in its main menu), then click Play in this app: it starts DayZ through Steam with BattlEye."),
+        ("kicked off by BattlEye: Client not responding",
+            "BattlEye kicked you because it got no answer from your game, usually because DayZ was started without BattlEye. Close DayZ completely, then click Play in this app."),
+        ("Can't compile",
+            "A script didn't compile, so DayZ stopped. The file and line are in the lines above: send them to whoever made the mod (or rebuild with the newest DayZ Mod Maker)."),
+    };
+
+    /// <summary>Plain explanations of known problems found in a log (each at most once).</summary>
+    public static List<string> Hints(string text) =>
+        KnownHints.Where(h => text.Contains(h.Find, StringComparison.OrdinalIgnoreCase)).Select(h => h.Hint).ToList();
 
     /// <summary>Lines that look like errors, plus any line naming the mod. At most maxLines, newest last.</summary>
     public static List<string> Problems(string text, string? mod, int maxLines = 200)

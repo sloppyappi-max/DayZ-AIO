@@ -471,6 +471,8 @@ internal sealed class Bridge
             }
             case "launch.game":
             {
+                // BattlEye only starts with a fresh game, and Steam won't start a second DayZ with new options
+                if (GameRunning()) throw new InvalidOperationException("DayZ is still open. Close it completely first (Exit in its main menu): BattlEye only starts when DayZ starts fresh, and Steam won't start a second DayZ. Then click Play again.");
                 if (Bool(a, "vanilla"))
                 {
                     var dir = _settings.DayZDir;
@@ -524,6 +526,13 @@ internal sealed class Bridge
     }
 
     // ------------------------------------------------------------------ helpers
+    private static bool GameRunning()
+    {
+        var list = Process.GetProcessesByName("DayZ_x64");
+        foreach (var p in list) p.Dispose();
+        return list.Length > 0;
+    }
+
     /// <summary>DayZ Server processes started from this server folder.</summary>
     private static List<Process> ServerProcesses(string serverDir)
     {
@@ -626,6 +635,7 @@ internal sealed class Bridge
             file = f.FullName,
             modified = f.LastWriteTime.ToString("d MMM, HH:mm:ss"),
             problems = Logs.Problems(text, mod),
+            hints = Logs.Hints(text),
             tail = text.Length > 30_000 ? text[^30_000..] : text,
         };
     }

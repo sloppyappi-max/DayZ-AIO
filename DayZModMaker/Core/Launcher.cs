@@ -64,7 +64,8 @@ public static class Launcher
     }
 
     /// <summary>
-    /// Makes serverDZ.cfg accept a local, unsigned test mod and a game started without BattlEye.
+    /// Makes serverDZ.cfg accept a local, unsigned test mod (verifySignatures = 0). BattlEye is left alone: a DayZ server
+    /// runs it anyway, so the game is started with BattlEye instead (see SteamGameArgs).
     /// Only for a private test server. A backup of the file is made first.
     /// </summary>
     public static List<string> PrepareTestServer(string serverDir)
@@ -74,7 +75,6 @@ public static class Launcher
         var text = File.ReadAllText(cfg);
         var log = new List<string>();
         var updated = ConfigPatcher.SetCfgValue(text, "verifySignatures", "0");
-        updated = ConfigPatcher.SetCfgValue(updated, "BattlEye", "0");
         if (updated == text)
         {
             log.Add("serverDZ.cfg is already set up for local testing.");
@@ -82,7 +82,7 @@ public static class Launcher
         }
         var bak = ConfigPatcher.Backup(cfg);
         File.WriteAllText(cfg, updated);
-        log.Add($"Set verifySignatures = 0 and BattlEye = 0 in serverDZ.cfg (backup: {Path.GetFileName(bak)}).");
+        log.Add($"Set verifySignatures = 0 in serverDZ.cfg, so your unsigned test mod can join (backup: {Path.GetFileName(bak)}).");
         log.Add("Undo this before opening the server to the public.");
         return log;
     }

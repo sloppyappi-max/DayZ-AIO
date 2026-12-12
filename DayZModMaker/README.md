@@ -149,8 +149,11 @@ Only when you click the button for it:
   mission's `cfgeconomycore.xml`, and changes the economy values you set in `mpmissions\<mission>\db\globals.xml`
   (a dated backup of each file is made first).
 - **Copy to DayZ**: copies `@YourMod` into the DayZ game folder.
-- **Set up for local testing** (also part of Quick test): sets `verifySignatures = 0` and `BattlEye = 0` in
-  `serverDZ.cfg` (a dated backup is made first). Undo this before letting other players join that server.
+- **Set up for local testing** (also part of Quick test): sets `verifySignatures = 0` in `serverDZ.cfg`, so an
+  unsigned test mod can join (a dated backup is made first). Undo this before letting other players join that server.
+- **Play** starts DayZ through Steam (`steam.exe -applaunch 221100 ... -nolauncher -world=empty`), the way Steam's
+  own Play button does, so BattlEye runs: a DayZ server runs BattlEye and kicks a game started without it
+  ("BattlEye: Game restart required"). Close DayZ before clicking Play; the app won't start a second copy.
 - **Server settings → Save to my server**: writes the settings you filled in to `serverDZ.cfg`, and the economy
   settings to the mission's `db\globals.xml` (only values already in the file; backup first).
 - **Modded server → Set up my server**: links each Workshop mod into the DayZ Server folder as `@ModName` (a
