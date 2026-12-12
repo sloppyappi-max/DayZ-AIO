@@ -45,6 +45,12 @@ for (const name of Object.keys(C.TEMPLATES)) {
     const o = (s.match(/\{/g) || []).length, c = (s.match(/\}/g) || []).length;
     assert(o === c, `${name} ${f.path} braces ${o}/${c}`);
   }
+  // DayZ will not compile "int x = v[0];" (a vector part straight into an int): "Incompatible parameter"
+  for (const f of [...r.pboFiles, ...((r.test && r.test.pboFiles) || [])]) {
+    if (typeof f.data !== 'string' || !/\.c$/.test(f.path)) continue;
+    const bad = f.data.match(/\bint\s+\w+\s*=\s*\w+\s*\[\s*[0-2]\s*\]\s*;/);
+    assert(!bad, `${name} ${f.path}: ${bad && bad[0]}`);
+  }
   if (out) {
     const files = [...r.files, { path: `@${r.mod}/addons/${r.mod}.pbo`, data: pbo }].map((f) => ({ path: `${r.mod}/${f.path}`, data: f.data }));
     fs.mkdirSync(out, { recursive: true });

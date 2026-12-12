@@ -629,8 +629,8 @@ ${tellAll('Server', 'text', 12).replace(/^/gm, '\t')}
   on('pos') && `		if (cmd == "pos")
 		{
 			vector here = admin.GetPosition();
-			int px = here[0];
-			int pz = here[2];
+			int px = Math.Round(here[0]);
+			int pz = Math.Round(here[2]);
 			${mod}_Tell(admin, "You are at " + px.ToString() + " " + pz.ToString());
 			return;
 		}`,

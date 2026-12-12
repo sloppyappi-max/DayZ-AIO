@@ -789,8 +789,8 @@ ${W ? `		// ${mod} locks the weather: lock it again the same way
 		}
 		m_Back.Set(id, player.GetPosition());
 		player.SetPosition(pos);
-		int px = pos[0];
-		int pz = pos[2];
+		int px = Math.Round(pos[0]);
+		int pz = Math.Round(pos[2]);
 		Tell(player, "Teleported to " + px.ToString() + " / " + pz.ToString() + ".");
 	}
 
