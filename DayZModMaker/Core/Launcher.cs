@@ -13,6 +13,15 @@ public static class Launcher
     public static string GameArgs(string mod, bool clientNeeded, bool testMenu = false) =>
         (testMenu ? $"\"-mod=@{mod};@{TestMod(mod)}\" " : clientNeeded ? $"\"-mod=@{mod}\" " : "") + $"-connect=127.0.0.1 -port={Port}";
 
+    /// <summary>DayZ's Steam app id.</summary>
+    public const int DayZAppId = 221100;
+
+    /// <summary>
+    /// steam.exe command line that starts DayZ the way Steam's Play button does (so BattlEye runs) with these game arguments,
+    /// skipping DayZ's launcher. A game started without BattlEye is kicked by any server that has BattlEye on.
+    /// </summary>
+    public static string SteamGameArgs(string gameArgs) => $"-applaunch {DayZAppId} {gameArgs} -nolauncher -world=empty";
+
     /// <summary>The Test menu mod made for a mod (see testmenu.js).</summary>
     public static string TestMod(string mod) => mod + "_Test";
 

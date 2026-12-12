@@ -475,11 +475,7 @@ internal sealed class Bridge
                 {
                     var dir = _settings.DayZDir;
                     if (!SteamLocator.IsGameDir(dir)) throw new InvalidOperationException("Set your DayZ game folder first.");
-                    Process.Start(new ProcessStartInfo(Path.Combine(dir!, "DayZ_x64.exe"), Launcher.GameArgs(Array.Empty<string>()))
-                    {
-                        WorkingDirectory = dir, UseShellExecute = true,
-                    });
-                    return new[] { $"Started DayZ with no mods. Steam must be running. It joins your local server on port {Launcher.Port}." };
+                    return new[] { StartGame(dir!, Launcher.GameArgs(Array.Empty<string>()), Launcher.Port, "DayZ with no mods") };
                 }
                 var mod = ModArg(a);
                 var client = Bool(a, "client");
@@ -510,11 +506,7 @@ internal sealed class Bridge
                     args = Launcher.GameArgs(paths, port);
                 }
                 else args = Launcher.GameArgs(mod, client, testMenu);
-                Process.Start(new ProcessStartInfo(Path.Combine(game!, "DayZ_x64.exe"), args)
-                {
-                    WorkingDirectory = game, UseShellExecute = true,
-                });
-                return new[] { $"Started DayZ. Steam must be running. It joins your local server on port {port}." };
+                return new[] { StartGame(game!, args, port, "DayZ") };
             }
             case "logs.read":
             {
@@ -652,6 +644,27 @@ internal sealed class Bridge
             missions,
             keys = Path.Combine(AppSettings.DefaultFolder, "keys"),
         };
+    }
+
+    /// <summary>
+    /// Starts DayZ through Steam, as Steam's Play button does, so BattlEye runs and the game can join a server with
+    /// BattlEye on or off. Without Steam, or for a DayZ folder that isn't Steam's own, it starts DayZ_x64.exe, which has
+    /// no BattlEye: then only a server with BattlEye off ("Set up" on the Test page) lets it in.
+    /// </summary>
+    private static string StartGame(string game, string args, int port, string what)
+    {
+        var root = SteamPath();
+        var steam = root == null ? null : Path.Combine(root, "steam.exe");
+        var steamGame = SteamLocator.FindApp(SteamLocator.Libraries(root), SteamLocator.GameFolder, "DayZ_x64.exe");
+        bool sameFolder = steamGame != null && string.Equals(Path.GetFullPath(steamGame).TrimEnd('\\'), Path.GetFullPath(game).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        if (steam != null && File.Exists(steam) && sameFolder)
+        {
+            Process.Start(new ProcessStartInfo(steam, Launcher.SteamGameArgs(args)) { UseShellExecute = true });
+            return $"Started {what} through Steam, with BattlEye (like Steam's Play button). It joins your local server on port {port}. If Steam asks about the launch options, allow them.";
+        }
+        Process.Start(new ProcessStartInfo(Path.Combine(game, "DayZ_x64.exe"), args) { WorkingDirectory = game, UseShellExecute = true });
+        var why = steam == null || !File.Exists(steam) ? "Steam wasn't found" : "this DayZ folder isn't the one Steam installed";
+        return $"Started {what} without BattlEye ({why}). It joins your local server on port {port}, which must have BattlEye off: use \"Set up\" on the Test page.";
     }
 
     private static string? SteamPath()

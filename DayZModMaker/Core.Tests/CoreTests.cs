@@ -286,6 +286,9 @@ public class LauncherAndLogsTests
         // the Test menu loads both mods on both sides, even for a server-only mod
         Assert.EndsWith("\"-mod=@Tweaks;@Tweaks_Test\"", Launcher.ServerArgs("Tweaks", false, testMenu: true));
         Assert.Equal("\"-mod=@Tweaks;@Tweaks_Test\" -connect=127.0.0.1 -port=2302", Launcher.GameArgs("Tweaks", false, testMenu: true));
+        // through Steam, so BattlEye runs: the game's own arguments pass through unchanged
+        Assert.Equal("-applaunch 221100 \"-mod=@Tweaks;@Tweaks_Test\" -connect=127.0.0.1 -port=2302 -nolauncher -world=empty",
+            Launcher.SteamGameArgs(Launcher.GameArgs("Tweaks", false, testMenu: true)));
         Assert.Equal("-connect=127.0.0.1 -port=2302", Launcher.GameArgs("Tweaks", false));
     }
 
