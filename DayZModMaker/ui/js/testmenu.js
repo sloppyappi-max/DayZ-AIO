@@ -1070,7 +1070,7 @@ ${live.length ? `		if (all || what == "flags")
 			if (view == "off")
 				continue;
 			bool full = view == "full";
-			Send(p, "you", PlayerStats(p, full));
+			Send(p, "you", StatsText(p, full));
 			Send(p, "target", TargetStats(p, m_Look.Get(id), m_LookComp.Get(id), full));
 		}
 	}
@@ -1204,7 +1204,7 @@ ${live.length ? `		if (all || what == "flags")
 		return item.GetDisplayName() + " (" + item.GetType() + ")  " + HP(item, "", "Health") + Ammo(item);
 	}
 
-	string PlayerStats(PlayerBase p, bool full)
+	string StatsText(PlayerBase p, bool full)
 	{
 		string s = "";
 		if (p.GetIdentity())
@@ -1324,7 +1324,7 @@ ${live.length ? `		if (all || what == "flags")
 		s += "Distance " + N(vector.Distance(viewer.GetPosition(), obj.GetPosition())) + " m\\n";
 		PlayerBase other = PlayerBase.Cast(obj);
 		if (other)
-			return s + PlayerStats(other, full);
+			return s + StatsText(other, full);
 		s += "Health " + HP(obj, "", "Health") + "  (" + Level(obj.GetHealthLevel("")) + ")";
 		if (obj.GetMaxHealth("", "Blood") > 0)
 			s += "    Blood " + HP(obj, "", "Blood");

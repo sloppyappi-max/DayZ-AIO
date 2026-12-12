@@ -828,20 +828,20 @@ class ${mod}_MapEdits
 	// removes map objects with this model file (rocks, trees, anything without a class name) near a point
 	static void RemoveModel(string model, vector pos, float radius)
 	{
-		string want = Shape(model);
+		string want = ShapeKey(model);
 		array<Object> found = Near(pos, radius);
 		foreach (Object obj : found)
 		{
 			if (!obj || obj.IsInherited(Man) || obj.IsInherited(ItemBase) || obj.IsInherited(Transport))
 				continue;
-			string shape = Shape(obj.GetShapeName());
+			string shape = ShapeKey(obj.GetShapeName());
 			if (shape != "" && shape == want)
 				GetGame().ObjectDelete(obj);
 		}
 	}
 
 	// the model's file name in lower case ("t_acer2s.p3d"): the same model matches however its folder is written
-	static string Shape(string path)
+	static string ShapeKey(string path)
 	{
 		string s = path;
 		s.ToLower();

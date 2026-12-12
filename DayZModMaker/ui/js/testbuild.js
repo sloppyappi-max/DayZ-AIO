@@ -82,7 +82,7 @@ class ${T}_World
 	}
 
 	// the model's file name in lower case: the same model matches however its folder is written
-	static string Shape(string path)
+	static string ShapeKey(string path)
 	{
 		string s = path;
 		s.ToLower();
@@ -98,7 +98,7 @@ class ${T}_World
 	{
 		if (!IsModel(type))
 			return type;
-		string s = Shape(type);
+		string s = ShapeKey(type);
 		int dot = s.IndexOf(".p3d");
 		if (dot > 0)
 			s = s.Substring(0, dot);
@@ -111,7 +111,7 @@ class ${T}_World
 		if (!obj || key == "" || key == "-")
 			return false;
 		if (IsModel(key))
-			return Shape(obj.GetShapeName()) == Shape(key);
+			return ShapeKey(obj.GetShapeName()) == ShapeKey(key);
 		return obj.GetType() == key;
 	}
 
@@ -1362,7 +1362,7 @@ class ${T}_Builder
 		${T}_Data.s_Status = "Stopped building.";
 	}
 
-	vector Pos()
+	vector GhostPos()
 	{
 		vector p = m_Base;
 		p[1] = p[1] + m_Lift;
@@ -1373,7 +1373,7 @@ class ${T}_Builder
 	{
 		if (!m_Ghost)
 			return;
-		m_Ghost.SetPosition(Pos());
+		m_Ghost.SetPosition(GhostPos());
 		m_Ghost.SetOrientation(m_Ypr);
 		m_Ghost.SetScale(m_Scale);
 		m_Ghost.Update();
@@ -1494,7 +1494,7 @@ class ${T}_Builder
 	void Place()
 	{
 		int scale = Math.Round(m_Scale * 100);
-		string msg = "place|" + m_Type + "|" + ${T}_Data.V(Pos()) + "|" + ${T}_Data.V(m_Ypr) + "|" + scale.ToString() + "|" + m_Entry.ToString() + "|" + m_HidePos + "|" + m_HideKey;
+		string msg = "place|" + m_Type + "|" + ${T}_Data.V(GhostPos()) + "|" + ${T}_Data.V(m_Ypr) + "|" + scale.ToString() + "|" + m_Entry.ToString() + "|" + m_HidePos + "|" + m_HideKey;
 		${T}_Data.Send("build", msg);
 		m_Entry = -1;
 		m_HidePos = "-";
@@ -1594,7 +1594,7 @@ class ${T}_Models
 
 	static void Add(string path, int cat)
 	{
-		string key = ${T}_World.Shape(path);
+		string key = ${T}_World.ShapeKey(path);
 		if (s_Seen.Contains(key))
 			return;
 		s_Seen.Insert(key, 1);
@@ -1925,7 +1925,7 @@ ${own.map((c) => `\t\tif (cls == ${es(c)})\n\t\t\treturn true;\n`).join('')}		re
 			return "(none)";
 		if (path.IndexOf("#") == 0)
 			return path;
-		return ${T}_World.Shape(path);
+		return ${T}_World.ShapeKey(path);
 	}
 
 	static void Fill(${T}_Menu m, int cat, string q)

@@ -50,6 +50,9 @@ for (const name of Object.keys(C.TEMPLATES)) {
     if (typeof f.data !== 'string' || !/\.c$/.test(f.path)) continue;
     const bad = f.data.match(/\bint\s+\w+\s*=\s*\w+\s*\[\s*[0-2]\s*\]\s*;/);
     assert(!bad, `${name} ${f.path}: ${bad && bad[0]}`);
+    // methods named like a DayZ class get resolved to the class ("Too many parameters for 'PlayerStats' method")
+    const clash = f.data.match(/^\s*(?:static\s+|override\s+|private\s+|protected\s+)*[\w<>,]+\s+(PlayerStats|Shape|Pos|Weather|Object|Man|Hit|Param)\s*\(/m);
+    assert(!clash, `${name} ${f.path}: method named like a DayZ class: ${clash && clash[1]}`);
   }
   if (out) {
     const files = [...r.files, { path: `@${r.mod}/addons/${r.mod}.pbo`, data: pbo }].map((f) => ({ path: `${r.mod}/${f.path}`, data: f.data }));
