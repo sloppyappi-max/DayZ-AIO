@@ -151,7 +151,8 @@ internal sealed partial class Bridge
                 }
                 catch (HttpRequestException e)
                 {
-                    throw new InvalidOperationException($"Downloading the real-world data didn't work ({e.Message}). Check your internet connection and try again: what was already downloaded is kept.");
+                    var advice = e.Message.StartsWith("OpenStreetMap's servers", StringComparison.Ordinal) ? "" : " Check your internet connection and try again.";
+                    throw new InvalidOperationException($"Downloading the real-world data didn't work. {e.Message}{advice} What was already downloaded is kept, so trying again carries on from there.");
                 }
                 var osm = OsmData.Parse(json, proj);
                 var w = WorldGen.Build(o, hs, osm, Stage(progress, 0.25, 0.45), ct);
@@ -162,7 +163,7 @@ internal sealed partial class Bridge
                 var output = TerrainWriter.Write(w, dir, Stage(progress, 0.7, 0.27), ct);
                 var log = new List<string>();
                 if (hs.MissingTiles > 0) w.Notes.Add($"{hs.MissingTiles} height tiles couldn't be downloaded, so parts of the map are flat. Make the map again to retry them.");
-                progress.Report(new Progress("mission", 0.98, "Server mission"));
+                progress.Report(new Progress("mission", 0.98, $"Writing the server mission ({MissionWriter.MissionName(o.Name)}): loot tiers, spawn points and the map's settings"));
                 var missionDir = Path.Combine(dir, "mission", MissionWriter.MissionName(o.Name));
                 // loot tiers: worked out again; what was painted stays if the map is the same place and size
                 var old = ReadInfo(dir);
@@ -432,9 +433,9 @@ internal sealed partial class Bridge
         int n = MapPacker.ConvertTextures(tools, dir, textures, progress, ct);
         l.Add($"Converted {n} textures to .paa with ImageToPAA.");
         l.AddRange(MapPacker.Pack(toolsDir, dir, name, progress, ct));
-        progress.Report(new Progress("pack", 0.92, "Signing the map"));
+        progress.Report(new Progress("pack", 0.92, "Signing the map with your key (DSSignFile), so servers with signature checks accept it"));
         l.AddRange(tools.Sign(dir, name, keys));
-        progress.Report(new Progress("pack", 0.95, "Copying the map to your server and game"));
+        progress.Report(new Progress("pack", 0.95, "Copying the packed map (@" + name + ") into your DayZ Server and DayZ folders"));
         if (server != null)
         {
             l.AddRange(ModFiles.InstallToServer(dir, name, server, null));
@@ -674,14 +675,30 @@ internal sealed partial class Bridge
     /// <summary>Progress for the page: made on the window's thread, so reports from any thread arrive there. At most ~8 a second.</summary>
     private IProgress<Progress> MapProgress(string job)
     {
+        // at most about 8 messages a second, but the newest one always gets through (a moment later), so the
+        // text never stays on an old step while a long one runs
         var sw = Stopwatch.StartNew();
         long last = -1000;
+        Progress? waiting = null;
+        bool flushing = false;
+        void Send(Progress p)
+        {
+            last = sw.ElapsedMilliseconds;
+            _web.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "realmap.progress", job, step = p.Step, fraction = Math.Round(Math.Clamp(p.Fraction, 0, 1), 4), text = p.Text }, Json));
+        }
+        async void FlushLater(int ms)
+        {
+            flushing = true;
+            try { await Task.Delay(ms); } catch (ObjectDisposedException) { }
+            flushing = false;
+            if (waiting is { } p) { waiting = null; Send(p); }
+        }
         return new Progress<Progress>(p =>
         {
-            long now = sw.ElapsedMilliseconds;
-            if (now - last < 120 && p.Fraction < 1) return;
-            last = now;
-            _web.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "realmap.progress", job, step = p.Step, fraction = Math.Round(Math.Clamp(p.Fraction, 0, 1), 4), text = p.Text }, Json));
+            long since = sw.ElapsedMilliseconds - last;
+            if (since >= 120 || p.Fraction >= 1) { waiting = null; Send(p); return; }
+            waiting = p;
+            if (!flushing) FlushLater((int)(120 - since));
         });
     }
 

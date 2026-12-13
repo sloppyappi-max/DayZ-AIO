@@ -1577,7 +1577,17 @@
     const s = sample[n.name];
     let inner = '';
     if (n.type === 'TextListboxWidgetClass') inner = (s || []).map((row, k) => `<div class="${k === (sample.sel || {})[n.name] ? 'sel' : ''}">${esc(row)}</div>`).join('');
-    else if (n.type === 'MapWidgetClass') inner = (s || []).map((m) => `<i class="mk ${m.cls}" style="left:${m.x}%;top:${m.y}%"></i><b class="mkl" style="left:${m.x}%;top:${m.y}%">${esc(m.t)}</b>`).join('');
+    else if (n.type === 'MapWidgetClass' && s) {
+      // a drawing of what the Map tab shows: km grid with numbers, you (arrow), the marker, the line and the mouse box
+      const nums = Array.from({ length: s.cells }, (_, i) => String(i).padStart(2, '0'));
+      inner = `<div class="mgrid" style="--cells:${s.cells}"></div>
+        ${nums.map((t, i) => `<b class="mnum top" style="left:${(i + 0.5) * 100 / s.cells}%">${t}</b>`).join('')}
+        ${nums.map((t, i) => `<b class="mnum side" style="top:${(i + 0.5) * 100 / s.cells}%">${t}</b>`).join('')}
+        <svg class="mline" viewBox="0 0 100 100" preserveAspectRatio="none"><line x1="${s.you.x}" y1="${s.you.y}" x2="${s.mark.x}" y2="${s.mark.y}" /></svg>
+        <i class="mk mark" style="left:${s.mark.x}%;top:${s.mark.y}%"></i>
+        <i class="mk you" style="left:${s.you.x}%;top:${s.you.y}%;transform:translate(-50%,-50%) rotate(${s.you.deg}deg)"></i>
+        <b class="mmouse" style="left:${s.mouse.x}%;top:${s.mouse.y}%">${esc(s.mouse.t)}</b>`;
+    }
     else if (/^(Text|MultilineText|EditBox)WidgetClass$/.test(n.type)) inner = `<span>${esc(s != null ? s : p.text || '')}</span>`;
     return `<div class="lw ${n.type.replace('WidgetClass', '').toLowerCase()}" style="${st.join(';')}">${inner}${n.kids.map((c) => layoutHtml(c, sample)).join('')}</div>`;
   }
@@ -1619,12 +1629,13 @@
     };
     if (buildMenu) for (let k = 0; k < tabs.length; k++) if (k !== tabs.indexOf('Build')) buildMenu.bg[`tab${k}_bg`] = '';
     const mapTab = tabs.indexOf('Map');
+    const tools = ((window.DZTest && window.DZTest.MAP_TOOLS) || []).map((t) => t[0]);
     const mapMenu = mapTab < 0 ? null : {
       bg: Object.fromEntries(tabs.map((t, k) => [`tab${k}_bg`, k === mapTab ? 'rgb(52,92,150)' : ''])),
-      show: ['map', 'mapinfo'], hide: ['cats', 'list', 'infobg', 'search', 'search_label'],
-      map: [{ cls: 'you', x: 44, y: 52, t: 'You' }, { cls: 'mark', x: 63, y: 31, t: 'Marker 7480 / 12890' }],
-      mapinfo: 'You 4521 / 10213  height 341 m  facing 58 NE     Mouse 6890 / 11920  2.3 km from you     Click: marker   Double-click: teleport   Right-click: you',
-      btn0_t: 'Centre on me', btn1_t: 'Teleport to the marker', btn2_t: 'Zoom in', btn3_t: 'Zoom out',
+      show: ['map', 'mapbar', ...tools], hide: ['cats', 'list', 'infobg', 'search', 'search_label', 'btn0', 'btn1', 'btn2', 'btn3', 'hudbtn', 'resetbtn'],
+      map: { you: { x: 44, y: 55, deg: 58 }, mark: { x: 66, y: 30 }, mouse: { x: 30, y: 74, t: '3187.42 / 8263.90    1.6 km' }, cells: 16 },
+      mapinfo: 'You  4521 / 10213    grid 045 051    341 m up    facing 58 NE        Marker  3.2 km away, 47 NE',
+      mapfollow_t: 'Follow me: off',
       status: 'Teleported to 7480 / 12890.',
     };
     return `<p class="hint">Drawn from the menu's layout files with sample numbers. DayZ draws it with its own fonts, so it looks a little different in game.</p>

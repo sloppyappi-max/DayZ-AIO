@@ -39,7 +39,7 @@ public static class MapPacker
             if (!File.Exists(tmp)) { lock (errors) errors.Add($"{Path.GetFileName(t.Png)}: {(output.Length > 0 ? output : "exit code " + code)}"); return; }
             File.Move(tmp, dest, true);
             int d = Interlocked.Increment(ref done);
-            progress?.Report(new Progress("pack", 0.02 + 0.45 * d / textures.Count, $"Converting textures: {d} of {textures.Count}"));
+            progress?.Report(new Progress("pack", 0.02 + 0.45 * d / textures.Count, $"Converting textures to .paa with ImageToPAA: {d} of {textures.Count} ({Path.GetFileName(t.Paa)})"));
         });
         if (errors.Count > 0) throw new InvalidOperationException($"ImageToPAA could not convert {errors.Count} texture(s). First: {errors[0]}");
         return done;
@@ -58,7 +58,7 @@ public static class MapPacker
         if (!File.Exists(Path.Combine(source, "config.cpp"))) throw new FileNotFoundException("Make the map first: its source folder is missing.", source);
 
         // the source on the work drive, where binarizing finds it and DayZ's own files
-        progress?.Report(new Progress("pack", 0.5, $"Copying the map to {drive}{name}"));
+        progress?.Report(new Progress("pack", 0.5, $"Copying the map's files to the work drive ({drive}{name}) for Addon Builder"));
         var onP = Path.Combine(drive, name);
         if (Directory.Exists(onP))
         {
@@ -82,11 +82,24 @@ public static class MapPacker
         Directory.CreateDirectory(temp);
         var include = Path.Combine(workDir, "include.txt");
         File.WriteAllText(include, "*.paa;*.nm;*.txt;*.xml;*.json");
-        progress?.Report(new Progress("pack", 0.55, "Addon Builder is binarizing and packing the map (this can take a long time for big maps)…"));
         var args = $"{DayZTools.Quote(onP)} {DayZTools.Quote(addons)} -clear -project={drive} -prefix={name} -temp={DayZTools.Quote(temp)} -include={DayZTools.Quote(include)}";
         int code; string output;
-        try { (code, output) = DayZTools.Run(builder, args, Path.GetDirectoryName(builder)!, 3 * 60 * 60_000); }
-        finally { SafeFiles.TryDeleteFolder(temp); } // Addon Builder's binarized copies: gigabytes for big maps
+        // Addon Builder says nothing until it's done: show how long it has been at it and how much it has written
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        void Tick(object? _)
+        {
+            long bytes = FolderBytes(temp) + (File.Exists(pbo) ? new FileInfo(pbo).Length : 0);
+            var t = sw.Elapsed;
+            var clock = t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{(int)t.TotalMinutes}:{t.Seconds:00}";
+            progress?.Report(new Progress("pack", 0.55 + 0.33 * (1 - Math.Exp(-t.TotalMinutes / 20)),
+                $"Addon Builder is binarizing the world and packing {name}.pbo: {clock} so far, {bytes / 1048576.0:F0} MB written. Big maps can take an hour; it shows nothing until it's done."));
+        }
+        Tick(null);
+        using (new Timer(Tick, null, 2000, 2000))
+        {
+            try { (code, output) = DayZTools.Run(builder, args, Path.GetDirectoryName(builder)!, 3 * 60 * 60_000); }
+            finally { SafeFiles.TryDeleteFolder(temp); } // Addon Builder's binarized copies: gigabytes for big maps
+        }
         File.WriteAllText(Path.Combine(workDir, "addonbuilder.log"), output);
         // Addon Builder's exit code doesn't say much: the packed file does
         if (!File.Exists(pbo) || new FileInfo(pbo).Length < 1024)
@@ -95,7 +108,13 @@ public static class MapPacker
             throw new InvalidOperationException($"Addon Builder did not make {name}.pbo (exit code {code}). Its log is in {Path.Combine(workDir, "addonbuilder.log")}. Last lines: {tail}");
         }
         log.Add($"Packed {name}.pbo ({new FileInfo(pbo).Length / 1048576.0:F0} MB) with Addon Builder.");
-        progress?.Report(new Progress("pack", 0.9, "Packed"));
+        progress?.Report(new Progress("pack", 0.9, $"Packed {name}.pbo ({new FileInfo(pbo).Length / 1048576.0:F0} MB) in {sw.Elapsed.TotalMinutes:F0} min"));
         return log;
+    }
+
+    private static long FolderBytes(string dir)
+    {
+        try { return Directory.Exists(dir) ? new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => { try { return f.Length; } catch (IOException) { return 0L; } }) : 0; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
     }
 }

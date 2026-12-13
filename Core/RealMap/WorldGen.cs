@@ -153,22 +153,39 @@ public static partial class WorldGen
             Tint = new byte[L.SatPx * L.SatPx],
         };
         w.Locked = new bool[w.Heights.Length];
-        void Step(string text, double f) { ct.ThrowIfCancellationRequested(); progress?.Report(new Progress("build", f, text)); }
+        string made = "";
+        void Step(string text, double f)
+        {
+            ct.ThrowIfCancellationRequested();
+            progress?.Report(new Progress("build", f, made.Length > 0 ? $"{text}   (just done: {made})" : text));
+        }
+        string N(double v) => v.ToString("#,0.#", System.Globalization.CultureInfo.InvariantCulture);
+        string Got(string key, string what) => w.Stats.TryGetValue(key, out var v) ? $"{N(v)} {what}" : $"no {what}";
+        int Lines(string tag) => osm.Lines.Count(l => l.Tags.ContainsKey(tag));
+        int roads = Lines("highway"), rails = Lines("railway"), rivers = Lines("waterway");
+        int houses = osm.Areas.Count(a => a.Tags.ContainsKey("building"));
+        int cover = osm.Areas.Count(a => !a.Tags.ContainsKey("building"));
 
-        Step("Real ground heights", 0.02); Terrain(w, hs);
-        Step("Land cover", 0.12); LandCover(w, osm);
-        if (o.Water) { Step("Lakes and rivers", 0.2); Water(w, osm); }
-        Step("Roads", 0.3); Roads(w, osm);
-        Step("Railways", 0.42); Railways(w, osm);
-        if (o.Buildings) { Step("Buildings", 0.48); Buildings(w, osm); }
-        Step("Steep ground", 0.6); Slopes(w);
-        if (o.Forests) { Step("Forests and trees", 0.66); Vegetation(w, osm, ct); }
-        if (o.Walls) { Step("Walls and fences", 0.82); Walls(w, osm); }
-        if (o.Power) { Step("Power lines", 0.86); PowerLines(w, osm); }
-        Step("Place names and spawn points", 0.9); Names(w, osm); Spawns(w);
+        Step($"Shaping the ground from the real heights ({N(L.Grid)} × {N(L.Grid)} points, every {L.Cell:0.#} m)", 0.02); Terrain(w, hs);
+        made = w.Stats.TryGetValue("highest m", out var hi) ? $"ground from {w.Stats.GetValueOrDefault("lowest m"):0} m to {hi:0} m" : "the ground";
+        Step($"Painting the ground: fields, forests, towns, sand and rock from {N(cover)} OpenStreetMap areas", 0.12); LandCover(w, osm);
+        made = "the ground textures";
+        if (o.Water) { Step($"Lakes, the sea and {N(rivers)} rivers and streams: cutting water into the ground", 0.2); Water(w, osm); made = Got("rivers and streams km", "km of rivers") + ", " + Got("water surfaces", "water surfaces"); }
+        Step($"Roads: laying {N(roads)} roads and paths from OpenStreetMap and flattening the ground under them", 0.3); Roads(w, osm);
+        made = Got("road pieces", "road pieces");
+        Step($"Railways: laying {N(rails)} railway lines", 0.42); Railways(w, osm);
+        made = Got("railway km", "km of railway");
+        if (o.Buildings) { Step($"Buildings: picking a DayZ building for each of {N(houses)} real buildings and placing it", 0.48); Buildings(w, osm); made = Got("buildings placed", "buildings placed"); }
+        Step("Steep ground: rock and cliff textures where the ground is steep", 0.6); Slopes(w);
+        made = "rock on the steep ground";
+        if (o.Forests) { Step("Forests and trees: planting trees, bushes and rocks in the forests and fields", 0.66); Vegetation(w, osm, ct); made = Got("trees", "trees") + ", " + Got("bushes", "bushes"); }
+        if (o.Walls) { Step("Walls, fences and hedges along the real ones", 0.82); Walls(w, osm); made = Got("wall, fence and hedge pieces", "wall and fence pieces"); }
+        if (o.Power) { Step("Power lines: poles along the real lines", 0.86); PowerLines(w, osm); made = Got("power poles", "power poles"); }
+        Step("Place names and spawn points: naming towns and villages, picking where players start", 0.9); Names(w, osm); Spawns(w);
+        made = Got("place names", "place names") + ", " + Got("spawn areas", "spawn areas");
         for (int i = 0; i < w.Objects.Count; i++) w.Objects[i].Id = i;
         w.Stats["objects"] = w.Objects.Count;
-        Step("Map made", 1);
+        Step($"The world is ready: {N(w.Objects.Count)} objects", 1);
         return w;
     }
 

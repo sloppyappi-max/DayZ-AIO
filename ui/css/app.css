@@ -207,11 +207,17 @@ td.rb { white-space: nowrap; }
 .tm-prev .tm-screen { position: relative; width: 100%; aspect-ratio: 16 / 9; container-type: inline-size; overflow: hidden; margin: 6px 0 12px;
   border-radius: 6px; background: linear-gradient(180deg, #3d4a52 0%, #5d6b55 55%, #3f4a33 100%); font-family: 'Segoe UI', system-ui, sans-serif; color: #e8ecef; }
 .tm-screen .lw { position: absolute; box-sizing: border-box; }
-.tm-screen .lw.map { background: radial-gradient(circle at 30% 60%, #6f8a55 0 18%, transparent 19%), radial-gradient(circle at 70% 35%, #7d935e 0 14%, transparent 15%), linear-gradient(160deg, #8fa070, #a6ae7f 55%, #6d8fa8 56%, #6d8fa8); overflow: hidden; }
-.tm-screen .lw.map .mk { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; border: 2px solid #111; }
-.tm-screen .lw.map .mk.you { background: #e33; }
-.tm-screen .lw.map .mk.mark { background: #fc3; }
-.tm-screen .lw.map .mkl { position: absolute; transform: translate(8px, -50%); font: 600 11px/1 sans-serif; color: #111; white-space: nowrap; }
+.tm-screen .lw.map { background: radial-gradient(circle at 30% 60%, #c9d6a6 0 16%, transparent 17%), radial-gradient(circle at 72% 38%, #c3d29c 0 12%, transparent 13%), linear-gradient(160deg, #e9ebe1, #dfe3d2 58%, #b7cfe0 59%, #b7cfe0); overflow: hidden; }
+.tm-screen .lw.map .mgrid { position: absolute; inset: 0; background-image: linear-gradient(to right, rgba(20,20,20,.28) 1px, transparent 1px), linear-gradient(to bottom, rgba(20,20,20,.28) 1px, transparent 1px); background-size: calc(100% / var(--cells)) calc(100% / var(--cells)); }
+.tm-screen .lw.map .mnum { position: absolute; box-sizing: border-box; padding: 0; margin: 0; width: 1.8%; height: 2.7%; display: flex; align-items: center; justify-content: center; font-weight: 600; font-family: sans-serif; font-size: calc(14 * 100cqw / 1920); line-height: 1; color: #fff; background: rgba(15,18,23,.8); transform: translate(-50%, 0); }
+.tm-screen .lw.map .mnum.top { top: 0.5%; }
+.tm-screen .lw.map .mnum.side { left: 0.25%; transform: translate(0, -50%); }
+.tm-screen .lw.map .mline { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tm-screen .lw.map .mline line { stroke: #fff; stroke-width: 2px; stroke-dasharray: 6 5; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 1px #000); }
+.tm-screen .lw.map .mk { position: absolute; }
+.tm-screen .lw.map .mk.mark { width: 14px; height: 14px; border: 3px solid #fc3; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px rgba(0,0,0,.6); }
+.tm-screen .lw.map .mk.you { width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 20px solid #e8261f; filter: drop-shadow(0 0 2px #000); }
+.tm-screen .lw.map .mmouse { position: absolute; margin: 0; transform: translate(-50%, 18px); font-family: monospace; font-size: calc(15 * 100cqw / 1920); line-height: 1; color: #fff; background: rgba(15,18,23,.88); padding: 0.4% 0.8%; white-space: nowrap; }
 .tm-screen .text, .tm-screen .multilinetext, .tm-screen .editbox { display: flex; align-items: center; overflow: hidden; line-height: 1.25; }
 .tm-screen .multilinetext { align-items: flex-start; white-space: pre-wrap; padding-top: .2em; }
 .tm-screen .text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -268,7 +274,6 @@ td.rb { white-space: nowrap; }
 .tj-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; min-width: 0; }
 .tj-row b { white-space: nowrap; }
 .tj-pct { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
-.tj-text { flex: 1; min-width: 0; color: var(--mute); font-size: 13px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .top-job .bar { margin: 0; }
 .top-job.bad { border-color: var(--bad); }
 .top-job.bad .tj-head, .top-job.bad .tj-pct { color: var(--bad); }
@@ -277,6 +282,8 @@ td.rb { white-space: nowrap; }
 .top-job.stopped .tj-head, .top-job.stopped .tj-pct { color: var(--warn); }
 .top-job.stopped .bar i { background: var(--warn); }
 .tj-head { white-space: nowrap; }
+.tj-step { min-width: 0; color: var(--mute); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tj-clock { font-variant-numeric: tabular-nums; color: var(--mute); font-size: 13px; white-space: nowrap; }
 .tj-msg { color: var(--ink); font-size: 13px; line-height: 1.3; margin: -2px 0 6px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .rm-job, #rmResult .card, #rmSteps .card, #rmMaps .card { max-width: 1400px; }
 .rm-job { border-color: var(--accent); }

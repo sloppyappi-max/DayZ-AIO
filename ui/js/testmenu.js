@@ -39,7 +39,7 @@
   const text = (name, pos, size, label, align, extra) => (d) => node('TextWidgetClass', name, [['ignorepointer', 1], ...pos, ...textProps(size, label, align), ...(extra || [])], null, d);
   const multi = (name, pos, size) => (d) => node('MultilineTextWidgetClass', name, [['ignorepointer', 1], ...pos, ['style', 'DayZNormal'],
     ['font', FONT], ['"exact text"', 1], ['"exact text size"', size], ['text', '""'], ['"text halign"', 'left'], ['"text valign"', 'top'], ['wrap', 1]], null, d);
-  const button = (name, pos, label, color) => (d) => node('ButtonWidgetClass', name, [['ignorepointer', 0], ...pos], [
+  const button = (name, pos, label, color, extra) => (d) => node('ButtonWidgetClass', name, [['ignorepointer', 0], ...pos, ...(extra || [])], [
     panel(name + '_bg', [['ignorepointer', 1], ...rel(0, 0, 1, 1)], color || '0.16 0.2 0.27 1'),
     text(name + '_t', rel(0, 0, 1, 1), 16, label, 'center'),
   ], d);
@@ -49,6 +49,10 @@
   // tab numbers stay the same; ORDER is how they're shown, left to right
   const TABS = ['Spawn', 'Player & world', 'Your mod', 'Reset', 'Stats', 'Damage log', 'Build', 'Edit item', 'Map'];
   const ORDER = [0, 8, 6, 7, 1, 2, 3, 4, 5];
+  // the Map tab: where the map sits in the window, its tool buttons (top right, like iZurvive) and the km labels
+  const MAP_RECT = rel(0.012, 0.135, 0.976, 0.785);
+  const MAP_TOOLS = [['mapzin', '+   Zoom in'], ['mapzout', '-   Zoom out'], ['mapme', 'Centre on me'], ['mapfollow', 'Follow me: on'], ['mapgo', 'Go to the marker'], ['mapclear', 'Remove the marker']];
+  const GRID_LABELS = 26;
   function menuLayout(T, title) {
     const kids = [
       text('title', rel(0.012, 0.012, 0.8, 0.045), 20, title),
@@ -64,8 +68,20 @@
       button('resetbtn', rel(0.823, 0.86, 0.165, 0.055), 'Reset everything', '0.4 0.24 0.08 1'),
       text('status', rel(0.012, 0.93, 0.976, 0.05), 16, ''),
       // the Map tab: DayZ's own map of the terrain you're on, with you on it (hidden on the other tabs)
-      (d) => node('MapWidgetClass', 'map', [['visible', 0], ['ignorepointer', 0], ['clipchildren', 1], ...rel(0.012, 0.135, 0.976, 0.66)], null, d),
-      text('mapinfo', rel(0.012, 0.8, 0.976, 0.05), 16, '', 'left', [['visible', 0]]),
+      (d) => node('MapWidgetClass', 'map', [['visible', 0], ['ignorepointer', 0], ['clipchildren', 1], ...MAP_RECT], null, d),
+      // you, the marker, the line between them and the km grid are drawn on this; clicks go through to the map
+      (d) => node('CanvasWidgetClass', 'mapdraw', [['visible', 0], ['ignorepointer', 1], ['clipchildren', 1], ...MAP_RECT], null, d),
+      // the km numbers along the top and left edges, and the coordinates next to the mouse (placed in pixels each frame)
+      (d) => node('FrameWidgetClass', 'mapgrid', [['visible', 0], ['ignorepointer', 1], ['clipchildren', 1], ...MAP_RECT], [
+        ...['gx', 'gz'].flatMap((a) => Array.from({ length: GRID_LABELS }, (_, i) =>
+          panel(a + i, [['ignorepointer', 1], ...exact(0, 0, 30, 20)], '0.06 0.07 0.09 0.8', [text(a + i + '_t', rel(0, 0, 1, 1), 14, '', 'center')]))),
+        panel('mapmouse', [['ignorepointer', 1], ...exact(0, 0, 240, 26)], '0.06 0.07 0.09 0.88', [text('mapmouse_t', rel(0, 0, 1, 1), 15, '', 'center')]),
+      ], d),
+      ...MAP_TOOLS.map(([n, label], i) => button(n, rel(0.872, (0.18 + i * 0.052).toFixed(3), 0.105, 0.045), label, '0.08 0.1 0.13 0.92', [['visible', 0]])),
+      panel('mapbar', rel(0.012, 0.875, 0.976, 0.045), '0 0 0 0.75', [
+        text('mapinfo', rel(0.008, 0, 0.64, 1), 15, ''),
+        text('maphelp', rel(0.65, 0, 0.343, 1), 14, 'Click: marker   Right-click: remove   Double-click: go there   Drag: move   Wheel: zoom', 'right'),
+      ], [['visible', 0], ['ignorepointer', 1]]),
     ];
     return node('FrameWidgetClass', T + '_menu', rel(0, 0, 1, 1), [panel('window', rel(0.05, 0.06, 0.9, 0.88), '0.05 0.06 0.08 0.95', kids)], 0);
   }
@@ -2146,11 +2162,26 @@ class ${T}_Menu extends UIScriptedMenu
 	protected int m_SeenBuilt = -1;
 	// the Map tab
 	protected MapWidget m_Map;
+	protected CanvasWidget m_MapDraw;
+	protected Widget m_MapGrid;
+	protected Widget m_MapBar;
+	protected Widget m_MapMouse;
 	protected TextWidget m_MapInfo;
 	protected Widget m_InfoBg;
-	protected vector m_Mark;
-	protected bool m_HasMark;
-	protected bool m_MapSet;
+	protected ref array<Widget> m_GX;
+	protected ref array<Widget> m_GZ;
+	protected ref array<Widget> m_MapTools;
+	// kept while the game runs, so the map opens as you left it
+	static vector s_Mark;
+	static bool s_HasMark;
+	static float s_MapScale;
+	static bool s_Follow = true;
+	protected bool m_LeftWas;
+	protected bool m_RightWas;
+	protected bool m_DownInside;
+	protected bool m_Dragged;
+	protected int m_DownX;
+	protected int m_DownY;
 	// the tab the menu was on when it closed: it opens there again
 	static int s_LastTab;
 
@@ -2165,6 +2196,19 @@ class ${T}_Menu extends UIScriptedMenu
 		m_Status = TextWidget.Cast(layoutRoot.FindAnyWidget("status"));
 		m_Map = MapWidget.Cast(layoutRoot.FindAnyWidget("map"));
 		m_MapInfo = TextWidget.Cast(layoutRoot.FindAnyWidget("mapinfo"));
+		m_MapDraw = CanvasWidget.Cast(layoutRoot.FindAnyWidget("mapdraw"));
+		m_MapGrid = layoutRoot.FindAnyWidget("mapgrid");
+		m_MapBar = layoutRoot.FindAnyWidget("mapbar");
+		m_MapMouse = layoutRoot.FindAnyWidget("mapmouse");
+		m_GX = new array<Widget>;
+		m_GZ = new array<Widget>;
+		for (int g = 0; g < ${GRID_LABELS}; g++)
+		{
+			m_GX.Insert(layoutRoot.FindAnyWidget("gx" + g.ToString()));
+			m_GZ.Insert(layoutRoot.FindAnyWidget("gz" + g.ToString()));
+		}
+		m_MapTools = new array<Widget>;
+${MAP_TOOLS.map(([n]) => `\t\tm_MapTools.Insert(layoutRoot.FindAnyWidget(${es(n)}));\n`).join('')}
 		m_InfoBg = layoutRoot.FindAnyWidget("infobg");
 		m_Rows = new array<string>;
 		${T}_Catalog.Build();
@@ -2255,8 +2299,25 @@ class ${T}_Menu extends UIScriptedMenu
 			m_InfoBg.Show(!onMap);
 		if (m_Map)
 			m_Map.Show(onMap);
-		if (m_MapInfo)
-			m_MapInfo.Show(onMap);
+		if (m_MapDraw)
+			m_MapDraw.Show(onMap);
+		if (m_MapGrid)
+			m_MapGrid.Show(onMap);
+		if (m_MapBar)
+			m_MapBar.Show(onMap);
+		foreach (Widget tool : m_MapTools)
+		{
+			if (tool)
+				tool.Show(onMap);
+		}
+		Widget hudb = layoutRoot.FindAnyWidget("hudbtn");
+		if (hudb)
+			hudb.Show(!onMap);
+		Widget resetb = layoutRoot.FindAnyWidget("resetbtn");
+		if (resetb)
+			resetb.Show(!onMap);
+		if (!onMap && m_Map)
+			s_MapScale = m_Map.GetScale();
 		if (onMap)
 			OpenMap();
 		for (int i = 0; i < 9; i++)
@@ -2302,7 +2363,10 @@ ${CATS.map((list, t) => list.map((c) => `\t\tif (tab == ${t})\n\t\t\tm_Cats.AddI
 		else if (tab == 4)
 			Buttons("Copy", "", "", "");
 		else if (tab == 8)
-			Buttons("Centre on me", "Teleport to the marker", "Zoom in", "Zoom out");
+		{
+			Buttons("", "", "", "");
+			MapButtons();
+		}
 		else if (${T}_Data.s_Paused)
 			Buttons("Clear", "Resume", "Copy", "");
 		else
@@ -2546,13 +2610,65 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 	{
 		if (!m_Map)
 			return;
-		if (!m_MapSet)
-		{
-			m_MapSet = true;
-			m_Map.SetScale(0.25);
-		}
+		if (s_MapScale <= 0)
+			s_MapScale = 0.12;
+		m_Map.SetScale(s_MapScale);
 		CentreOnMe();
-		UpdateMap();
+		// a button held while the tab opened is not a click on the map
+		m_LeftWas = true;
+		m_RightWas = true;
+		MapButtons();
+		DrawMap();
+	}
+
+	void MapButtons()
+	{
+		if (s_Follow)
+			Label("mapfollow_t", "Follow me: on");
+		else
+			Label("mapfollow_t", "Follow me: off");
+		if (m_Tab != 8)
+			return;
+		Widget go = layoutRoot.FindAnyWidget("mapgo");
+		if (go)
+			go.Show(s_HasMark);
+		Widget clear = layoutRoot.FindAnyWidget("mapclear");
+		if (clear)
+			clear.Show(s_HasMark);
+	}
+
+	// the buttons over the map, top right
+	bool MapTool(string name)
+	{
+		if (name == "mapzin")
+			Zoom(0.6);
+		else if (name == "mapzout")
+			Zoom(1.6);
+		else if (name == "mapme")
+		{
+			s_Follow = true;
+			CentreOnMe();
+		}
+		else if (name == "mapfollow")
+		{
+			s_Follow = !s_Follow;
+			if (s_Follow)
+				CentreOnMe();
+		}
+		else if (name == "mapgo")
+		{
+			if (s_HasMark)
+				TeleportTo(s_Mark);
+		}
+		else if (name == "mapclear")
+			s_HasMark = false;
+		else
+			return false;
+		// the click was on a button, not on the map
+		m_LeftWas = true;
+		m_DownInside = false;
+		MapButtons();
+		return true;
 	}
 
 	void CentreOnMe()
@@ -2562,11 +2678,15 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 			m_Map.SetMapPos(me.GetPosition());
 	}
 
+	// zooms on the middle of what you see
 	void Zoom(float by)
 	{
 		if (!m_Map)
 			return;
+		vector middle = m_Map.GetMapPos();
 		m_Map.SetScale(Math.Clamp(m_Map.GetScale() * by, 0.005, 1.5));
+		m_Map.SetMapPos(middle);
+		s_MapScale = m_Map.GetScale();
 	}
 
 	void TeleportTo(vector pos)
@@ -2583,10 +2703,21 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 		return x.ToString() + " / " + z.ToString();
 	}
 
-	// N, NE, E... from where the player faces
-	static string Facing(vector dir)
+	static string Far(float m)
 	{
-		float deg = Math.Atan2(dir[0], dir[2]) * Math.RAD2DEG;
+		if (m >= 1000)
+		{
+			float km = Math.Round(m / 100) / 10;
+			return km.ToString() + " km";
+		}
+		int whole = Math.Round(m);
+		return whole.ToString() + " m";
+	}
+
+	// 0 = north, clockwise, and N, NE, E...
+	static string Bearing(float dx, float dz)
+	{
+		float deg = Math.Atan2(dx, dz) * Math.RAD2DEG;
 		if (deg < 0)
 			deg += 360;
 		int sector = Math.Round(deg / 45);
@@ -2595,89 +2726,353 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 		return d.ToString() + " " + names.Get(sector);
 	}
 
-	// your marker (red) and the one you clicked (yellow), with where you are and where the mouse is
-	void UpdateMap()
+	// the 6-figure grid reference DayZ's own map and iZurvive use (100 m squares)
+	static string Grid(vector pos)
 	{
-		if (!m_Map)
+		float size = GetGame().ConfigGetFloat("CfgWorlds " + GetGame().GetWorldName() + " Grid Zoom1 stepX");
+		if (size <= 0)
+			size = 100;
+		int gx;
+		int gz;
+		GetGame().GetWorld().GetGridCoords(pos, size, gx, gz);
+		gx = Math.AbsInt(gx);
+		gz = Math.AbsInt(gz);
+		return gx.ToStringLen(3) + " " + gz.ToStringLen(3);
+	}
+
+	// one line, with a dark edge so it shows on any part of the map
+	void Line(float x1, float y1, float x2, float y2, float width, int color)
+	{
+		m_MapDraw.DrawLine(x1, y1, x2, y2, width + 3, ARGB(170, 0, 0, 0));
+		m_MapDraw.DrawLine(x1, y1, x2, y2, width, color);
+	}
+
+	// where a place is on the drawing layer, in its pixels
+	vector OnCanvas(vector world)
+	{
+		vector at = m_Map.MapToScreen(world);
+		float cx;
+		float cy;
+		m_MapDraw.GetScreenPos(cx, cy);
+		return Vector(at[0] - cx, at[1] - cy, 0);
+	}
+
+	// an arrow at (x, y) pointing along (dx, dy)
+	void Arrow(float x, float y, float dx, float dy, float size, int color)
+	{
+		float px = -dy;
+		float py = dx;
+		float tipX = x + dx * size;
+		float tipY = y + dy * size;
+		float lX = x - dx * size * 0.7 + px * size * 0.75;
+		float lY = y - dy * size * 0.7 + py * size * 0.75;
+		float rX = x - dx * size * 0.7 - px * size * 0.75;
+		float rY = y - dy * size * 0.7 - py * size * 0.75;
+		float nX = x - dx * size * 0.3;
+		float nY = y - dy * size * 0.3;
+		// a dark outline first, then filled with lines from the tip
+		m_MapDraw.DrawLine(tipX, tipY, lX, lY, 6, ARGB(200, 0, 0, 0));
+		m_MapDraw.DrawLine(tipX, tipY, rX, rY, 6, ARGB(200, 0, 0, 0));
+		m_MapDraw.DrawLine(lX, lY, nX, nY, 6, ARGB(200, 0, 0, 0));
+		m_MapDraw.DrawLine(rX, rY, nX, nY, 6, ARGB(200, 0, 0, 0));
+		for (int i = 0; i <= 8; i++)
+		{
+			float k = i / 8.0;
+			float bX = lX + (nX - lX) * k * 2;
+			float bY = lY + (nY - lY) * k * 2;
+			if (k > 0.5)
+			{
+				bX = nX + (rX - nX) * (k - 0.5) * 2;
+				bY = nY + (rY - nY) * (k - 0.5) * 2;
+			}
+			m_MapDraw.DrawLine(tipX, tipY, bX, bY, 3, color);
+		}
+	}
+
+	void Ring(float x, float y, float r, float width, int color)
+	{
+		float lastX = x + r;
+		float lastY = y;
+		for (int i = 1; i <= 16; i++)
+		{
+			float a = i * Math.PI2 / 16;
+			float nx = x + Math.Cos(a) * r;
+			float ny = y + Math.Sin(a) * r;
+			m_MapDraw.DrawLine(lastX, lastY, nx, ny, width, color);
+			lastX = nx;
+			lastY = ny;
+		}
+	}
+
+	static bool Inside(float x, float y, float w, float h, float margin)
+	{
+		return x >= margin && y >= margin && x <= w - margin && y <= h - margin;
+	}
+
+	// thin km lines over the map, with their numbers (00, 01, 02...) along the top and left edges, like iZurvive
+	void DrawGrid(float w, float h)
+	{
+		float size = GetGame().GetWorld().GetWorldSize();
+		if (size <= 0)
 			return;
-		string icon = "\\dz\\gear\\navigation\\data\\map_tree_ca.paa";
-		m_Map.ClearUserMarks();
-		if (m_HasMark)
-			m_Map.AddUserMark(m_Mark, "Marker " + Metres(m_Mark), ARGB(255, 255, 205, 40), icon);
+		float step = 1000;
+		while (size / step > ${GRID_LABELS})
+			step = step * 2;
+		int cells = Math.Ceil(size / step);
+		int lineColor = ARGB(90, 20, 20, 20);
+		for (int i = 0; i <= cells; i++)
+		{
+			vector vx = OnCanvas(Vector(i * step, 0, 0));
+			if (vx[0] >= 0 && vx[0] <= w)
+				m_MapDraw.DrawLine(vx[0], 0, vx[0], h, 1, lineColor);
+			vector hz = OnCanvas(Vector(0, 0, size - i * step));
+			if (hz[1] >= 0 && hz[1] <= h)
+				m_MapDraw.DrawLine(0, hz[1], w, hz[1], 1, lineColor);
+		}
+		for (int g = 0; g < m_GX.Count(); g++)
+		{
+			int km = Math.Round(g * step / 1000);
+			string label = km.ToStringLen(2);
+			Widget gx = m_GX.Get(g);
+			Widget gz = m_GZ.Get(g);
+			bool used = g < cells;
+			if (gx)
+			{
+				vector cx = OnCanvas(Vector((g + 0.5) * step, 0, 0));
+				bool showX = used && cx[0] >= 50 && cx[0] <= w - 20;
+				gx.Show(showX);
+				if (showX)
+				{
+					gx.SetPos(cx[0] - 15, 4);
+					Label("gx" + g.ToString() + "_t", label);
+				}
+			}
+			if (gz)
+			{
+				vector cz = OnCanvas(Vector(0, 0, size - (g + 0.5) * step));
+				bool showZ = used && cz[1] >= 32 && cz[1] <= h - 20;
+				gz.Show(showZ);
+				if (showZ)
+				{
+					gz.SetPos(4, cz[1] - 10);
+					Label("gz" + g.ToString() + "_t", label);
+				}
+			}
+		}
+	}
+
+	// every frame: the grid, you (a red arrow pointing where you face), the marker and a dashed line between them
+	void DrawMap()
+	{
+		if (!m_Map || !m_MapDraw)
+			return;
+		m_MapDraw.Clear();
+		float w;
+		float h;
+		m_MapDraw.GetScreenSize(w, h);
 		Man me = GetGame().GetPlayer();
-		string s = "";
 		vector pos;
 		if (me)
 		{
 			pos = me.GetPosition();
-			m_Map.AddUserMark(pos, "You", ARGB(255, 255, 45, 45), icon);
-			int h = Math.Round(pos[1]);
-			s = "You: " + Metres(pos) + "   height " + h.ToString() + " m   facing " + Facing(me.GetDirection());
+			if (s_Follow)
+				m_Map.SetMapPos(pos);
 		}
+		DrawGrid(w, h);
+		float meX = -1;
+		float meY = -1;
+		if (me)
+		{
+			vector c = OnCanvas(pos);
+			vector look = me.GetDirection();
+			vector ahead = OnCanvas(pos + Vector(look[0], 0, look[2]) * 50);
+			float dx = ahead[0] - c[0];
+			float dy = ahead[1] - c[1];
+			float len = Math.Sqrt(dx * dx + dy * dy);
+			if (len < 0.001)
+			{
+				dx = 0;
+				dy = -1;
+			}
+			else
+			{
+				dx = dx / len;
+				dy = dy / len;
+			}
+			meX = c[0];
+			meY = c[1];
+			if (Inside(meX, meY, w, h, 16))
+			{
+				Ring(meX, meY, 16, 2, ARGB(140, 255, 60, 50));
+				Arrow(meX, meY, dx, dy, 13, ARGB(255, 240, 40, 35));
+			}
+			else
+			{
+				// off the part you see: a small arrow on the edge points towards you
+				float tx = meX - w / 2;
+				float ty = meY - h / 2;
+				float tl = Math.Sqrt(tx * tx + ty * ty);
+				if (tl > 0.001)
+				{
+					float ex = Math.Clamp(meX, 16, w - 16);
+					float ey = Math.Clamp(meY, 16, h - 16);
+					Arrow(ex, ey, tx / tl, ty / tl, 9, ARGB(255, 255, 70, 60));
+				}
+			}
+		}
+		if (s_HasMark)
+		{
+			vector m = OnCanvas(s_Mark);
+			float mx = m[0];
+			float my = m[1];
+			if (me)
+			{
+				// dashes from you to the marker, where they are on the map
+				float lx = mx - meX;
+				float ly = my - meY;
+				float ll = Math.Sqrt(lx * lx + ly * ly);
+				for (float t = 0; t < ll; t += 14)
+				{
+					float t2 = Math.Min(t + 8, ll);
+					float x1 = meX + lx * t / ll;
+					float y1 = meY + ly * t / ll;
+					float x2 = meX + lx * t2 / ll;
+					float y2 = meY + ly * t2 / ll;
+					if (Inside(x1, y1, w, h, 0) && Inside(x2, y2, w, h, 0))
+						Line(x1, y1, x2, y2, 2, ARGB(230, 255, 255, 255));
+				}
+			}
+			if (Inside(mx, my, w, h, 10))
+			{
+				Ring(mx, my, 9, 6, ARGB(200, 0, 0, 0));
+				Ring(mx, my, 9, 3, ARGB(255, 255, 205, 40));
+				Line(mx - 4, my, mx + 4, my, 2, ARGB(255, 255, 205, 40));
+				Line(mx, my - 4, mx, my + 4, 2, ARGB(255, 255, 205, 40));
+			}
+			else
+				Ring(Math.Clamp(mx, 10, w - 10), Math.Clamp(my, 10, h - 10), 5, 4, ARGB(255, 255, 205, 40));
+		}
+		MapText(me, pos);
+	}
+
+	// the bar under the map, and the coordinates next to the mouse
+	void MapText(Man me, vector pos)
+	{
+		string s = "";
+		if (me)
+		{
+			int hgt = Math.Round(pos[1]);
+			vector look = me.GetDirection();
+			s = "You  " + Metres(pos) + "    grid " + Grid(pos) + "    " + hgt.ToString() + " m up    facing " + Bearing(look[0], look[2]);
+			if (s_HasMark)
+				s += "        Marker  " + Far(vector.Distance(Vector(pos[0], 0, pos[2]), Vector(s_Mark[0], 0, s_Mark[2]))) + " away, " + Bearing(s_Mark[0] - pos[0], s_Mark[2] - pos[2]);
+		}
+		if (m_MapInfo)
+			m_MapInfo.SetText(s);
+		if (!m_MapMouse)
+			return;
 		int mx;
 		int my;
 		GetMousePos(mx, my);
+		bool show = OnMap(mx, my);
+		m_MapMouse.Show(show);
+		if (!show)
+			return;
+		vector cursor = m_Map.ScreenToMap(Vector(mx, my, 0));
+		int cx = Math.Round(cursor[0] * 100);
+		int cz = Math.Round(cursor[2] * 100);
+		float fx = cx / 100.0;
+		float fz = cz / 100.0;
+		string at = fx.ToString() + " / " + fz.ToString();
+		if (me)
+			at += "    " + Far(vector.Distance(Vector(pos[0], 0, pos[2]), Vector(cursor[0], 0, cursor[2])));
+		Label("mapmouse_t", at);
+		float gx;
+		float gy;
+		m_MapGrid.GetScreenPos(gx, gy);
+		float gw;
+		float gh;
+		m_MapGrid.GetScreenSize(gw, gh);
+		float bx = Math.Clamp(mx - gx - 120, 2, gw - 242);
+		float by = my - gy + 24;
+		if (by > gh - 30)
+			by = my - gy - 52;
+		m_MapMouse.SetPos(bx, by);
+	}
+
+	bool InsideWidget(Widget wd, int x, int y)
+	{
+		if (!wd || !wd.IsVisible())
+			return false;
 		float wx;
 		float wy;
 		float ww;
 		float wh;
-		m_Map.GetScreenPos(wx, wy);
-		m_Map.GetScreenSize(ww, wh);
-		bool inside = mx >= wx && my >= wy && mx <= wx + ww && my <= wy + wh;
-		if (inside)
-		{
-			vector cursor = m_Map.ScreenToMap(Vector(mx, my, 0));
-			s += "      Mouse: " + Metres(cursor);
-			if (me)
-			{
-				vector flat = Vector(pos[0], 0, pos[2]);
-				vector at = Vector(cursor[0], 0, cursor[2]);
-				int dist = Math.Round(vector.Distance(flat, at));
-				s += " (" + dist.ToString() + " m away)";
-			}
-		}
-		s += "      Click: marker   Double-click: teleport   Right-click: you";
-		if (m_MapInfo)
-			m_MapInfo.SetText(s);
+		wd.GetScreenPos(wx, wy);
+		wd.GetScreenSize(ww, wh);
+		return x >= wx && y >= wy && x <= wx + ww && y <= wy + wh;
 	}
 
-	override bool OnMouseButtonDown(Widget w, int x, int y, int button)
+	// on the map itself, not on a button or the bar over it
+	bool OnMap(int x, int y)
 	{
-		if (m_Map && w == m_Map && m_Tab == 8)
+		if (!InsideWidget(m_Map, x, y) || InsideWidget(m_MapBar, x, y))
+			return false;
+		foreach (Widget tool : m_MapTools)
 		{
-			if (button == 0)
-			{
-				m_Mark = m_Map.ScreenToMap(Vector(x, y, 0));
-				m_HasMark = true;
-			}
-			else if (button == 1)
-				CentreOnMe();
-			UpdateMap();
+			if (InsideWidget(tool, x, y))
+				return false;
 		}
-		return false;
+		return true;
+	}
+
+	// a click (not a drag) puts the marker there; right-click removes it. Read from the mouse itself each frame,
+	// because the map keeps the button events for its own dragging
+	void MapMouse()
+	{
+		int x;
+		int y;
+		GetMousePos(x, y);
+		bool left = (GetMouseState(MouseState.LEFT) & MB_PRESSED_MASK) != 0;
+		bool right = (GetMouseState(MouseState.RIGHT) & MB_PRESSED_MASK) != 0;
+		if ((left && !m_LeftWas) || (right && !m_RightWas))
+		{
+			m_DownInside = OnMap(x, y);
+			m_Dragged = false;
+			m_DownX = x;
+			m_DownY = y;
+		}
+		if ((left || right) && m_DownInside && !m_Dragged && (Math.AbsInt(x - m_DownX) > 5 || Math.AbsInt(y - m_DownY) > 5))
+		{
+			m_Dragged = true;
+			// you moved the map yourself: stop pulling it back to you
+			if (left && s_Follow)
+			{
+				s_Follow = false;
+				MapButtons();
+			}
+		}
+		if (!left && m_LeftWas && m_DownInside && !m_Dragged && OnMap(x, y))
+		{
+			s_Mark = m_Map.ScreenToMap(Vector(x, y, 0));
+			s_HasMark = true;
+			MapButtons();
+		}
+		if (!right && m_RightWas && m_DownInside && !m_Dragged && s_HasMark)
+		{
+			s_HasMark = false;
+			MapButtons();
+		}
+		m_LeftWas = left;
+		m_RightWas = right;
+		s_MapScale = m_Map.GetScale();
 	}
 
 	void Run(int button)
 	{
 		string value = Selected();
 		if (m_Tab == 8)
-		{
-			if (button == 0)
-				CentreOnMe();
-			else if (button == 1)
-			{
-				if (m_HasMark)
-					TeleportTo(m_Mark);
-				else
-					Status("Click the map to put a marker there first (or double-click it to go straight there).");
-			}
-			else if (button == 2)
-				Zoom(0.5);
-			else if (button == 3)
-				Zoom(2);
-			UpdateMap();
 			return;
-		}
 		if (m_Tab == 6)
 		{
 			${T}_BuildTab.Run(this, button, value, m_Search.GetText());
@@ -2825,6 +3220,8 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 			Close();
 			return true;
 		}
+		if (m_Tab == 8 && MapTool(name))
+			return true;
 		if (name == "hudbtn")
 		{
 			${T}_Data.s_Hud = !${T}_Data.s_Hud;
@@ -2861,10 +3258,10 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 	{
 		if (m_Map && w == m_Map && m_Tab == 8)
 		{
-			m_Mark = m_Map.ScreenToMap(Vector(x, y, 0));
-			m_HasMark = true;
-			TeleportTo(m_Mark);
-			UpdateMap();
+			s_Mark = m_Map.ScreenToMap(Vector(x, y, 0));
+			s_HasMark = true;
+			TeleportTo(s_Mark);
+			MapButtons();
 			return true;
 		}
 		if (w == m_List && m_Tab != 4 && m_Tab != 5)
@@ -2937,7 +3334,10 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 			m_Status.SetText(m_SeenStatus);
 		}
 		if (m_Tab == 8)
-			UpdateMap();
+		{
+			MapMouse();
+			DrawMap();
+		}
 		m_Refresh += timeslice;
 		if (m_Refresh < 0.5)
 			return;
@@ -3020,8 +3420,10 @@ Both sides need both mods, even if ${mod} is normally server-only.
 In game press ${KEY}:
   Spawn          every item, weapon, vehicle, infected, animal and building in the game (from every map),
                  your mod's items first. In your hands, in your inventory, on the ground, or where you look.
-  Map            the map you're playing on with you on it (red), live. Click puts a marker (yellow),
-                 double-click teleports you there, right-click centres on you, drag and wheel move and zoom.
+  Map            the map you're playing on, like iZurvive: km grid with numbers, a red arrow for you and
+                 where you face, coordinates by the mouse. Click puts a marker (yellow, with a line and the
+                 distance), right-click removes it, double-click teleports you there. Drag and the wheel move
+                 and zoom; Follow me keeps you in the middle.
   Build          bunkers, buildings, walls, wrecks, rocks and trees, placed in Build mode (below).
                  Move, copy or delete what you look at (also parts of the map), clear an area, undo.
                  Build mode & tools: Build mode on / off, grid, mouse wheel step, slope, natural variety.
@@ -3102,5 +3504,5 @@ Config changes (item stats, textures, recipes) still need a server restart.
 
   // the .layout helpers, for other in-game windows (settingsmenu.js)
   const ui = { node, rel, exact, panel, text, multi, button, list, edit };
-  root.DZTest = { build, rpcBase, testName, menuLayout, hudLayout, TABS, ORDER, KEY, FLY_KEY, BUILD_KEY, flyJuncture, ui };
+  root.DZTest = { build, rpcBase, testName, menuLayout, hudLayout, TABS, ORDER, MAP_TOOLS, KEY, FLY_KEY, BUILD_KEY, flyJuncture, ui };
 })(typeof window !== 'undefined' ? window : globalThis);

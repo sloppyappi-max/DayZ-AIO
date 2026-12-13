@@ -538,12 +538,33 @@
   function busy() { return !!(job || (st && st.busy)); }
 
   const JOB_WHAT = { build: 'Making the map', pack: 'Packing the map', scan: 'Measuring DayZ\'s buildings', navmesh: 'Making the navigation mesh' };
+  // the steps of each job, by the step name the desktop app sends
+  const JOB_STEPS = {
+    build: [['heights', 'Real ground heights'], ['osm', 'Roads, buildings and forests from OpenStreetMap'], ['build', 'Building the world'], ['write', 'Writing the map files'], ['mission', 'Server mission']],
+    pack: [['pack', 'Packing']],
+  };
+  function stepLabel(kind, step) {
+    const list = JOB_STEPS[kind] || [];
+    const i = list.findIndex((x) => x[0] === step);
+    return i < 0 ? '' : list.length > 1 ? `Step ${i + 1} of ${list.length}: ${list[i][1]}` : list[i][1];
+  }
+  function clock(ms) {
+    const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = String(t % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+  }
+  let clockTimer = 0;
+  function tickClock() {
+    const c = document.getElementById('rmJobClock');
+    if (!job || !c) { clearInterval(clockTimer); clockTimer = 0; return; }
+    c.textContent = clock(Date.now() - job.started);
+  }
   function jobEndHtml() {
     const e = jobEnd, pct = Math.round((e.fraction || 0) * 100);
     const what = JOB_WHAT[e.job] || 'The job';
     const head = e.bad ? `${what} failed` : `${what}: stopped`;
-    const full = `${head} at ${pct}%${e.step ? ` (${e.step})` : ''}: ${e.text}`;
-    return `<div class="tj-row"><b class="tj-head">${esc(head)}</b><span class="tj-pct">at ${pct}%</span><span style="flex:1"></span>
+    const where = [e.stepName, e.took ? `after ${e.took}` : ''].filter(Boolean).join(', ');
+    const full = `${head} at ${pct}%${where ? ` (${where})` : ''}${e.step ? `, while: ${e.step}` : ''}. ${e.text}`;
+    return `<div class="tj-row"><b class="tj-head">${esc(head)}</b><span class="tj-pct">at ${pct}%</span>${where ? `<span class="tj-step">${esc(where)}</span>` : ''}<span style="flex:1"></span>
       ${e.bad ? '<button class="small" data-tj="copy" data-tip="Copies the error, with how far it got, so you can paste it into a message.">Copy</button>' : ''}
       <button class="small" data-tj="close" aria-label="Close" data-tip="Hides this message.">✕</button></div>
       <div class="tj-msg" id="rmJobText" title="${esc(full)}">${esc(e.text)}</div>
@@ -554,8 +575,11 @@
     const pct = Math.round((job.fraction || 0) * 100);
     const what = JOB_WHAT[job.job] || 'Working';
     // shown in the top bar, so it stays in view while the page scrolls (and on other pages)
-    return `<div class="tj-row"><b>${what}</b><span class="tj-pct" id="rmJobPct">${pct}%</span><span class="tj-text" id="rmJobText" title="${esc(job.text || '')}">${esc(job.text || '')}</span>
+    const sl = stepLabel(job.job, job.step);
+    return `<div class="tj-row"><b>${what}</b><span class="tj-pct" id="rmJobPct">${pct}%</span><span class="tj-step" id="rmJobStep">${esc(sl)}</span><span style="flex:1"></span>
+      <span class="tj-clock" id="rmJobClock" data-tip="How long it has been running.">${clock(Date.now() - job.started)}</span>
       <button class="small" data-tj="cancel" data-tip="Stops what's running. Anything it had finished is kept.">Stop</button></div>
+      <div class="tj-msg" id="rmJobText" title="${esc(job.text || '')}">${esc(job.text || '')}</div>
       <div class="bar" role="progressbar" aria-label="${what}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i id="rmBar" style="width:${pct}%"></i></div>`;
   }
 
@@ -1192,6 +1216,7 @@
     el.classList.toggle('stopped', !job && !!jobEnd && !jobEnd.bad);
     el.setAttribute('role', !job && jobEnd && jobEnd.bad ? 'alert' : 'status');
     el.innerHTML = jobHtml();
+    if (job && !clockTimer) clockTimer = setInterval(tickClock, 1000);
     if (!el.dataset.bound) {
       el.dataset.bound = '1';
       el.addEventListener('click', async (e) => {
@@ -1241,7 +1266,7 @@
       const want = st.maps.find((m) => m.name === S.name) || st.maps[0];
       try { opened = await ctx.call('realmap.open', { name: want.name }); } catch (e) { /* shown when asked */ }
     }
-    if (st && st.busy && !job) job = { job: 'build', fraction: 0, text: 'Still working…' };
+    if (st && st.busy && !job) job = { job: 'build', fraction: 0, text: 'Still working…', step: '', started: Date.now() };
     if (st && !st.busy && job && !running) job = null;
     paintAll();
   }
@@ -1251,14 +1276,15 @@
   async function run(kind, fn) {
     if (running) return null;
     running = true;
-    job = { job: kind, fraction: 0, text: 'Starting…' };
+    job = { job: kind, fraction: 0, text: 'Starting…', step: '', started: Date.now() };
     jobEnd = null; clearTimeout(jobEndTimer);
     paintAll();
     try { return await fn(); } catch (e) {
       const stopped = /^Stopp/.test(e.message);
       say(e.message, stopped ? 'w' : 'e');
       // the top bar keeps showing what went wrong (an error until it's closed, a stop for a few seconds)
-      jobEnd = { job: kind, bad: !stopped, text: e.message || 'Something went wrong.', fraction: job ? job.fraction : 0, step: job && job.text !== 'Starting…' ? job.text : '' };
+      jobEnd = { job: kind, bad: !stopped, text: e.message || 'Something went wrong.', fraction: job ? job.fraction : 0, step: job && job.text !== 'Starting…' ? job.text : '',
+        stepName: job ? stepLabel(kind, job.step) : '', took: job && job.started ? clock(Date.now() - job.started) : '' };
       if (stopped) jobEndTimer = setTimeout(() => { if (jobEnd && !jobEnd.bad) { jobEnd = null; paintJob(); } }, 8000);
       return null;
     } finally { running = false; job = null; await refresh(); }
@@ -1513,12 +1539,15 @@
 
   // a progress message from the desktop app
   function progress(m) {
-    if (!job) job = { job: m.job, fraction: 0, text: '' };
+    if (!job) job = { job: m.job, fraction: 0, text: '', step: '', started: Date.now() };
     job.job = m.job; job.fraction = m.fraction; job.text = m.text;
-    const bar = document.getElementById('rmBar'), t = document.getElementById('rmJobText'), p = document.getElementById('rmJobPct');
+    if (m.step && m.step !== 'done') job.step = m.step;
+    const bar = document.getElementById('rmBar'), t = document.getElementById('rmJobText'), p = document.getElementById('rmJobPct'), sl = document.getElementById('rmJobStep');
     const pct = Math.round((m.fraction || 0) * 100);
-    if (bar && t && p) { bar.style.width = pct + '%'; bar.parentElement.setAttribute('aria-valuenow', pct); t.textContent = m.text; t.title = m.text; p.textContent = pct + '%'; }
-    else paintJob();
+    if (bar && t && p && sl) {
+      bar.style.width = pct + '%'; bar.parentElement.setAttribute('aria-valuenow', pct); t.textContent = m.text; t.title = m.text; p.textContent = pct + '%';
+      sl.textContent = stepLabel(job.job, job.step);
+    } else paintJob();
   }
 
   /** What isn't saved on this page, for the warning when the app closes ('' when nothing). */

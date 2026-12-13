@@ -236,7 +236,7 @@ public static class TerrainWriter
             Png.Write(Tex($@"data\layers\s_{ti:000}_{tj:000}_lco.png").Png, sat, System.IO.Compression.CompressionLevel.Fastest);
             Png.Write(Tex($@"data\layers\m_{ti:000}_{tj:000}_lca.png").Png, mask, System.IO.Compression.CompressionLevel.Fastest);
             int dn = Interlocked.Increment(ref doneTiles);
-            progress?.Report(new Progress("write", 0.05 + 0.6 * dn / (tiles * tiles), $"Ground textures: tile {dn} of {tiles * tiles}"));
+            progress?.Report(new Progress("write", 0.05 + 0.6 * dn / (tiles * tiles), $"Writing the ground textures: tile {dn} of {tiles * tiles} (satellite colour and surface mask PNGs)"));
         });
         ct.ThrowIfCancellationRequested();
 
@@ -265,13 +265,13 @@ public static class TerrainWriter
         }
 
         // ---- whole-map textures: outside the map, mid-distance detail, grass shading
-        progress?.Report(new Progress("write", 0.7, "Map-wide textures"));
+        progress?.Report(new Progress("write", 0.7, "Writing the map-wide textures: the land outside the map, distant detail and ground shading"));
         WriteOutside(w, Tex($@"data\{low}_outside_co.png").Png);
         WriteMiddle(Tex($@"data\{low}_middle_mco.png").Png, o.Seed);
         WriteGlobalNormal(w, Tex($@"data\{low}_global_nohq.png").Png);
 
         // ---- the world file
-        progress?.Report(new Progress("write", 0.8, "World file"));
+        progress?.Report(new Progress("write", 0.8, $"Writing the world file ({low}.wrp): {w.Heights.Length:#,0} height points, {materials.Count:#,0} ground materials, {w.Objects.Count:#,0} objects"));
         var wrpPath = Path.Combine(src, "world", low + ".wrp");
         new WrpFile
         {
@@ -286,7 +286,7 @@ public static class TerrainWriter
         File.WriteAllText(Path.Combine(src, MapPacker.Marker),
             $"Made by DayZ AIO's real-world map maker: {o.Title} ({o.Lat.ToString("0.#####", CultureInfo.InvariantCulture)}, {o.Lon.ToString("0.#####", CultureInfo.InvariantCulture)}), {L.Size} m.\r\n", new UTF8Encoding(false));
 
-        progress?.Report(new Progress("write", 0.9, "Preview"));
+        progress?.Report(new Progress("write", 0.9, "Drawing the preview picture"));
         var preview = Path.Combine(workDir, "preview.png");
         WritePreview(w, preview, 768);
         progress?.Report(new Progress("write", 1, "Map files written"));
