@@ -204,7 +204,7 @@ internal sealed partial class Bridge
         Process? proc = null;
         try
         {
-            var (args, output) = BuildingScan.Prepare(server);
+            var (args, output) = await Task.Run(() => BuildingScan.Prepare(server)); // copies the Chernarus mission: off the window's thread
             var partial = Path.Combine(Path.GetDirectoryName(output)!, Path.ChangeExtension(BuildingScan.OutputFile, ".tmp"));
             progress.Report(new Progress("scan", 0.02, "Starting DayZ Server with the scan mission…"));
             proc = Process.Start(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"), args)
