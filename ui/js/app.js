@@ -2338,7 +2338,13 @@
       const other = el.value.startsWith('m:') ? knownMap(el.value.slice(2)) : null;
       const m = other ? null : C.MAPS.find((x) => x.id === el.value);
       if (!m && !other) return;
-      if (other) { P.world.map = 'custom'; P.world.mission = other.mission; P.world.size = other.size; }
+      if (other) {
+        P.world.map = 'custom'; P.world.mission = other.mission; P.world.size = other.size;
+        // on the Modded server page, your own map's mod goes in the list too: the server needs it to load the map
+        const made = (madeMaps || []).find((x) => String(x.mission || '').toLowerCase() === other.mission.toLowerCase());
+        const row = made && P.modded.mods.find((x) => (x.name || '').toLowerCase() === ('@' + made.name).toLowerCase());
+        if (made && ui.sec === 'modded' && !(row && row.on)) { A['mod-addmap'](made.name); touch(); changed(); return; }
+      }
       else {
         // "Another map": start from an empty mission folder, so it isn't taken for the map picked before
         if (m.id === 'custom' && (P.world.map !== 'custom' || knownMap(P.world.mission))) P.world.mission = '';
