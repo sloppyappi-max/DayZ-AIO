@@ -1520,8 +1520,10 @@ ${live.length ? `		if (all || what == "flags")
     return `// ${T}: flying, switched on and off with ${FLY_KEY} or the Test menu (Player & world).
 // The server switches it with a sync juncture, so your game and the server start and stop flying on the same frame.
 // While flying, W A S D fly where you look (look up to climb, down to dive), Shift is fast. Your game reads the keys
-// and the camera itself (${T}_FlyInput), moves you at once and sends the same speed to the server, which moves you
-// the same way: DayZ's walking controls don't reach a script command, so they can't be what moves you.
+// and the camera (${T}_FlyInput) and sends the speed to the server. The server moves you every frame by setting your
+// position, the same way a teleport does, and DayZ brings your game along: since DayZ 1.28 the server corrects any
+// movement your game makes by itself in a scripted command, so moving you in the command alone left you stuck.
+// The command itself only holds you in the air (no falling, no walking animation).
 // Switching it off puts you on the roof, floor, ground or water right below you: no fall damage.
 class ${T}_Fly extends HumanCommandScript
 {
@@ -1561,18 +1563,13 @@ class ${T}_Fly extends HumanCommandScript
 			PostPhys_SetPosition(LandingSpot(m_Player, m_Start));
 			return false;
 		}
-		vector pos = m_Start + FlyStep(pDt);
+		// stay where the server last put you
+		vector pos = m_Start;
 		float lowest = GetGame().SurfaceY(pos[0], pos[2]) + 0.05;
 		if (pos[1] < lowest)
 			pos[1] = lowest;
 		PostPhys_SetPosition(pos);
 		return true;
-	}
-
-	// how far to fly this frame: the speed your game asked for (on the server, the last one it sent)
-	vector FlyStep(float dt)
-	{
-		return m_Player.${T}_FlyVelocity() * dt;
 	}
 
 	// where you land: the first roof, floor or ground below, or the sea if that's higher
@@ -1613,10 +1610,19 @@ class ${T}_FlyInput
 		return Math.Clamp(ua.LocalValue(), 0, 1);
 	}
 
+	protected static int s_LoggedAt;
+
 	static void Update(PlayerBase player, bool menuOpen)
 	{
 		vector vel = vector.Zero;
 		bool flying = player && player.${T}_IsFlying();
+		int t = GetGame().GetTime();
+		if (flying && t - s_LoggedAt > 2000)
+		{
+			// in your game's script log, to see what fly mode reads if it doesn't move you
+			s_LoggedAt = t;
+			Print("[${T}] fly (game): speed " + s_Vel.ToString() + "  at " + player.GetPosition().ToString() + "  menu open " + menuOpen.ToString());
+		}
 		if (flying && !menuOpen)
 		{
 			float ahead = Held("UAMoveForward", KeyCode.KC_W) - Held("UAMoveBack", KeyCode.KC_S);
@@ -1657,16 +1663,8 @@ modded class PlayerBase
 	protected bool m_${T}_Fly;
 	protected bool m_${T}_FlyWanted;
 	protected vector m_${T}_FlyVel;
-
-	// how fast and where to fly: on the server what the player's game last sent, in that game what its keys ask for
-	vector ${T}_FlyVelocity()
-	{
-		if (GetGame().IsServer())
-			return m_${T}_FlyVel;
-		if (this == GetGame().GetPlayer())
-			return ${T}_FlyInput.s_Vel;
-		return vector.Zero;
-	}
+	protected int m_${T}_FlyVelAt;
+	protected int m_${T}_FlyLogAt;
 
 	// server: the speed the player's game sent ("x|y|z" in m/s), only while flying and never faster than Shift
 	void ${T}_SetFlyVel(array<string> a)
@@ -1679,6 +1677,32 @@ modded class PlayerBase
 		if (len > 75)
 			v = v * (75 / len);
 		m_${T}_FlyVel = v;
+		m_${T}_FlyVelAt = GetGame().GetTime();
+	}
+
+	// server, every frame: moves a flying player the speed their game last sent, by setting the position (like a
+	// teleport, which DayZ sends on to the player's game). Stops if the game stops sending (the window lost focus).
+	void ${T}_FlyServerStep(float dt)
+	{
+		if (!m_${T}_FlyWanted)
+			return;
+		int now = GetGame().GetTime();
+		if (now - m_${T}_FlyLogAt > 2000)
+		{
+			m_${T}_FlyLogAt = now;
+			Print("[${T}] fly (server): flying " + m_${T}_Fly.ToString() + "  speed " + m_${T}_FlyVel.ToString() + "  at " + GetPosition().ToString());
+		}
+		if (!m_${T}_Fly || IsInVehicle())
+			return;
+		if (now - m_${T}_FlyVelAt > 1000)
+			m_${T}_FlyVel = vector.Zero;
+		if (m_${T}_FlyVel.Length() < 0.01)
+			return;
+		vector pos = GetPosition() + m_${T}_FlyVel * Math.Min(dt, 0.1);
+		float lowest = GetGame().SurfaceY(pos[0], pos[2]) + 0.05;
+		if (pos[1] < lowest)
+			pos[1] = lowest;
+		SetPosition(pos);
 	}
 
 	bool ${T}_IsFlying()
@@ -1782,6 +1806,22 @@ modded class MissionServer
 		super.InvokeOnConnect(player, identity);
 		if (${T}_Server.s_Me)
 			${T}_Server.s_Me.OnConnect(player, identity);
+	}
+
+	protected ref array<Man> m_${T}_Men = new array<Man>;
+
+	// flying players move here, every server frame
+	override void OnUpdate(float timeslice)
+	{
+		super.OnUpdate(timeslice);
+		m_${T}_Men.Clear();
+		GetGame().GetPlayers(m_${T}_Men);
+		foreach (Man man : m_${T}_Men)
+		{
+			PlayerBase pb = PlayerBase.Cast(man);
+			if (pb)
+				pb.${T}_FlyServerStep(timeslice);
+		}
 	}
 }
 
