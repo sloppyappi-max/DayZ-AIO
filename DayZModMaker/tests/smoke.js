@@ -53,6 +53,15 @@ for (const name of Object.keys(C.TEMPLATES)) {
     // methods named like a DayZ class get resolved to the class ("Too many parameters for 'PlayerStats' method")
     const clash = f.data.match(/^\s*(?:static\s+|override\s+|private\s+|protected\s+)*[\w<>,]+\s+(PlayerStats|Shape|Pos|Weather|Object|Man|Hit|Param)\s*\(/m);
     assert(!clash, `${name} ${f.path}: method named like a DayZ class: ${clash && clash[1]}`);
+    // DayZ refuses one expression that joins too many pieces with + ("Formula too complex"; vanilla 1.30 never goes
+    // past 15 plain pieces or 13 with calls): every statement stays at 11 pieces or fewer
+    const plain = f.data.replace(/\/\/[^\n]*/g, '').replace(/"(?:[^"\\]|\\.)*"/g, 'S');
+    let line = 1;
+    for (const st of plain.split(/[;{}]/)) {
+      const plus = (st.match(/(?<![+])\+(?![+=])/g) || []).length + (/\+=/.test(st) ? 1 : 0);
+      assert(plus + 1 <= 11, `${name} ${f.path} near line ${line}: ${plus + 1} pieces joined with + in one statement (DayZ: "Formula too complex")`);
+      line += (st.match(/\n/g) || []).length;
+    }
   }
   if (out) {
     const files = [...r.files, { path: `@${r.mod}/addons/${r.mod}.pbo`, data: pbo }].map((f) => ({ path: `${r.mod}/${f.path}`, data: f.data }));
@@ -328,8 +337,9 @@ assert(D.KEY === 'F8' && D.FLY_KEY === 'F7' && D.BUILD_KEY === 'F6', 'test keys:
 // the Test menu's "Save to mod" message: the fields the game sends, the count the server waits for, and SetValue's parameters agree
 {
   const code = tr.test.pboFiles.filter((f) => /\.c$/.test(f.path)).map((f) => f.data).join('\n');
-  const send = /_Data\.Send\("edit", "set\|"([^;]*)\);/.exec(code);
-  const sent = send ? 2 + (send[1].match(/"\|"/g) || []).length : 0; // "set", the first field, then one per separator
+  // the message is built in two steps (DayZ refuses one line that joins too many pieces), then sent
+  const send = /string msg = "set\|"([^;]*);\s*msg \+= ([^;]*);\s*\w+_Data\.Send\("edit", msg\);/.exec(code);
+  const sent = send ? 2 + ((send[1] + ' + ' + send[2]).match(/"\|"/g) || []).length : 0; // "set", the first field, then one per separator
   const recv = /what == "set" && a\.Count\(\) >= (\d+)\)\s*SetValue\(([^;]*)\);/.exec(code);
   const decl = /void SetValue\(([^)]*)\)/.exec(code);
   const args = recv ? recv[2].split(',').length : -1;

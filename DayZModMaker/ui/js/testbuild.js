@@ -549,7 +549,10 @@ ${objs.map((o) => `\t\tAdd(${o.src}, ${es(o.type)}, "${v3(o.pos)}", "${v3(o.ori)
 			b = m_List[k];
 		if (b && b.m_Picked)
 		{
-			string old = "move|" + k.ToString() + "|" + Flag(b.m_Changed) + "|" + b.m_Type + "|" + ${T}_Data.V(b.m_Pos) + "|" + ${T}_Data.V(b.m_Ypr) + "|" + Hundredths(b.m_Scale) + "|" + Flag(b.m_Exact);
+			// built in steps: DayZ refuses one line that joins too many pieces ("Formula too complex")
+			string old = "move|" + k.ToString() + "|" + Flag(b.m_Changed) + "|" + b.m_Type + "|";
+			old += ${T}_Data.V(b.m_Pos) + "|" + ${T}_Data.V(b.m_Ypr) + "|";
+			old += Hundredths(b.m_Scale) + "|" + Flag(b.m_Exact);
 			m_Undo.Insert(old);
 		}
 		else
@@ -616,7 +619,10 @@ ${objs.map((o) => `\t\tAdd(${o.src}, ${es(o.type)}, "${v3(o.pos)}", "${v3(o.ori)
 			return;
 		}
 		vector pos = obj.GetPosition();
-		srv.Send(player, "ghost", "-1|" + copy + "|" + ${T}_Data.V(pos) + "|" + ${T}_Data.V(obj.GetOrientation()) + "|" + Hundredths(obj.GetScale()) + "|" + ${T}_Data.V(pos) + "|" + key);
+		string ghost = "-1|" + copy + "|" + ${T}_Data.V(pos) + "|";
+		ghost += ${T}_Data.V(obj.GetOrientation()) + "|" + Hundredths(obj.GetScale()) + "|";
+		ghost += ${T}_Data.V(pos) + "|" + key;
+		srv.Send(player, "ghost", ghost);
 		srv.Tell(player, "Moving " + ${T}_World.Label(copy) + " (part of the map): the original goes when you put this down (click or Insert).");
 	}
 
@@ -1894,7 +1900,8 @@ class ${T}_Builder
 		// moving something puts it down once; building places as many copies as you click
 		bool moving = m_Entry >= 0 || m_HideKey != "-";
 		int scale = Math.Round(m_Scale * 100);
-		string msg = "place|" + m_Type + "|" + ${T}_Data.V(pos) + "|" + ${T}_Data.V(ypr) + "|" + scale.ToString() + "|" + m_Entry.ToString() + "|" + m_HidePos + "|" + m_HideKey;
+		string msg = "place|" + m_Type + "|" + ${T}_Data.V(pos) + "|" + ${T}_Data.V(ypr) + "|";
+		msg += scale.ToString() + "|" + m_Entry.ToString() + "|" + m_HidePos + "|" + m_HideKey;
 		${T}_Data.Send("build", msg);
 		m_Entry = -1;
 		m_HidePos = "-";
@@ -1937,7 +1944,10 @@ class ${T}_Builder
 		if (${T}_BuildMode.s_On)
 		{
 			s = ${T}_BuildMode.TopLines();
-			s += "PLACING " + ${T}_World.Label(m_Type) + ", " + ModeText() + "     turn " + yaw.ToString() + "   tilt " + tilt.ToString() + "   lean " + lean.ToString() + "   height " + ${T}_World.M(m_Lift) + " m   size " + size.ToString() + "%   grid " + GridText() + "\\n";
+			// in short steps: DayZ refuses one line that joins too many pieces ("Formula too complex")
+			s += "PLACING " + ${T}_World.Label(m_Type) + ", " + ModeText();
+			s += "     turn " + yaw.ToString() + "   tilt " + tilt.ToString() + "   lean " + lean.ToString();
+			s += "   height " + ${T}_World.M(m_Lift) + " m   size " + size.ToString() + "%   grid " + GridText() + "\\n";
 			s += "Click: place     Right click or Delete: put it away     Wheel: turn " + s_Step.ToString() + " (Shift: 1)     Middle click: build what you look at instead\\n";
 			s += "Arrows: turn and raise     Ctrl + arrows: move one step     [ ]: tilt     ; ': lean     - =: size     End: straighten     Shift: slower\\n";
 			s += "Home: follow / line up / hold     Page Up / Down: recent things (" + RecentText() + ")     Backspace: undo     ${KEY}: objects, grid and settings";
@@ -2948,7 +2958,9 @@ ${SETTINGS.map(([key, label, kind, ownOnly]) => `\t\t${ownOnly ? 'if (own)\n\t\t
 		// "|" separates the fields of the message
 		string clean = value;
 		clean.Replace("|", "/");
-		${T}_Data.Send("edit", "set|" + s_Cls + "|" + key + "|" + clean + "|" + parent + "|" + s_Section + "|" + Addon());
+		string msg = "set|" + s_Cls + "|" + key + "|" + clean + "|";
+		msg += parent + "|" + s_Section + "|" + Addon();
+		${T}_Data.Send("edit", msg);
 		s_Set.Set(s_Cls + "|" + key, clean);
 		m.Fill();
 	}
