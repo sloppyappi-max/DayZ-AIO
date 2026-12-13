@@ -425,6 +425,8 @@ ${ids.map((id) => `\t\tm_Allowed.Insert(${es(id)});\n`).join('')}		m_View = new 
 		}
 		else if (cmd == "view")
 			m_View.Set(id, arg);
+		else if (cmd == "flyvel")
+			player.${T}_SetFlyVel(a);
 		else if (cmd == "look")
 			Look(id, a);
 		else if (cmd == "spawn")
@@ -1498,7 +1500,9 @@ ${live.length ? `		if (all || what == "flags")
   function flyC(T, mod) {
     return `// ${T}: flying, switched on and off with ${FLY_KEY} or the Test menu (Player & world).
 // The server switches it with a sync juncture, so your game and the server start and stop flying on the same frame.
-// While flying, W A S D fly where you look (look up to climb, down to dive), Shift is fast, walking is slow.
+// While flying, W A S D fly where you look (look up to climb, down to dive), Shift is fast. Your game reads the keys
+// and the camera itself (${T}_FlyInput), moves you at once and sends the same speed to the server, which moves you
+// the same way: DayZ's walking controls don't reach a script command, so they can't be what moves you.
 // Switching it off puts you on the roof, floor, ground or water right below you: no fall damage.
 class ${T}_Fly extends HumanCommandScript
 {
@@ -1507,6 +1511,7 @@ class ${T}_Fly extends HumanCommandScript
 	protected PlayerBase m_Player;
 	protected HumanInputController m_Input;
 	protected int m_SpeedVar;
+	// ${T}_FlyInput: 15 m/s, 70 with Shift
 	protected vector m_Start;
 
 	void ${T}_Fly(PlayerBase player)
@@ -1545,30 +1550,10 @@ class ${T}_Fly extends HumanCommandScript
 		return true;
 	}
 
-	// how far to fly this frame: where you look, 4 m/s walking, 15 running, 70 with Shift
+	// how far to fly this frame: the speed your game asked for (on the server, the last one it sent)
 	vector FlyStep(float dt)
 	{
-		if (!m_Input)
-			return vector.Zero;
-		float speed;
-		vector dir;
-		m_Input.GetMovement(speed, dir);
-		if (speed <= 0)
-			return vector.Zero;
-		float mps = 15;
-		if (speed > 2.5)
-			mps = 70;
-		else if (speed < 1.5)
-			mps = 4;
-		float heading = m_Input.GetHeadingAngle();
-		float pitch = 0;
-		HumanCommandWeapons hcw = m_Player.GetCommandModifier_Weapons();
-		if (hcw)
-			pitch = hcw.GetBaseAimingAngleUD() * Math.DEG2RAD;
-		float ahead = dir[2] * Math.Cos(pitch);
-		float sideways = dir[0];
-		vector move = Vector(Math.Cos(heading) * sideways - Math.Sin(heading) * ahead, dir[2] * Math.Sin(pitch), Math.Sin(heading) * sideways + Math.Cos(heading) * ahead);
-		return move * (mps * dt);
+		return m_Player.${T}_FlyVelocity() * dt;
 	}
 
 	// where you land: the first roof, floor or ground below, or the sea if that's higher
@@ -1590,10 +1575,92 @@ class ${T}_Fly extends HumanCommandScript
 	}
 }
 
+// your game: what W A S D, Shift and the camera ask for while flying, in metres per second; sent to the server when it
+// changes (and now and then while you move), so the server moves you the same way
+class ${T}_FlyInput
+{
+	static vector s_Vel;
+	protected static vector s_Sent;
+	protected static int s_SentAt;
+
+	// a movement key, by its DayZ binding or the plain key
+	static float Held(string input, int key)
+	{
+		if (KeyState(key))
+			return 1;
+		UAInput ua = GetUApi().GetInputByName(input);
+		if (!ua)
+			return 0;
+		return Math.Clamp(ua.LocalValue(), 0, 1);
+	}
+
+	static void Update(PlayerBase player, bool menuOpen)
+	{
+		vector vel = vector.Zero;
+		bool flying = player && player.${T}_IsFlying();
+		if (flying && !menuOpen)
+		{
+			float ahead = Held("UAMoveForward", KeyCode.KC_W) - Held("UAMoveBack", KeyCode.KC_S);
+			float side = Held("UAMoveRight", KeyCode.KC_D) - Held("UAMoveLeft", KeyCode.KC_A);
+			if (ahead != 0 || side != 0)
+			{
+				float mps = 15;
+				if (Held("UATurbo", KeyCode.KC_LSHIFT) > 0)
+					mps = 70;
+				vector look = GetGame().GetCurrentCameraDirection();
+				vector right = Vector(look[2], 0, -look[0]);
+				right.Normalize();
+				vel = (look * ahead) + (right * side);
+				vel.Normalize();
+				vel = vel * mps;
+			}
+		}
+		s_Vel = vel;
+		int now = GetGame().GetTime();
+		int since = now - s_SentAt;
+		bool changed = vector.Distance(vel, s_Sent) > 0.5;
+		bool moving = vel.Length() > 0;
+		bool send = false;
+		if (changed && since >= 50)
+			send = true;
+		if (moving && since >= 250)
+			send = true;
+		if (!send)
+			return;
+		s_Sent = vel;
+		s_SentAt = now;
+		${T}_Data.Send("flyvel", vel[0].ToString() + "|" + vel[1].ToString() + "|" + vel[2].ToString());
+	}
+}
+
 modded class PlayerBase
 {
 	protected bool m_${T}_Fly;
 	protected bool m_${T}_FlyWanted;
+	protected vector m_${T}_FlyVel;
+
+	// how fast and where to fly: on the server what the player's game last sent, in that game what its keys ask for
+	vector ${T}_FlyVelocity()
+	{
+		if (GetGame().IsServer())
+			return m_${T}_FlyVel;
+		if (this == GetGame().GetPlayer())
+			return ${T}_FlyInput.s_Vel;
+		return vector.Zero;
+	}
+
+	// server: the speed the player's game sent ("x|y|z" in m/s), only while flying and never faster than Shift
+	void ${T}_SetFlyVel(array<string> a)
+	{
+		m_${T}_FlyVel = vector.Zero;
+		if (!m_${T}_FlyWanted || a.Count() < 3)
+			return;
+		vector v = Vector(a.Get(0).ToFloat(), a.Get(1).ToFloat(), a.Get(2).ToFloat());
+		float len = v.Length();
+		if (len > 75)
+			v = v * (75 / len);
+		m_${T}_FlyVel = v;
+	}
 
 	bool ${T}_IsFlying()
 	{
@@ -1610,6 +1677,7 @@ modded class PlayerBase
 	void ${T}_SetFly(bool on)
 	{
 		m_${T}_FlyWanted = on;
+		m_${T}_FlyVel = vector.Zero;
 		ScriptJunctureData ctx = new ScriptJunctureData;
 		ctx.Write(on);
 		SendSyncJuncture(${T}_Fly.JUNCTURE, ctx);
@@ -1770,6 +1838,7 @@ modded class MissionGameplay
 			${T}_SendLook(player);
 		}
 		bool menuOpen = GetGame().GetUIManager().GetMenu() != null;
+		${T}_FlyInput.Update(player, menuOpen);
 		if (!menuOpen)
 		{
 			if (${T}_Data.s_Hud)
@@ -2790,7 +2859,7 @@ In game press ${KEY}:
 The stats overlay (top left, top right) and the last hits stay on screen while the menu is closed.
 
 Fly: press ${FLY_KEY} (or ${KEY} > Player & world > Fly on / off). W A S D fly where you look: look up to climb,
-  down to dive. Shift is fast (70 m/s), walking slow. Press ${FLY_KEY} again to land on whatever is right below you.
+  down to dive. Shift is fast (70 m/s). Press ${FLY_KEY} again to land on whatever is right below you.
 
 Build mode: press ${BUILD_KEY} (or ${KEY} > Build > Build mode & tools). Picking something to build starts it too.
   You fly and can't be hurt. Shooting, punching and raising your hands are off, so the mouse builds.
