@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -328,6 +331,38 @@ public class RealMapTests
         finally { File.Delete(pos); }
     }
 
+    private sealed class Conn(IPEndPoint local, IPEndPoint remote, TcpState state) : TcpConnectionInformation
+    {
+        public override IPEndPoint LocalEndPoint => local;
+        public override IPEndPoint RemoteEndPoint => remote;
+        public override TcpState State => state;
+    }
+
+    [Fact]
+    public void SeesWhenTheNavmeshDataServerIsOpenAndInUse()
+    {
+        Assert.Equal(36533, NavMesh.DataServerPort);
+        // a port that really listens shows up in the list the app reads (it never connects to the data server itself)
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            Assert.True(NavMesh.Listening(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners(), port));
+        }
+        finally { listener.Stop(); }
+        Assert.False(NavMesh.Listening(new[] { new IPEndPoint(IPAddress.Any, 2302) }, NavMesh.DataServerPort));
+        Assert.True(NavMesh.Listening(new[] { new IPEndPoint(IPAddress.Any, 2302), new IPEndPoint(IPAddress.Any, 36533) }, NavMesh.DataServerPort));
+
+        // NavMeshGenerator connected: an open connection from this PC to the data server's port
+        var me = new IPEndPoint(IPAddress.Loopback, 50000);
+        Assert.True(NavMesh.ConnectedTo(new[] { new Conn(me, new IPEndPoint(IPAddress.Loopback, 36533), TcpState.Established) }, 36533));
+        Assert.False(NavMesh.ConnectedTo(new[] { new Conn(me, new IPEndPoint(IPAddress.Loopback, 36533), TcpState.TimeWait) }, 36533));
+        Assert.False(NavMesh.ConnectedTo(new[] { new Conn(me, new IPEndPoint(IPAddress.Loopback, 2302), TcpState.Established) }, 36533));
+        Assert.False(NavMesh.ConnectedTo(new[] { new Conn(me, new IPEndPoint(IPAddress.Parse("203.0.113.5"), 36533), TcpState.Established) }, 36533));
+        Assert.False(NavMesh.ConnectedTo(Array.Empty<TcpConnectionInformation>(), 36533));
+    }
+
     [Fact]
     public void SetsUpTheNavmeshServerAndTakesTheSavedMesh()
     {
@@ -351,6 +386,7 @@ public class RealMapTests
         Assert.Contains($"-config={Path.GetFileName(s.Config)}", s.Args);
         Assert.Contains($"-profiles={Path.GetFileName(s.Profile)}", s.Args);
         Assert.Contains($"-port={NavMesh.Port}", s.Args);
+        Assert.Contains("-startNavmeshDataServer", s.Args); // without it NavMeshGenerator says "Data Server not found"
         Assert.True(Directory.Exists(s.Profile));
         // a second run at the same time gets other names; cleaning one leaves the other and everything else alone
         var other = NavMesh.Prepare(game, "TestMap");
@@ -371,6 +407,30 @@ public class RealMapTests
         var third = NavMesh.Prepare(game, "TestMap");
         third.Items.Clean();
         Assert.True(Directory.Exists(Path.Combine(game, "mpmissions"))); // it was there before this run
+
+        // with the map's own mission: a copy of it with an empty init.c, without its saved world
+        var own = Path.Combine(t.Path, "map", "mission", "dayzOffline.testmap");
+        Directory.CreateDirectory(Path.Combine(own, "db"));
+        Directory.CreateDirectory(Path.Combine(own, "storage_1", "data"));
+        File.WriteAllText(Path.Combine(own, "init.c"), "void main() { CreateHive(); }");
+        File.WriteAllText(Path.Combine(own, "db", "types.xml"), "<types/>");
+        File.WriteAllText(Path.Combine(own, "cfgeconomycore.xml"), "<economycore/>");
+        File.WriteAllText(Path.Combine(own, "storage_1", "data", "dynamic_000.bin"), "saved");
+        var copied = NavMesh.Prepare(game, "TestMap", own);
+        var cm = Path.Combine(game, "mpmissions", copied.Mission);
+        Assert.Equal("<types/>", File.ReadAllText(Path.Combine(cm, "db", "types.xml")));
+        Assert.True(File.Exists(Path.Combine(cm, "cfgeconomycore.xml")));
+        Assert.False(Directory.Exists(Path.Combine(cm, "storage_1")));
+        Assert.DoesNotContain("CreateHive", File.ReadAllText(Path.Combine(cm, "init.c")));
+        Assert.Contains("void main()", File.ReadAllText(Path.Combine(cm, "init.c")));
+        Assert.Contains("CreateHive", File.ReadAllText(Path.Combine(own, "init.c"))); // the map's own mission is left as it was
+        copied.Items.Clean();
+        Assert.False(Directory.Exists(cm));
+        Assert.True(File.Exists(Path.Combine(own, "storage_1", "data", "dynamic_000.bin")));
+        // a mission folder that isn't there: the plain empty mission
+        var none = NavMesh.Prepare(game, "TestMap", Path.Combine(t.Path, "nothing"));
+        Assert.Single(Directory.GetFiles(Path.Combine(game, "mpmissions", none.Mission), "*", SearchOption.AllDirectories));
+        none.Items.Clean();
 
         // DayZ Tools' NavMeshGenerator, wherever it is under Bin
         var tools = Path.Combine(t.Path, "DayZ Tools");

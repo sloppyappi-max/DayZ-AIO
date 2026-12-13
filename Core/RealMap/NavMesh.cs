@@ -1,18 +1,50 @@
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Text;
 
 namespace DayZAIO.Core.RealMap;
 
 /// <summary>
 /// The parts of making a map's navigation mesh that don't need Windows: Bohemia's NavMeshGenerator (DayZ Tools) reads
-/// the map from a running DayZ diag server that has the map and a completely empty mission loaded
-/// ("Generation → Connect Data Server", then "Generate", then "File → Save NavMesh"). This sets up that server: the
-/// empty mission, its config and start line, and puts the saved .nm where the map's config looks for it.
+/// the map from a running DayZ diag server that has the map and a completely empty mission loaded and was started with
+/// -startNavmeshDataServer, which opens the data server on <see cref="DataServerPort"/> ("Generation → Connect Data
+/// Server", OK, then "Generate", then "File → Save NavMesh"). This sets up that server: the empty mission, its config
+/// and start line, and puts the saved .nm where the map's config looks for it.
 /// </summary>
 public static class NavMesh
 {
     /// <summary>The server port while the navmesh is made (away from 2302, so a normal server can keep running).</summary>
     public const int Port = 2502;
     public const string DiagExe = "DayZDiag_x64.exe";
+
+    /// <summary>
+    /// Where DayZDiag's navmesh data server listens once the map has loaded (only with -startNavmeshDataServer).
+    /// It serves one program at a time, so the app only looks at the list of open ports and never connects to it itself.
+    /// </summary>
+    public const int DataServerPort = 36533;
+
+    /// <summary>Whether something on this PC listens on the data server's port.</summary>
+    public static bool DataServerUp() => Listening(SafeListeners(), DataServerPort);
+
+    /// <summary>Whether a program on this PC is connected to the data server (NavMeshGenerator, after Connect Data Server).</summary>
+    public static bool DataServerInUse() => ConnectedTo(SafeConnections(), DataServerPort);
+
+    public static bool Listening(IEnumerable<IPEndPoint> listeners, int port) => listeners.Any(l => l.Port == port);
+
+    public static bool ConnectedTo(IEnumerable<TcpConnectionInformation> connections, int port) =>
+        connections.Any(c => c.State == TcpState.Established && c.RemoteEndPoint.Port == port && IPAddress.IsLoopback(c.RemoteEndPoint.Address));
+
+    private static IPEndPoint[] SafeListeners()
+    {
+        try { return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners(); }
+        catch (NetworkInformationException) { return Array.Empty<IPEndPoint>(); }
+    }
+
+    private static TcpConnectionInformation[] SafeConnections()
+    {
+        try { return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections(); }
+        catch (NetworkInformationException) { return Array.Empty<TcpConnectionInformation>(); }
+    }
 
     /// <summary>Where the map's config (CfgWorlds → Navmesh) looks for the navmesh, inside the map's own folder.</summary>
     public static string FileName(string mapName) => mapName.ToLowerInvariant() + ".nm";
@@ -53,13 +85,16 @@ public static class NavMesh
     /// <summary>
     /// Writes an empty mission (mpmissions\dzaio_nav_ID.name with an empty init.c), its server config and a profile
     /// folder into the game folder, where DayZDiag runs from. Nothing that is already there is changed.
+    /// With the map's own mission (missionFrom), the empty mission is a copy of it with only init.c emptied: DayZDiag
+    /// has been seen to close a few seconds after starting on a mission that has nothing but init.c.
     /// </summary>
-    public static Setup Prepare(string gameDir, string mapName)
+    public static Setup Prepare(string gameDir, string mapName, string? missionFrom = null)
     {
         var t = new TempItems();
         var mission = MissionName(mapName, t.Id);
         var missions = t.EnsureFolder(Path.Combine(gameDir, "mpmissions"));
         var dir = t.NewFolder(missions, mission);
+        if (missionFrom != null && Directory.Exists(missionFrom)) CopyMission(missionFrom, dir);
         File.WriteAllText(Path.Combine(dir, "init.c"), "// Made by DayZ AIO to generate the navigation mesh: a completely empty mission.\r\nvoid main()\r\n{\r\n}\r\n");
         var cfgName = $"dzaio_navmesh_{t.Id}.cfg";
         var cfg = new StringBuilder();
@@ -71,8 +106,22 @@ public static class NavMesh
         var config = t.NewFile(gameDir, cfgName, cfg.ToString());
         var profileName = $"dzaio_navmesh_{t.Id}";
         var profile = t.NewFolder(gameDir, profileName);
-        var args = $"-server -config={cfgName} -port={Port} \"-mod=@{mapName}\" -profiles={profileName} -dologs -adminlog -freezecheck";
+        var args = $"-server -startNavmeshDataServer -config={cfgName} -port={Port} \"-mod=@{mapName}\" -profiles={profileName} -dologs -adminlog -freezecheck";
         return new Setup(t, mission, config, profile, args);
+    }
+
+    /// <summary>The map's mission without its saved world (storage_*) or its init.c (the navmesh mission's own is empty).</summary>
+    private static void CopyMission(string from, string to)
+    {
+        foreach (var file in Directory.EnumerateFiles(from, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
+        {
+            var rel = Path.GetRelativePath(from, file);
+            if (rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0].StartsWith("storage_", StringComparison.OrdinalIgnoreCase)) continue;
+            if (rel.Equals("init.c", StringComparison.OrdinalIgnoreCase)) continue;
+            var dest = Path.Combine(to, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(file, dest, false);
+        }
     }
 
     public static string MissionName(string mapName, string id) => $"dzaio_nav_{id}.{mapName.ToLowerInvariant()}";

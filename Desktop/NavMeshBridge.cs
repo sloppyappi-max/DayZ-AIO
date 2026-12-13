@@ -8,8 +8,9 @@ namespace DayZAIO.Desktop;
 
 /// <summary>
 /// realmap.navmesh: makes a map's navigation mesh by itself. Starts DayZDiag as a server on the map with an empty
-/// mission, opens NavMeshGenerator from DayZ Tools and clicks "Connect Data Server", "Generate" and "Save NavMesh" in it
-/// with Windows UI Automation, waits for the .nm file, puts it in the map and packs the map again.
+/// mission and its navmesh data server, waits until that server is open, opens NavMeshGenerator from DayZ Tools and
+/// clicks "Connect Data Server" (and OK), "Generate" and "Save NavMesh" in it with Windows UI Automation, waits for the
+/// .nm file, puts it in the map and packs the map again.
 /// When a click can't be done, the progress line says which menu to click; the job carries on when the file is saved.
 /// </summary>
 internal sealed partial class Bridge
@@ -34,6 +35,9 @@ internal sealed partial class Bridge
         RequireOwnModFolders(name, server, game);
         if (Process.GetProcessesByName("DayZDiag_x64").Length > 0) throw new InvalidOperationException("DayZDiag is already running. Close it first.");
         if (Process.GetProcessesByName(Path.GetFileNameWithoutExtension(generator)).Length > 0) throw new InvalidOperationException("NavMeshGenerator is already open. Close it first.");
+        if (NavMesh.DataServerUp()) throw new InvalidOperationException(
+            $"Something on this PC already uses port {NavMesh.DataServerPort}, the navmesh data server's port (a DayZ server started with -startNavmeshDataServer?). Close it first.");
+        var ownMission = info.Mission is string m && Directory.Exists(Path.Combine(dir, "mission", m)) ? Path.Combine(dir, "mission", m) : null;
 
         var target = NavMesh.OnWorkDrive(name);
         // the app types this path into NavMeshGenerator's Save dialog; if the dialog went elsewhere, these are the folders
@@ -61,25 +65,27 @@ internal sealed partial class Bridge
 
                 Say(0.02, "Writing an empty mission for the navmesh…");
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                setup = NavMesh.Prepare(game!, name);
+                setup = NavMesh.Prepare(game!, name, ownMission);
                 Say(0.04, "Starting DayZ's diag server on your map…");
                 diagProc = Process.Start(new ProcessStartInfo(diag, setup.Args)
                 {
                     WorkingDirectory = game!, UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized,
                 }) ?? throw new InvalidOperationException("DayZDiag didn't start.");
-                await WaitForMapServer(setup.Profile, diagProc, (f, t) => Say(0.04 + 0.14 * f, t), ct);
+                await WaitForDataServer(setup.Profile, diagProc, (f, t) => Say(0.04 + 0.14 * f, t), ct);
+                log.Add($"DayZDiag loaded the map and opened the navmesh data server (port {NavMesh.DataServerPort}).");
 
                 Say(0.19, "Opening NavMeshGenerator…");
                 genProc = Process.Start(new ProcessStartInfo(generator) { WorkingDirectory = Path.GetDirectoryName(generator)!, UseShellExecute = true })
                           ?? throw new InvalidOperationException("NavMeshGenerator didn't start.");
                 var driver = new GeneratorDriver(genProc);
-                string manual = $"In NavMeshGenerator click Generation → Connect Data Server, then Generation → Generate, and when it's done File → Save NavMesh as {target}. The app carries on by itself when the file is saved.";
+                string manual = $"In NavMeshGenerator click Generation → Connect Data Server and press OK (the address is 127.0.0.1), then Generation → Generate, and when it's done File → Save NavMesh as {target}. The app carries on by itself when the file is saved.";
                 bool auto = await driver.WaitForWindow(TimeSpan.FromSeconds(60), ct);
                 if (auto)
                 {
                     Say(0.21, "Clicking Generation → Connect Data Server…");
-                    auto = await driver.Click(new[] { "Generation", "Connect Data Server" }, ct);
-                    if (auto) { log.Add("NavMeshGenerator: connected to the map's server."); await Task.Delay(8000, ct); }
+                    auto = await driver.Connect(ct);
+                    if (auto) { log.Add("NavMeshGenerator: connected to the map's data server."); await Task.Delay(5000, ct); }
+                    else log.Add("NavMeshGenerator didn't connect to the data server by itself.");
                 }
                 if (auto)
                 {
@@ -88,10 +94,15 @@ internal sealed partial class Bridge
                 }
                 if (auto)
                 {
-                    // generating keeps the generator busy; when it has been quiet for a while it's done
+                    // done when its progress bar (or "Generated Tiles: n/n") is full; when those can't be read, when it
+                    // has been quiet for a while
                     var sw = Stopwatch.StartNew();
-                    await driver.WaitUntilQuiet(TimeSpan.FromSeconds(25), TimeSpan.FromMinutes(120),
-                        busyFor => Say(0.24 + 0.3 * Math.Min(1, sw.Elapsed.TotalMinutes / 30), $"NavMeshGenerator is generating ({sw.Elapsed:h\\:mm\\:ss}). Big maps take a long time; leave both windows open."), ct);
+                    bool read = await driver.WaitUntilGenerated(TimeSpan.FromHours(8),
+                        done => Say(0.24 + 0.3 * (done ?? Math.Min(1, sw.Elapsed.TotalMinutes / 30)),
+                            $"NavMeshGenerator is generating{(done is double d ? $": {d:P0}" : "")} ({sw.Elapsed:h\\:mm\\:ss}). Big maps take a long time; leave both windows open."), ct);
+                    if (!read)
+                        await driver.WaitUntilQuiet(TimeSpan.FromSeconds(25), TimeSpan.FromMinutes(120),
+                            busyFor => Say(0.24 + 0.3 * Math.Min(1, sw.Elapsed.TotalMinutes / 30), $"NavMeshGenerator is generating ({sw.Elapsed:h\\:mm\\:ss}). Big maps take a long time; leave both windows open."), ct);
                     Say(0.55, "Saving the navmesh…");
                     auto = await driver.SaveAs(new[] { "File", "Save NavMesh" }, target, ct);
                     if (auto) log.Add($"NavMeshGenerator: generated and saved {target}.");
@@ -155,24 +166,25 @@ internal sealed partial class Bridge
         }
     }
 
-    /// <summary>Waits until DayZDiag has loaded the map: its logs stop growing for a while (or it has had four minutes).</summary>
-    private static async Task WaitForMapServer(string profile, Process proc, Action<double, string> say, CancellationToken ct)
+    /// <summary>
+    /// Waits until DayZDiag has loaded the map and opened its navmesh data server (the port is listening). Big maps
+    /// take a while; it gives up after 20 minutes, or at once when DayZDiag closes.
+    /// </summary>
+    private static async Task WaitForDataServer(string profile, Process proc, Action<double, string> say, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
-        long lastSize = -1; var quiet = Stopwatch.StartNew();
-        while (true)
+        while (!NavMesh.DataServerUp())
         {
             ct.ThrowIfCancellationRequested();
-            if (proc.HasExited) throw new InvalidOperationException($"DayZDiag closed while loading the map. Its logs are in {profile}.");
-            long size = 0;
-            try { if (Directory.Exists(profile)) size = Directory.EnumerateFiles(profile, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length); }
-            catch (IOException) { }
-            if (size != lastSize) { lastSize = size; quiet.Restart(); }
+            proc.Refresh();
+            if (proc.HasExited) throw new InvalidOperationException($"DayZDiag closed while loading the map, before its navmesh data server opened. Its logs are in {profile}.");
+            if (sw.Elapsed > TimeSpan.FromMinutes(20)) throw new TimeoutException(
+                $"DayZDiag didn't open its navmesh data server (port {NavMesh.DataServerPort}) in 20 minutes. Its logs are in {profile}.");
             double secs = sw.Elapsed.TotalSeconds;
-            if ((secs > 40 && size > 0 && quiet.Elapsed.TotalSeconds > 15) || secs > 240) return;
-            say(Math.Min(1, secs / 120), $"DayZ's diag server is loading your map ({secs:F0} s)…");
+            say(Math.Min(0.95, secs / 180), $"DayZ's diag server is loading your map ({secs:F0} s). NavMeshGenerator opens when the map is ready…");
             await Task.Delay(1500, ct);
         }
+        await Task.Delay(3000, ct); // the port opens as the server finishes starting
     }
 
     private static void StopQuietly(Process? p)
@@ -246,7 +258,17 @@ internal sealed partial class Bridge
             return starts;
         }
 
+        /// <summary>
+        /// Clicks an element. A menu item that opens a modal box (Connect to Data Server, Save) can keep the click
+        /// waiting until the box closes, so after 3 seconds the click counts as done.
+        /// </summary>
         private static bool Press(AutomationElement e)
+        {
+            var click = Task.Run(() => PressNow(e));
+            return !click.Wait(TimeSpan.FromSeconds(3)) || click.Result;
+        }
+
+        private static bool PressNow(AutomationElement e)
         {
             try
             {
@@ -275,6 +297,135 @@ internal sealed partial class Bridge
                 await Task.Delay(700, ct);
             }
             return true;
+        }
+
+        /// <summary>
+        /// Generation → Connect Data Server, OK in the box that asks for the address (127.0.0.1 if it's empty), then
+        /// waits until the generator really is connected to the data server. Tries three times.
+        /// </summary>
+        public async Task<bool> Connect(CancellationToken ct)
+        {
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                if (attempt > 0) await Task.Delay(5000, ct);
+                if (!await Click(new[] { "Generation", "Connect Data Server" }, ct)) return false;
+                if (!await PressOk(ct)) return false;
+                var sw = Stopwatch.StartNew();
+                while (sw.Elapsed < TimeSpan.FromSeconds(30))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    proc.Refresh();
+                    if (proc.HasExited) return false;
+                    if (NavMesh.DataServerInUse()) return true;
+                    await Task.Delay(1000, ct);
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Presses OK in the "Connect to Data Server" box, putting 127.0.0.1 in its address box when that's empty.</summary>
+        private async Task<bool> PressOk(CancellationToken ct)
+        {
+            var button = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button);
+            for (int k = 0; k < 30; k++)
+            {
+                ct.ThrowIfCancellationRequested();
+                foreach (var w in Windows().Concat(Boxes()))
+                {
+                    try
+                    {
+                        if (!Norm(w.Current.Name ?? "").Contains("data server")) continue;
+                        var ok = w.FindAll(TreeScope.Descendants, button).Cast<AutomationElement>()
+                                  .FirstOrDefault(b => Norm(b.Current.Name ?? "") == "ok");
+                        if (ok == null) continue;
+                        var address = w.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+                        if (address != null && address.TryGetCurrentPattern(ValuePattern.Pattern, out var vp)
+                            && string.IsNullOrWhiteSpace(((ValuePattern)vp).Current.Value) && !((ValuePattern)vp).Current.IsReadOnly)
+                            ((ValuePattern)vp).SetValue("127.0.0.1");
+                        return Press(ok);
+                    }
+                    catch (ElementNotAvailableException) { }
+                    catch (InvalidOperationException) { }
+                }
+                await Task.Delay(300, ct);
+            }
+            return false;
+        }
+
+        /// <summary>Boxes the program opened inside its own window (some open their dialogs as child windows).</summary>
+        private IEnumerable<AutomationElement> Boxes()
+        {
+            if (_main == null) return Array.Empty<AutomationElement>();
+            try { return _main.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window)).Cast<AutomationElement>().ToList(); }
+            catch (ElementNotAvailableException) { return Array.Empty<AutomationElement>(); }
+        }
+
+        /// <summary>
+        /// Waits until generating is done: the progress bar is full, or "Generated Tiles: n/n" with n above 0, after
+        /// it was seen working. False when neither could be read in the first two minutes (then the caller waits for
+        /// the program to go quiet instead).
+        /// </summary>
+        public async Task<bool> WaitUntilGenerated(TimeSpan max, Action<double?> tick, CancellationToken ct)
+        {
+            var sw = Stopwatch.StartNew();
+            bool seen = false, working = false;
+            int full = 0;
+            double? last = null;
+            var still = Stopwatch.StartNew(); // since the progress last changed or the generator last worked
+            proc.Refresh();
+            var cpu = proc.TotalProcessorTime;
+            while (sw.Elapsed < max)
+            {
+                await Task.Delay(2000, ct);
+                proc.Refresh();
+                if (proc.HasExited) return true; // the wait for the saved file says what happened
+                var nowCpu = proc.TotalProcessorTime;
+                bool busy = (nowCpu - cpu).TotalMilliseconds > 2000 * 0.04;
+                cpu = nowCpu;
+                var (bar, tiles) = ReadProgress();
+                if (bar != null || tiles != null) seen = true;
+                else if (!seen && sw.Elapsed > TimeSpan.FromMinutes(2)) return false;
+                double? done = tiles is (int n, int all) && all > 0 ? (double)n / all : bar;
+                if (done is double f && f > 0 && f < 0.999) working = true;
+                if (tiles is (_, > 0)) working = true;
+                tick(done);
+                if (busy || done != last) still.Restart();
+                last = done;
+                // full twice in a row, so a bar that jumps to full for a moment at the start doesn't count
+                full = working && done is >= 0.999 ? full + 1 : 0;
+                if (full >= 2) { await Task.Delay(3000, ct); return true; }
+                // it worked, then the progress stopped moving and the generator has been idle: done (a bar that
+                // empties again at the end)
+                if (working && still.Elapsed > TimeSpan.FromMinutes(3)) return true;
+            }
+            return true;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex TilesText =
+            new(@"Generated\s*Tiles\s*:\s*(\d+)\s*/\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        /// <summary>The progress bar's fill (0 to 1) and the generated tile count, where they can be read.</summary>
+        private (double? Bar, (int Done, int All)? Tiles) ReadProgress()
+        {
+            if (_main == null) return (null, null);
+            double? bar = null; (int, int)? tiles = null;
+            try
+            {
+                foreach (AutomationElement p in _main.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ProgressBar)))
+                {
+                    if (!p.TryGetCurrentPattern(RangeValuePattern.Pattern, out var rv)) continue;
+                    var r = ((RangeValuePattern)rv).Current;
+                    if (r.Maximum > r.Minimum) { bar = Math.Clamp((r.Value - r.Minimum) / (r.Maximum - r.Minimum), 0, 1); break; }
+                }
+                foreach (AutomationElement t in _main.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)))
+                {
+                    var m = TilesText.Match(t.Current.Name ?? "");
+                    if (m.Success && int.TryParse(m.Groups[1].Value, out var a) && int.TryParse(m.Groups[2].Value, out var b)) { tiles = (a, b); break; }
+                }
+            }
+            catch (ElementNotAvailableException) { }
+            catch (InvalidOperationException) { }
+            return (bar, tiles);
         }
 
         /// <summary>Waits until the program has used almost no processor time for a while.</summary>

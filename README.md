@@ -166,9 +166,10 @@ Then, under **Put it in DayZ**:
   Addon Builder (big maps take a long time), signs it with your key, and copies it and its mission to your DayZ
   Server and game folders.
 - **Navigation mesh** (so infected and animals can find their way), done for you: **Make navmesh** writes an empty
-  mission for the map, starts DayZ's diag build (`DayZDiag_x64.exe`, in your DayZ folder) as a server on it, opens
-  NavMeshGenerator from DayZ Tools and clicks **Generation → Connect Data Server**, **Generation → Generate** and
-  **File → Save NavMesh** in it for you, then puts the navmesh in the map and packs and installs it again. These are
+  mission for the map, starts DayZ's diag build (`DayZDiag_x64.exe`, in your DayZ folder) as a server on it with
+  its navmesh data server (`-startNavmeshDataServer`), waits until the map has loaded and the data server is open
+  (port 36533), opens NavMeshGenerator from DayZ Tools and clicks **Generation → Connect Data Server** (and OK),
+  **Generation → Generate** and **File → Save NavMesh** in it for you, then puts the navmesh in the map and packs and installs it again. These are
   the steps of [Bohemia's guide](https://community.bistudio.com/wiki/DayZ:Generating_navigation_mesh). Leave both
   windows alone until it's done; big maps take a long time. If a click doesn't work on your PC, the progress line
   says which menu to click yourself, and the app carries on as soon as the file is saved. Make it again after you
