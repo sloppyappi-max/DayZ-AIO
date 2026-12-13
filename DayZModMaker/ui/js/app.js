@@ -38,6 +38,8 @@
         const p = pending.get(m.id);
         pending.delete(m.id);
         if (m.ok) p.resolve(m.result); else p.reject(new Error(m.error || 'Something went wrong'));
+      } else if (m.event === 'realmap.progress') {
+        if (window.DZRealMap) window.DZRealMap.progress(m);
       } else if (m.event === 'saveAndClose') {
         saveProject(false).then((ok) => { if (ok) call('app.close'); });
       }
@@ -341,7 +343,7 @@
   const NAV_GROUPS = [
     ['Mod', ['mod', 'items', 'tweaks', 'crafting', 'scripts', 'assets']],
     ['Server', ['gameplay', 'loadout', 'vehicles', 'admin', 'loot', 'events', 'server', 'modded']],
-    ['Map', ['world']],
+    ['Map', ['world', 'realmap']],
     ['Finish', ['build', 'test']],
   ];
   const SECTIONS = [
@@ -363,6 +365,7 @@
       G.GLOBALS.filter((g) => String(P.globals[g.name] ?? '').trim() !== '').length) || ''],
     ['modded', 'Modded server', () => (P.modded.enabled ? P.modded.mods.filter((m) => m.on !== false && String(m.name).trim()).length || 'on' : '')],
     ['world', 'Map editor', () => P.objects.length + P.removals.length || ''],
+    ['realmap', 'Real-world map', () => ''],
     ['scripts', 'Custom code', () => ['game', 'world', 'mission'].filter((k) => P.scripts[k].trim()).length || ''],
     ['assets', 'Files & textures', () => P.assets.length],
     ['build', 'Build & export', () => (last && last.errors.length ? '!' : '')],
@@ -1139,6 +1142,15 @@
       ${w.map === 'custom' ? `${fld('Mission folder', 'world.mission', w.mission, { ph: 'dayzOffline.namalsk' })}${fld('Map size (metres)', 'world.size', w.size, { num: 1 })}` : ''}`;
   }
 
+  // the real-world map maker: its own page script (js/realmap.js), not part of the mod project
+  const rmCtx = {
+    DESKTOP,
+    call: (cmd, args) => (DESKTOP ? call(cmd, args) : Promise.reject(new Error('This needs the Windows app (DayZModMaker.exe).'))),
+    notify: (t, k) => notify(t, k), toast: (t) => toast(t), ask: (t) => ask(t),
+  };
+  R.realmap = () => head('Real-world map', 'Pick any place on Earth and get a DayZ map of it: the real hills and coast, roads and trails where they really are, DayZ buildings standing in for the real ones, and real woods, rivers and lakes. Choose a place and a size; the app does the rest.') +
+    (window.DZRealMap ? window.DZRealMap.html(rmCtx) : '<p class="hint">The map maker didn\'t load.</p>');
+
   R.world = () => {
     const key = picKey(), pic = !!mapImages[key];
     return head('Map editor', 'Change the map itself: place buildings and props, remove trees, rocks and buildings that are in the way, park vehicles, and drag safe zones, spawn points and airdrop points around. Everything is applied each time the server starts, so the map files stay untouched.') + vehList() +
@@ -1564,11 +1576,12 @@
   function renderEditor() {
     const y = window.scrollY;
     // the loot table, the map and the mods list get the file preview's space
-    document.body.classList.toggle('wide', ['loot', 'world', 'modded', 'events', 'vehicles'].includes(ui.sec) && !ui.lootFiles);
+    document.body.classList.toggle('wide', (['loot', 'world', 'modded', 'events', 'vehicles'].includes(ui.sec) && !ui.lootFiles) || ui.sec === 'realmap');
     editor.innerHTML = R[ui.sec]();
     window.scrollTo(0, y);
     bindDrop();
     mountMap();
+    if (window.DZRealMap) window.DZRealMap.mount(ui.sec === 'realmap' ? $('#rmRoot') : null, rmCtx);
     if (ui.sec === 'mod' && DESKTOP) renderRecent();
     // first visit to the Loot editor on the desktop: read the server's types.xml
     if (ui.sec === 'loot' && DESKTOP && !lootDb && !lootTried && paths && paths.server.ok && paths.mission) { lootTried = true; A['loot-server'](); }

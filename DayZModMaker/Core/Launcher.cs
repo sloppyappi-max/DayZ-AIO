@@ -36,9 +36,9 @@ public static class Launcher
     public static string TestMod(string mod) => mod + "_Test";
 
     /// <summary>Server command line for a modded server: mods players also load, and server-only mods, in load order.</summary>
-    public static string ServerArgs(IEnumerable<string> mods, IEnumerable<string> serverMods, int port = Port, int cpuCount = 0)
+    public static string ServerArgs(IEnumerable<string> mods, IEnumerable<string> serverMods, int port = Port, int cpuCount = 0, string config = "serverDZ.cfg")
     {
-        var args = $"-config=serverDZ.cfg -port={port} -profiles=profiles" + (cpuCount > 0 ? $" -cpuCount={cpuCount}" : "") +
+        var args = $"-config={config} -port={port} -profiles=profiles" + (cpuCount > 0 ? $" -cpuCount={cpuCount}" : "") +
                    " -dologs -adminlog -netlog -freezecheck";
         var m = mods.ToList();
         var s = serverMods.ToList();

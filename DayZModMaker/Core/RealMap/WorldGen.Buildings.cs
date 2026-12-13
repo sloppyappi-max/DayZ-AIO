@@ -159,7 +159,9 @@ public static partial class WorldGen
             {
                 double plen = rect.Length / parts;
                 var pc = rect.Center + along * ((p + 0.5) * plen - rect.Length / 2);
-                var cands = parts == 1 ? matches : Match(models, want, plen, rect.Width, levels);
+                // models that fit about as well take turns, so a town isn't one house over and over
+                var cands = (parts == 1 ? matches : Match(models, want, plen, rect.Width, levels))
+                    .OrderBy(x => x.Cost + 0.3 * Noise.Rand((int)(a.Id & 0x7FFFFFFF), StableHash(x.M.Path), 9)).ToList();
                 foreach (var (m, _) in cands)
                 {
                     // the model's long side follows the building's long side; a coin toss turns it round
@@ -183,7 +185,18 @@ public static partial class WorldGen
         w.Stats["buildings placed"] = n;
         w.Stats["real buildings left out"] = skipped;
         if (DayZModels.MeasuredCount == 0)
-            w.Notes.Add("Only buildings with sizes from Bohemia's terrain sample were used. Run \"Scan DayZ buildings\" once for apartment blocks, shops, offices, churches, schools and more.");
+            w.Notes.Add("Only the buildings whose sizes come with the app were used. Click \"Scan buildings\" under Put it in DayZ once (it measures every DayZ building), then make the map again for apartment blocks, shops, offices, churches, schools and more.");
+    }
+
+    /// <summary>The same number for the same text in every run (string.GetHashCode changes between runs).</summary>
+    internal static int StableHash(string s)
+    {
+        unchecked
+        {
+            uint h = 2166136261;
+            foreach (var ch in s) { h ^= ch; h *= 16777619; }
+            return (int)(h & 0x7FFFFFFF);
+        }
     }
 
     /// <summary>Marks the ground under a building (bare ground there, and no trees or poles inside it).</summary>

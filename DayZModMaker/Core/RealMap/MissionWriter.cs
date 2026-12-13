@@ -1,0 +1,376 @@
+using System.Globalization;
+using System.Text;
+using System.Xml.Linq;
+
+namespace DayZModMaker.Core.RealMap;
+
+/// <summary>
+/// Makes the server mission for a generated map from the server's own Chernarus mission: the loot, item and event
+/// setup stays, and everything tied to places on Chernarus is made again for the new map (loot buildings, player
+/// spawns, vehicle and crash sites, infected and animal areas).
+/// </summary>
+public static class MissionWriter
+{
+    public const string BaseMission = "dayzOffline.chernarusplus";
+
+    public static string MissionName(string mapName) => "dayzOffline." + mapName.ToLowerInvariant();
+
+    private static string F(double v) => v.ToString("0.000000", CultureInfo.InvariantCulture);
+    private static string F1(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
+
+    /// <summary>Copies the base mission into outDir (old files removed) and rewrites the map-bound files. Returns what it did.</summary>
+    public static List<string> Write(World w, string baseMission, string outDir)
+    {
+        var log = new List<string>();
+        CopyMission(baseMission, outDir);
+        log.Add($"Copied the {Path.GetFileName(baseMission)} mission (loot, items and events stay as they are).");
+
+        // fruit trees, bushes and other loot clusters sit on Chernarus' own objects
+        foreach (var f in Directory.GetFiles(outDir, "mapgroupcluster*.xml"))
+            File.WriteAllText(f, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<map>\r\n</map>\r\n");
+        // contaminated areas are on Chernarus
+        foreach (var f in Directory.GetFiles(outDir, "*.json").Where(f => Path.GetFileName(f).Equals("cfgEffectArea.json", StringComparison.OrdinalIgnoreCase)))
+            File.WriteAllText(f, "{\r\n    \"Areas\": [],\r\n    \"SafePositions\": []\r\n}\r\n");
+
+        var proto = Path.Combine(outDir, "mapgroupproto.xml");
+        var (n, missing) = WriteLootBuildings(w, proto, Path.Combine(outDir, "mapgrouppos.xml"));
+        log.Add($"Loot: {n} buildings have loot spots ({missing} map buildings have none in DayZ's loot setup).");
+        var spawnFile = Path.Combine(outDir, "cfgplayerspawnpoints.xml");
+        WriteSpawns(w, spawnFile);
+        log.Add($"Player spawns: {w.Spawns.Count} areas.");
+        var events = Path.Combine(outDir, "cfgeventspawns.xml");
+        if (File.Exists(events)) log.Add(WriteEventSpawns(w, events));
+        var env = Path.Combine(outDir, "env");
+        if (Directory.Exists(env)) log.Add(WriteTerritories(w, env));
+        return log;
+    }
+
+    /// <summary>
+    /// Copies a mission folder into outDir (old files removed), without its saved world (storage_*) and without
+    /// areaflags.map, the loot tiers painted on Chernarus.
+    /// </summary>
+    public static void CopyMission(string baseMission, string outDir)
+    {
+        if (!Directory.Exists(baseMission)) throw new DirectoryNotFoundException($"The server has no {BaseMission} mission folder to start from ({baseMission}).");
+        if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
+        Directory.CreateDirectory(outDir);
+        foreach (var file in Directory.EnumerateFiles(baseMission, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(baseMission, file);
+            var top = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+            if (top.StartsWith("storage_", StringComparison.OrdinalIgnoreCase)) continue;
+            if (Path.GetFileName(rel).Equals("areaflags.map", StringComparison.OrdinalIgnoreCase)) continue;
+            var dest = Path.Combine(outDir, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(file, dest, true);
+        }
+    }
+
+    // ------------------------------------------------------------------ loot buildings
+    /// <summary>The loot setup's name for a building model: a class the scan found for it, or Land_ and its file name (case doesn't matter).</summary>
+    public static string? ClassOf(string model, Dictionary<string, string> protoNames)
+    {
+        foreach (var c in DayZModels.ClassesFor(model))
+            if (protoNames.TryGetValue(c, out var exact)) return exact;
+        return null;
+    }
+
+    /// <summary>The names of every building the loot setup knows, by lower case.</summary>
+    public static Dictionary<string, string> ProtoNames(string protoFile)
+    {
+        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(protoFile)) return d;
+        var text = File.ReadAllText(protoFile);
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, "<group\\s+name=\"([^\"]+)\""))
+            d.TryAdd(m.Groups[1].Value, m.Groups[1].Value);
+        return d;
+    }
+
+    public static (int Placed, int Missing) WriteLootBuildings(World w, string protoFile, string posFile)
+    {
+        var names = ProtoNames(protoFile);
+        var sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<map>\r\n");
+        int n = 0, missing = 0;
+        foreach (var b in w.Buildings)
+        {
+            if (ClassOf(b.Model.Path, names) is not string cls) { missing++; continue; }
+            double h = GeoMath.NormHeading(b.Heading);
+            if (h > 180) h -= 360;
+            double a = 90 - h;
+            while (a > 180) a -= 360;
+            while (a <= -180) a += 360;
+            sb.Append($"    <group name=\"{cls}\" pos=\"{F(b.Pos.X)} {F(b.Y + b.Model.CenterY)} {F(b.Pos.Z)}\" rpy=\"0.000000 0.000000 {F(h)}\" a=\"{F(a)}\" />\r\n");
+            n++;
+        }
+        sb.Append("</map>\r\n");
+        File.WriteAllText(posFile, sb.ToString());
+        return (n, missing);
+    }
+
+    // ------------------------------------------------------------------ player spawns
+    /// <summary>A few places on open, dry, gentle ground around a spot.</summary>
+    private static List<P2> Around(World w, P2 c, int count, double reach, int seed)
+    {
+        var l = new List<P2>();
+        for (int k = 0; k < 60 && l.Count < count; k++)
+        {
+            var p = k == 0 ? c : c + new P2(Noise.Rand(k, seed, 3) * 2 - 1, Noise.Rand(k, seed, 4) * 2 - 1) * reach;
+            if (!w.OnMap(p, 30)) continue;
+            var cov = w.CoverAt(p.X, p.Z);
+            if (cov is Cover.Sea or Cover.Water || w.H(p.X, p.Z) < 1 || w.Slope(p.X, p.Z) > 0.35) continue;
+            if (w.DetailAt(p.X, p.Z) is Detail.Building or Detail.Rail) continue;
+            if (l.Any(q => (q - p).Length < 25)) continue;
+            l.Add(p);
+        }
+        return l;
+    }
+
+    public static void WriteSpawns(World w, string file)
+    {
+        XDocument doc;
+        try { doc = File.Exists(file) ? XDocument.Load(file) : new XDocument(); }
+        catch (System.Xml.XmlException) { doc = new XDocument(); }
+        var root = doc.Root;
+        if (root == null || root.Name.LocalName != "playerspawnpoints")
+        {
+            root = new XElement("playerspawnpoints",
+                new XElement("fresh",
+                    new XElement("spawn_params", El("min_dist_infected", "30"), El("max_dist_infected", "70"), El("min_dist_player", "65"), El("max_dist_player", "150"), El("min_dist_static", "0"), El("max_dist_static", "2")),
+                    new XElement("generator_params", El("grid_density", "4"), El("grid_width", "200"), El("grid_height", "200"), El("min_dist_static", "0"), El("max_dist_static", "2"), El("min_steepness", "-45"), El("max_steepness", "45")),
+                    new XElement("generator_posbubbles")));
+            doc = new XDocument(new XDeclaration("1.0", "UTF-8", "yes"), root);
+        }
+        var groups = new List<XElement>();
+        for (int i = 0; i < w.Spawns.Count; i++)
+        {
+            var g = new XElement("group", new XAttribute("name", $"Spawn{i + 1}"));
+            foreach (var p in Around(w, w.Spawns[i], 4, 90, i)) g.Add(new XElement("pos", new XAttribute("x", F(p.X)), new XAttribute("z", F(p.Z))));
+            if (g.HasElements) groups.Add(g);
+        }
+        foreach (var section in root.Elements())
+        {
+            var bubbles = section.Element("generator_posbubbles");
+            if (bubbles == null) continue;
+            bubbles.RemoveNodes();
+            foreach (var g in groups) bubbles.Add(new XElement(g));
+        }
+        Save(doc, file);
+    }
+
+    private static XElement El(string name, string value) => new(name, value);
+
+    private static void Save(XDocument doc, string file)
+    {
+        var settings = new System.Xml.XmlWriterSettings { Indent = true, IndentChars = "    ", Encoding = new UTF8Encoding(false), NewLineChars = "\r\n" };
+        using var x = System.Xml.XmlWriter.Create(file, settings);
+        doc.Save(x);
+    }
+
+    // ------------------------------------------------------------------ vehicles, crashes and other events
+    public static string WriteEventSpawns(World w, string file)
+    {
+        XDocument doc;
+        try { doc = XDocument.Load(file); }
+        catch (System.Xml.XmlException) { return "cfgeventspawns.xml could not be read, so it was left as it is."; }
+        var root = doc.Root!;
+        var roads = w.RoadSpots.Where(s => w.OnMap(s.Pos, 30)).ToList();
+        var open = new List<P2>();
+        for (double z = 120; z < w.L.Size - 120; z += 140)
+            for (double x = 120; x < w.L.Size - 120; x += 140)
+            {
+                var p = new P2(x + (Noise.Rand((int)x, (int)z, 21) - 0.5) * 100, z + (Noise.Rand((int)x, (int)z, 22) - 0.5) * 100);
+                if (!w.OnMap(p, 60)) continue;
+                var cov = w.CoverAt(p.X, p.Z);
+                if (cov is Cover.Meadow or Cover.Farm or Cover.Grass && w.DetailAt(p.X, p.Z) == Detail.None && w.Slope(p.X, p.Z) < 0.15 && w.H(p.X, p.Z) > 1) open.Add(p);
+            }
+        int used = 0, roadUsed = 0, cars = 0, crashes = 0;
+        foreach (var ev in root.Elements("event"))
+        {
+            var name = (string?)ev.Attribute("name") ?? "";
+            var old = ev.Elements("pos").ToList();
+            if (old.Count == 0) continue; // infected, animals and loot events use areas, not spots
+            foreach (var p in old) p.Remove();
+            bool onRoad = (name.StartsWith("Vehicle", StringComparison.OrdinalIgnoreCase) && !name.Contains("Boat", StringComparison.OrdinalIgnoreCase))
+                || name is "StaticPoliceCar" or "StaticPoliceSituation" or "StaticMilitaryConvoy";
+            bool inField = name is "StaticHeliCrash" or "StaticAirplaneCrate" or "StaticSantaCrash" or "StaticBonfire";
+            if (old.Any(p => p.Attribute("group") != null)) continue; // object groups placed for Chernarus (trains and such)
+            if (onRoad && roads.Count > 0)
+            {
+                int want = Math.Clamp(old.Count / 3, 2, 12);
+                for (int k = 0; k < want && roads.Count > 0; k++)
+                {
+                    int pick = (int)(Noise.Hash(used++, name.Length, 31) % (uint)roads.Count);
+                    var s = roads[pick]; roads.RemoveAt(pick);
+                    double a = GeoMath.NormHeading(s.Heading + ((Noise.Hash(used, 7, 32) & 1) == 1 ? 180 : 0));
+                    ev.Add(new XElement("pos", new XAttribute("x", F(s.Pos.X)), new XAttribute("z", F(s.Pos.Z)), new XAttribute("a", F(a))));
+                    roadUsed++;
+                    if (name.StartsWith("Vehicle", StringComparison.OrdinalIgnoreCase)) cars++;
+                }
+            }
+            else if (inField && open.Count > 0)
+            {
+                int want = Math.Clamp(old.Count / 4, 2, 16);
+                for (int k = 0; k < want && open.Count > 0; k++)
+                {
+                    int pick = (int)(Noise.Hash(used++, name.Length, 33) % (uint)open.Count);
+                    var p = open[pick]; open.RemoveAt(pick);
+                    ev.Add(new XElement("pos", new XAttribute("x", F(p.X)), new XAttribute("z", F(p.Z)), new XAttribute("a", "-1")));
+                    crashes++;
+                }
+            }
+        }
+        Save(doc, file);
+        return $"Events: {cars} car spots on roads, {roadUsed - cars} police and convoy spots, {crashes} crash and camp sites. Boats and Chernarus-only events have no spots.";
+    }
+
+    // ------------------------------------------------------------------ infected and animal areas
+    private sealed record Zone(string Name, string Smin, string Smax, string Dmin, string Dmax, double R);
+
+    /// <summary>Rewrites every env\*_territories.xml: the same kinds of areas, put where they fit on the new map.</summary>
+    public static string WriteTerritories(World w, string envDir)
+    {
+        double scale = (double)w.L.Size * w.L.Size / (15360.0 * 15360.0);
+        int zombieZones = 0, herds = 0, ambient = 0;
+        foreach (var file in Directory.GetFiles(envDir, "*.xml"))
+        {
+            XDocument doc;
+            try { doc = XDocument.Load(file); } catch (System.Xml.XmlException) { continue; }
+            var root = doc.Root;
+            if (root == null || root.Name.LocalName != "territory-type") continue;
+            var territories = root.Elements("territory").ToList();
+            if (territories.Count == 0) continue;
+            var color = (string?)territories[0].Attribute("color") ?? "0";
+            // a template of each kind of zone (its sizes and numbers), in the order they first appear
+            var kinds = new Dictionary<string, Zone>();
+            foreach (var z in root.Descendants("zone"))
+            {
+                var nm = (string?)z.Attribute("name") ?? "";
+                if (nm.Length == 0 || kinds.ContainsKey(nm)) continue;
+                double r = double.TryParse((string?)z.Attribute("r"), NumberStyles.Float, CultureInfo.InvariantCulture, out var rv) ? rv : 80;
+                kinds[nm] = new Zone(nm, (string?)z.Attribute("smin") ?? "0", (string?)z.Attribute("smax") ?? "0", (string?)z.Attribute("dmin") ?? "0", (string?)z.Attribute("dmax") ?? "0", r);
+            }
+            root.RemoveNodes();
+            bool infected = kinds.Keys.Any(k => k.StartsWith("Infected", StringComparison.OrdinalIgnoreCase));
+            if (infected)
+            {
+                foreach (var (zone, pos, count) in InfectedZones(w, kinds))
+                {
+                    var t = new XElement("territory", new XAttribute("color", color));
+                    int dmin = Math.Clamp(count / 3, 1, 12), dmax = Math.Clamp(dmin + Math.Max(1, dmin / 2), 2, 18);
+                    t.Add(ZoneEl(zone.Name, zone.Smin, zone.Smax, dmin.ToString(CultureInfo.InvariantCulture), dmax.ToString(CultureInfo.InvariantCulture), pos, zone.R));
+                    root.Add(t);
+                    zombieZones++;
+                }
+            }
+            else
+            {
+                int want = Math.Max(1, (int)Math.Round(territories.Count * scale));
+                var spots = AnimalSpots(w, kinds.Keys.ToList(), want, Path.GetFileNameWithoutExtension(file));
+                foreach (var spot in spots)
+                {
+                    var t = new XElement("territory", new XAttribute("color", color));
+                    foreach (var (zone, pos) in spot) t.Add(ZoneEl(zone.Name, zone.Smin, zone.Smax, zone.Dmin, zone.Dmax, pos, zone.R));
+                    root.Add(t);
+                }
+                if (kinds.Keys.Any(k => k is "Graze" or "HuntingGround")) herds += spots.Count; else ambient += spots.Count;
+                List<List<(Zone, P2)>> AnimalSpots(World w2, List<string> names, int count, string seedName)
+                {
+                    var res = new List<List<(Zone, P2)>>();
+                    int seed = seedName.Aggregate(17, (h, ch) => h * 31 + ch);
+                    var homes = Habitat(w2, seedName, count * 4, seed);
+                    foreach (var home in homes)
+                    {
+                        if (res.Count >= count) break;
+                        if (res.Any(r => (r[0].Item2 - home).Length < 500)) continue;
+                        var zones = new List<(Zone, P2)>();
+                        foreach (var nm in names)
+                        {
+                            var z = kinds[nm];
+                            P2? at = nm switch
+                            {
+                                "Water" => Nearest(w2, home, 900, c => c is Cover.Water || c == Cover.Sea, seed),
+                                "Rest" => Nearest(w2, home, 700, c => c is Cover.Forest or Cover.Scrub, seed) ?? home,
+                                _ => home,
+                            };
+                            if (at is P2 p) zones.Add((z, p));
+                        }
+                        if (zones.Count > 0) res.Add(zones);
+                    }
+                    return res;
+                }
+            }
+            Save(doc, file);
+        }
+        return $"Areas: {zombieZones} infected areas around towns and buildings, {herds} animal herds, {ambient} spots for small animals.";
+    }
+
+    private static XElement ZoneEl(string name, string smin, string smax, string dmin, string dmax, P2 p, double r) =>
+        new("zone", new XAttribute("name", name), new XAttribute("smin", smin), new XAttribute("smax", smax), new XAttribute("dmin", dmin),
+            new XAttribute("dmax", dmax), new XAttribute("x", F1(p.X)), new XAttribute("z", F1(p.Z)), new XAttribute("r", F1(r)));
+
+    /// <summary>Infected where the buildings are: one area per group of buildings, of the kind most of them are.</summary>
+    private static IEnumerable<(Zone Zone, P2 Pos, int Count)> InfectedZones(World w, Dictionary<string, Zone> kinds)
+    {
+        Zone? Kind(params string[] names)
+        {
+            foreach (var n in names) if (kinds.TryGetValue(n, out var z)) return z;
+            return null;
+        }
+        const double cell = 160;
+        foreach (var g in w.Buildings.GroupBy(b => ((int)Math.Floor(b.Pos.X / cell), (int)Math.Floor(b.Pos.Z / cell))))
+        {
+            var list = g.ToList();
+            var c = new P2(list.Average(b => b.Pos.X), list.Average(b => b.Pos.Z));
+            var top = list.GroupBy(b => b.Model.Kind).OrderByDescending(x => x.Count()).First().Key;
+            Zone? z = top switch
+            {
+                "military" or "tower" or "hangar" => Kind("InfectedArmy", "InfectedVillage"),
+                "industrial" or "garage" or "farm" when list.Count >= 3 => Kind("InfectedIndustrial", "InfectedVillage"),
+                "hospital" => Kind("InfectedMedic", "InfectedCity", "InfectedVillage"),
+                "church" => Kind("InfectedReligious", "InfectedVillage"),
+                "civic" => Kind("InfectedPolice", "InfectedCity", "InfectedVillage"),
+                _ when list.Count >= 14 => Kind("InfectedCity", "InfectedVillage"),
+                _ when list.Count >= 3 => Kind("InfectedVillage", "InfectedVillageTier1"),
+                _ => Kind("InfectedSolitude", "InfectedVillage"),
+            };
+            if (z == null) continue;
+            double r = Math.Clamp(Math.Sqrt(list.Max(b => (b.Pos - c).Length * (b.Pos - c).Length)) + 20, 40, 110);
+            yield return (z with { R = r }, c, list.Count);
+        }
+    }
+
+    /// <summary>Good places for an animal: herds of deer and boar at the edge of the woods, farm animals near farms, and so on.</summary>
+    private static List<P2> Habitat(World w, string file, int count, int seed)
+    {
+        file = file.ToLowerInvariant();
+        bool farm = file.Contains("cattle") || file.Contains("sheep") || file.Contains("pig") || file.Contains("domestic") || file.Contains("hen");
+        bool woods = file.Contains("wolf") || file.Contains("bear") || file.Contains("fox") || file.Contains("boar");
+        var spots = new List<(P2 P, double Score)>();
+        for (int k = 0; k < count * 40 && spots.Count < count * 6; k++)
+        {
+            var p = new P2(Noise.Rand(k, seed, 41) * w.L.Size, Noise.Rand(k, seed, 42) * w.L.Size);
+            if (!w.OnMap(p, 80) || w.H(p.X, p.Z) < 1 || w.Slope(p.X, p.Z) > 0.4) continue;
+            var cov = w.CoverAt(p.X, p.Z);
+            if (cov is Cover.Sea or Cover.Water || w.DetailAt(p.X, p.Z) != Detail.None) continue;
+            double score = Noise.Rand(k, seed, 43);
+            if (farm) score += cov is Cover.Farm or Cover.Farmyard or Cover.Meadow ? 2 : cov == Cover.Residential ? 1 : 0;
+            else if (woods) score += cov is Cover.Forest or Cover.Scrub ? 2 : cov is Cover.Meadow ? 1 : 0;
+            else score += cov is Cover.Meadow or Cover.Grass or Cover.Farm ? 2 : cov is Cover.Forest ? 1 : 0;
+            if (!farm && cov is Cover.Residential or Cover.Commercial or Cover.Industrial) score -= 2;
+            spots.Add((p, score));
+        }
+        return spots.OrderByDescending(s => s.Score).Select(s => s.P).ToList();
+    }
+
+    private static P2? Nearest(World w, P2 from, double reach, Func<byte, bool> ok, int seed)
+    {
+        for (double d = 40; d <= reach; d += 40)
+            for (int a = 0; a < 12; a++)
+            {
+                double ang = (a * 30 + Noise.Rand((int)d, a, seed) * 20) * Math.PI / 180;
+                var p = from + new P2(Math.Sin(ang), Math.Cos(ang)) * d;
+                if (w.OnMap(p, 10) && ok(w.CoverAt(p.X, p.Z))) return p;
+            }
+        return null;
+    }
+}

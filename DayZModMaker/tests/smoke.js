@@ -387,5 +387,24 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
   assert(nms.includes('names.Insert("say \\"hi\\" \\\\ back | pipe; <b>&</b>\\nnext line\\nlast line");'), 'script strings escape quotes, backslashes and new lines');
   assert((nr.files.find((f) => f.path === 'server/serverDZ_settings.cfg') || {}).data.includes('hostname = "say hi \\ back | pipe <b>&</b>next linelast line";'), 'serverDZ.cfg text loses quotes, ; and new lines');
 }
+// ---- real-world map page: names it makes for DayZ, and the page's files are loaded
+{
+  const fs = require('fs'), path = require('path'), vm = require('vm');
+  const ui = path.join(__dirname, '..', 'ui');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  const order = ['js/earth.js', 'js/realmap.js', 'js/app.js'].map((f) => html.indexOf(`<script src="${f}">`));
+  assert(order.every((i) => i > 0) && order[0] < order[1] && order[1] < order[2], 'index.html loads earth.js and realmap.js before app.js');
+  const sandbox = { window: {}, localStorage: { getItem: () => null, setItem: () => {} }, console };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(ui, 'js', 'realmap.js'), 'utf8'), sandbox);
+  const R = sandbox.window.DZRealMap;
+  assert(R && typeof R.html === 'function' && typeof R.mount === 'function' && typeof R.progress === 'function', 'realmap.js sets up window.DZRealMap');
+  const names = [['Bled, Upravna enota Radovljica, Slovenija', 'Bled'], ['São Tomé', 'SaoTome'], ['Kraków', 'Krakow'], ['München, Bayern', 'Munchen'],
+    ['Ærø', 'Aero'], ['12 Apostles', 'Map12Apostles'], ['北京', 'RealMap'], ['', 'RealMap'], ['DZ', 'RealMap'], ['Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch', 'Llanfairpwllgwyngyllgogerychwyrn']];
+  for (const [label, want] of names) assert(R.nameFrom(label) === want, `map name from "${label}": ${R.nameFrom(label)} (want ${want})`);
+  for (const [label] of names) assert(/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(R.nameFrom(label)), `map name from "${label}" is a valid world name`);
+  const page = R.html({ DESKTOP: false, call: () => Promise.reject(new Error('no')), notify() {}, toast() {}, ask: async () => true });
+  assert(page.includes('id="rmGlobe"') && page.includes('id="rmSide"'), 'the page has the globe and the options');
+}
 console.log(failed ? `${failed} check(s) failed` : 'All checks passed');
 process.exit(failed ? 1 : 0);

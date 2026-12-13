@@ -1,0 +1,551 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using DayZModMaker.Core;
+using DayZModMaker.Core.RealMap;
+
+namespace DayZModMaker.Desktop;
+
+/// <summary>
+/// The real-world map maker (realmap.*): find a place, make the map from real heights and OpenStreetMap, measure DayZ's
+/// buildings once with the server, pack the map with DayZ Tools and play it on the local server.
+/// Long jobs send { event: "realmap.progress", job, fraction, text } while they run; one job runs at a time.
+/// </summary>
+internal sealed partial class Bridge
+{
+    private CancellationTokenSource? _mapJob;
+    private string? _mapJobName;
+    private bool _scanLoaded;
+
+    /// <summary>Folder names on P: that belong to DayZ or DayZ Tools.</summary>
+    private static readonly HashSet<string> ReservedMapNames = new(StringComparer.OrdinalIgnoreCase) { "DZ", "Bin", "Core", "Temp", "Scripts", "A3", "CA", "Mods", "Missions" };
+
+    private const string MapFile = "map.json";
+
+    private async Task<object?> HandleRealMap(string cmd, JsonElement a)
+    {
+        LoadScan();
+        switch (cmd)
+        {
+            case "realmap.state":
+                return MapState();
+            case "realmap.search":
+            {
+                var q = (Str(a, "query") ?? "").Trim();
+                if (q.Length < 2) return new List<object>();
+                using var gc = NewGeo();
+                try
+                {
+                    var found = await gc.SearchAsync(q);
+                    return found.Select(p => new { name = p.Name, detail = p.Detail, lat = p.Lat, lon = p.Lon, box = p.Box }).ToList();
+                }
+                catch (HttpRequestException e)
+                {
+                    throw new InvalidOperationException($"Searching didn't work ({e.Message}). Check your internet connection, or click the globe instead.");
+                }
+            }
+            case "realmap.peek":
+            {
+                // a quick look at the real heights of a square before making it
+                var (lat, lon, size) = PlaceArg(a);
+                var proj = new LocalProjection(lat, lon, size);
+                using var gc = NewGeo();
+                HeightSource hs;
+                try { hs = await gc.LoadHeightsAsync(proj, Peek.Cell(size), null, CancellationToken.None); }
+                catch (HttpRequestException e) { throw new InvalidOperationException($"Couldn't download the heights for a look ({e.Message}). Check your internet connection."); }
+                var look = await Task.Run(() => Peek.Make(hs, proj));
+                return new
+                {
+                    lat, lon, size,
+                    image = "data:image/png;base64," + Convert.ToBase64String(look.Png),
+                    lowest = look.Lowest, highest = look.Highest, sea = look.SeaPercent, missing = hs.MissingTiles,
+                };
+            }
+            case "realmap.cancel":
+                if (_mapJob == null) return new[] { "Nothing is running." };
+                _mapJob.Cancel();
+                return new[] { "Stopping…" };
+            case "realmap.build":
+                return await BuildMap(MapOptions(a));
+            case "realmap.open":
+                return OpenMap(MapNameArg(a));
+            case "realmap.delete":
+            {
+                var name = MapNameArg(a);
+                if (_mapJob != null && _mapJobName == name) throw new InvalidOperationException("That map is busy. Stop it first.");
+                var dir = MapDir(name);
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                return MapState();
+            }
+            case "realmap.scan":
+                return await ScanBuildings();
+            case "realmap.pack":
+                return await PackMap(MapNameArg(a));
+            case "realmap.server":
+            {
+                var name = MapNameArg(a);
+                var server = RequireServer();
+                if (ServerProcesses(server).Count > 0) throw new InvalidOperationException("Your DayZ Server is already running. Stop it first.");
+                var cfg = MapCfg(name);
+                if (!Directory.Exists(Path.Combine(server, "@" + name)) || !File.Exists(Path.Combine(server, cfg)))
+                    throw new InvalidOperationException("Pack the map first: it isn't on your server yet.");
+                _server = Process.Start(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"),
+                    Launcher.ServerArgs(new[] { "@" + name }, Array.Empty<string>(), config: cfg))
+                {
+                    WorkingDirectory = server, UseShellExecute = true,
+                });
+                return new[]
+                {
+                    $"Started DayZ Server on your map ({cfg}). The first start of a new map takes longer than usual; its window shows when it's ready.",
+                    "Then click Join.",
+                };
+            }
+            case "realmap.join":
+            {
+                var name = MapNameArg(a);
+                if (GameRunning()) throw new InvalidOperationException("DayZ is still open. Close it completely first (Exit in its main menu), then click Join again.");
+                var game = _settings.DayZDir;
+                if (!SteamLocator.IsGameDir(game)) throw new InvalidOperationException("Set your DayZ game folder first.");
+                if (!Directory.Exists(Path.Combine(game!, "@" + name))) throw new InvalidOperationException("Pack the map first: your DayZ game folder doesn't have it yet.");
+                return new[] { StartGame(game!, Launcher.GameArgs(new[] { "@" + name }), Launcher.Port, "DayZ with your map") };
+            }
+            default:
+                throw new ArgumentException($"Unknown command: {cmd}");
+        }
+    }
+
+    // ------------------------------------------------------------------ making a map
+    private async Task<object> BuildMap(RealMapOptions o)
+    {
+        var server = _settings.ServerDir;
+        var baseMission = SteamLocator.IsServerDir(server) ? Path.Combine(server!, "mpmissions", MissionWriter.BaseMission) : null;
+        var dir = MapDir(o.Name);
+        var ct = StartJob(o.Name);
+        var progress = MapProgress("build");
+        try
+        {
+            return await Task.Run(async () =>
+            {
+                var sw = Stopwatch.StartNew();
+                var L = MapLayout.For(o.Size, o.HighDetail);
+                var proj = new LocalProjection(o.Lat, o.Lon, o.Size);
+                using var gc = NewGeo();
+                HeightSource hs;
+                string json;
+                try
+                {
+                    hs = await gc.LoadHeightsAsync(proj, L.Cell, Stage(progress, 0, 0.08), ct);
+                    json = await gc.LoadOsmAsync(proj, Stage(progress, 0.08, 0.17), ct);
+                }
+                catch (HttpRequestException e)
+                {
+                    throw new InvalidOperationException($"Downloading the real-world data didn't work ({e.Message}). Check your internet connection and try again: what was already downloaded is kept.");
+                }
+                var osm = OsmData.Parse(json, proj);
+                var w = WorldGen.Build(o, hs, osm, Stage(progress, 0.25, 0.45), ct);
+                Directory.CreateDirectory(dir);
+                var output = TerrainWriter.Write(w, dir, Stage(progress, 0.7, 0.27), ct);
+                var log = new List<string>();
+                if (hs.MissingTiles > 0) w.Notes.Add($"{hs.MissingTiles} height tiles couldn't be downloaded, so parts of the map are flat. Make the map again to retry them.");
+                progress.Report(new Progress("mission", 0.98, "Server mission"));
+                var missionDir = Path.Combine(dir, "mission", MissionWriter.MissionName(o.Name));
+                if (baseMission != null && Directory.Exists(baseMission)) log.AddRange(MissionWriter.Write(w, baseMission, missionDir));
+                else
+                {
+                    if (Directory.Exists(missionDir)) Directory.Delete(missionDir, true);
+                    w.Notes.Add($"No server mission was made: set your DayZ Server folder (it has the {MissionWriter.BaseMission} mission to start from), then make the map again.");
+                }
+                var stats = w.Stats.ToDictionary(k => k.Key, k => k.Value);
+                var info = new MapInfo
+                {
+                    Options = o, Made = DateTime.Now, Seconds = Math.Round(sw.Elapsed.TotalSeconds),
+                    Stats = stats, Notes = w.Notes.ToList(), Log = log, Textures = output.Textures.Count, Materials = output.Materials,
+                    HeightZoom = hs.Zoom, Mission = Directory.Exists(missionDir) ? MissionWriter.MissionName(o.Name) : null,
+                };
+                File.WriteAllText(Path.Combine(dir, MapFile), JsonSerializer.Serialize(info, MapJson));
+                progress.Report(new Progress("done", 1, "Map made"));
+                return OpenMap(o.Name);
+            }, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Stopped. Nothing was lost: downloads are kept for next time.");
+        }
+        finally { EndJob(); }
+    }
+
+    private object OpenMap(string name)
+    {
+        var dir = MapDir(name);
+        var info = ReadInfo(dir) ?? throw new FileNotFoundException($"There's no map called {name} yet.");
+        var preview = Path.Combine(dir, "preview.png");
+        return new
+        {
+            name,
+            dir,
+            info,
+            preview = File.Exists(preview) ? "data:image/png;base64," + Convert.ToBase64String(File.ReadAllBytes(preview)) : null,
+            status = MapStatus(name, dir),
+        };
+    }
+
+    // ------------------------------------------------------------------ measuring DayZ's buildings
+    /// <summary>
+    /// Starts the DayZ Server once with a small mission that measures every DayZ building and writes the sizes to a file,
+    /// waits for it and stops the server again. The map maker then uses all of DayZ's buildings, with their class names.
+    /// </summary>
+    private async Task<object> ScanBuildings()
+    {
+        var server = RequireServer();
+        if (ServerProcesses(server).Count > 0) throw new InvalidOperationException("Stop your DayZ Server first: the scan starts it by itself for a few minutes.");
+        var ct = StartJob("scan");
+        var progress = MapProgress("scan");
+        Process? proc = null;
+        try
+        {
+            var (args, output) = BuildingScan.Prepare(server);
+            var partial = Path.Combine(Path.GetDirectoryName(output)!, Path.ChangeExtension(BuildingScan.OutputFile, ".tmp"));
+            progress.Report(new Progress("scan", 0.02, "Starting DayZ Server with the scan mission…"));
+            proc = Process.Start(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"), args)
+            {
+                WorkingDirectory = server, UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized,
+            });
+            var running = proc;
+            var text = await Task.Run(async () =>
+            {
+                var sw = Stopwatch.StartNew();
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var done = ReadShared(output);
+                    if (done != null && BuildingScan.Complete(done)) return done;
+                    var part = ReadShared(partial);
+                    if (part != null)
+                    {
+                        var lines = part.Split('\n');
+                        int total = lines.Length > 0 && lines[0].StartsWith("DZMM_BUILDINGS", StringComparison.Ordinal) && int.TryParse(lines[0].Split(' ').Last().Trim(), out var t) ? t : 0;
+                        int measured = lines.Count(l => l.Contains('|'));
+                        progress.Report(new Progress("scan", total > 0 ? 0.3 + 0.65 * Math.Min(1, measured / (double)total) : 0.3,
+                            total > 0 && measured > 0 ? $"Measuring DayZ's buildings: {measured} of {total}" : $"Measuring DayZ's buildings ({total} to do)…"));
+                    }
+                    else progress.Report(new Progress("scan", 0.05 + 0.25 * Math.Min(1, sw.Elapsed.TotalSeconds / 150), $"Waiting for DayZ Server to load Chernarus ({sw.Elapsed.TotalSeconds:F0} s)…"));
+                    if (running == null || running.HasExited)
+                    {
+                        await Task.Delay(1000, ct);
+                        done = ReadShared(output);
+                        if (done != null && BuildingScan.Complete(done)) return done;
+                        throw new InvalidOperationException($"DayZ Server closed before the scan was done. Its logs are in {Path.Combine(server, BuildingScan.ProfilesFolder)}.");
+                    }
+                    if (sw.Elapsed > TimeSpan.FromMinutes(15))
+                        throw new TimeoutException($"The scan took more than 15 minutes, so it was stopped. The server's logs are in {Path.Combine(server, BuildingScan.ProfilesFolder)}.");
+                    await Task.Delay(1500, ct);
+                }
+            }, ct);
+            var scanned = BuildingScan.Parse(text);
+            if (scanned.Count == 0) throw new InvalidDataException("The scan finished but measured no buildings.");
+            BuildingScan.Save(AppSettings.DefaultFolder, scanned);
+            int usable = BuildingScan.Apply(scanned);
+            progress.Report(new Progress("done", 1, "Scan done"));
+            return new
+            {
+                log = new[]
+                {
+                    $"Measured {scanned.Count} DayZ buildings. {usable} of them can stand in for real buildings (the rest are parts, ruins or odd sizes).",
+                    $"Saved in {BuildingScan.SavedPath(AppSettings.DefaultFolder)}: you only need to scan again after a DayZ update adds buildings.",
+                    "Make your map again to use them.",
+                },
+                state = MapState(),
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Stopped the scan.");
+        }
+        finally
+        {
+            await Task.Run(() =>
+            {
+                try
+                {
+                    if (proc != null && !proc.HasExited)
+                    {
+                        proc.CloseMainWindow();
+                        if (!proc.WaitForExit(8000)) { proc.Kill(); proc.WaitForExit(8000); }
+                    }
+                }
+                catch (InvalidOperationException) { } // already gone
+                catch (System.ComponentModel.Win32Exception) { }
+                proc?.Dispose();
+                BuildingScan.Clean(server);
+            });
+            EndJob();
+        }
+    }
+
+    // ------------------------------------------------------------------ packing and installing
+    private async Task<object> PackMap(string name)
+    {
+        var dir = MapDir(name);
+        var info = ReadInfo(dir) ?? throw new FileNotFoundException($"Make the map {name} first.");
+        var toolsDir = RequireTools();
+        if (MapPacker.WorkDriveProblem() is string why) throw new InvalidOperationException(why);
+        var server = SteamLocator.IsServerDir(_settings.ServerDir) ? _settings.ServerDir : null;
+        var game = SteamLocator.IsGameDir(_settings.DayZDir) ? _settings.DayZDir : null;
+        var keys = Path.Combine(AppSettings.DefaultFolder, "keys");
+        var ct = StartJob(name);
+        var progress = MapProgress("pack");
+        try
+        {
+            var log = await Task.Run(() =>
+            {
+                var l = new List<string>();
+                var tools = new DayZTools(toolsDir);
+                var textures = TerrainWriter.TexturesIn(dir, name);
+                int n = MapPacker.ConvertTextures(tools, dir, textures, progress, ct);
+                l.Add($"Converted {n} textures to .paa with ImageToPAA.");
+                l.AddRange(MapPacker.Pack(toolsDir, dir, name, progress, ct));
+                progress.Report(new Progress("pack", 0.92, "Signing the map"));
+                l.AddRange(tools.Sign(dir, name, keys));
+                progress.Report(new Progress("pack", 0.95, "Copying the map to your server and game"));
+                if (server != null)
+                {
+                    l.AddRange(ModFiles.InstallToServer(dir, name, server, null));
+                    var mission = info.Mission;
+                    var missionSrc = mission == null ? null : Path.Combine(dir, "mission", mission);
+                    if (missionSrc != null && Directory.Exists(missionSrc))
+                    {
+                        var dest = Path.Combine(server, "mpmissions", mission!);
+                        if (Directory.Exists(dest)) Directory.Delete(dest, true); // a new map: the old saved world doesn't fit it
+                        ModFiles.CopyDirectory(missionSrc, dest);
+                        l.Add($"Copied the mission to {dest}.");
+                        l.Add(WriteMapCfg(server, name, mission!));
+                    }
+                    else l.Add("The map has no server mission yet: set your DayZ Server folder, make the map again and pack it again.");
+                }
+                else l.Add("Set your DayZ Server folder to put the map on your server.");
+                if (game != null) l.Add($"Copied @{name} to {ModFiles.InstallModFolder(dir, name, game)}");
+                else l.Add("Set your DayZ game folder so the game gets the map too.");
+                var updated = ReadInfo(dir) ?? info;
+                updated.Packed = DateTime.Now;
+                File.WriteAllText(Path.Combine(dir, MapFile), JsonSerializer.Serialize(updated, MapJson));
+                progress.Report(new Progress("done", 1, "Packed"));
+                return l;
+            }, ct);
+            return new { log, map = OpenMap(name) };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Stopped packing.");
+        }
+        finally { EndJob(); }
+    }
+
+    /// <summary>The map's own copy of serverDZ.cfg: everything the same, but its mission. serverDZ.cfg isn't changed.</summary>
+    private static string WriteMapCfg(string server, string name, string mission)
+    {
+        var src = Path.Combine(server, "serverDZ.cfg");
+        if (!File.Exists(src)) throw new FileNotFoundException("serverDZ.cfg was not found in the server folder.", src);
+        var text = File.ReadAllText(src);
+        if (ConfigPatcher.GetCfgValue(text, "template") == null) throw new InvalidDataException("serverDZ.cfg has no template line (class Missions → class DayZ).");
+        text = ConfigPatcher.SetCfgValue(text, "template", $"\"{mission}\"");
+        var cfg = MapCfg(name);
+        File.WriteAllText(Path.Combine(server, cfg), text);
+        return $"Wrote {cfg} (your serverDZ.cfg with this map's mission). serverDZ.cfg itself is unchanged.";
+    }
+
+    private static string MapCfg(string name) => "dzmm_" + name.ToLowerInvariant() + ".cfg";
+
+    // ------------------------------------------------------------------ state
+    private object MapState()
+    {
+        var root = MapsDir();
+        var maps = Directory.GetDirectories(root)
+            .Select(d => (Dir: d, Info: ReadInfo(d)))
+            .Where(x => x.Info?.Options != null)
+            .OrderByDescending(x => x.Info!.Made)
+            .Select(x => new
+            {
+                name = x.Info!.Options!.Name,
+                title = x.Info.Options.Title,
+                lat = x.Info.Options.Lat,
+                lon = x.Info.Options.Lon,
+                size = x.Info.Options.Size,
+                made = x.Info.Made,
+                dir = x.Dir,
+                status = MapStatus(x.Info.Options.Name, x.Dir),
+            })
+            .ToList();
+        var scanFile = BuildingScan.SavedPath(AppSettings.DefaultFolder);
+        var s = _settings;
+        return new
+        {
+            busy = _mapJobName,
+            sizes = MapLayout.Sizes,
+            folder = root,
+            maps,
+            scan = new { buildings = DayZModels.MeasuredCount, when = File.Exists(scanFile) ? File.GetLastWriteTime(scanFile) : (DateTime?)null },
+            server = SteamLocator.IsServerDir(s.ServerDir),
+            serverRunning = SteamLocator.IsServerDir(s.ServerDir) && ServerProcesses(s.ServerDir!).Count > 0,
+            game = SteamLocator.IsGameDir(s.DayZDir),
+            tools = SteamLocator.IsToolsDir(s.ToolsDir),
+            workDrive = MapPacker.WorkDriveProblem(),
+        };
+    }
+
+    private object MapStatus(string name, string dir)
+    {
+        var server = SteamLocator.IsServerDir(_settings.ServerDir) ? _settings.ServerDir : null;
+        var game = SteamLocator.IsGameDir(_settings.DayZDir) ? _settings.DayZDir : null;
+        var pbo = Path.Combine(dir, "@" + name, "addons", name + ".pbo");
+        return new
+        {
+            packed = File.Exists(pbo),
+            navmesh = File.Exists(Path.Combine(dir, "source", name, "navmesh", name.ToLowerInvariant() + ".nm"))
+                      || File.Exists(Path.Combine(MapPacker.WorkDrive, name, "navmesh", name.ToLowerInvariant() + ".nm")),
+            onServer = server != null && Directory.Exists(Path.Combine(server, "@" + name)) && File.Exists(Path.Combine(server, MapCfg(name))),
+            onGame = game != null && Directory.Exists(Path.Combine(game, "@" + name)),
+            cfg = MapCfg(name),
+        };
+    }
+
+    // ------------------------------------------------------------------ helpers
+    private sealed class MapInfo
+    {
+        public RealMapOptions? Options { get; set; }
+        public DateTime Made { get; set; }
+        public DateTime? Packed { get; set; }
+        public double Seconds { get; set; }
+        public Dictionary<string, double> Stats { get; set; } = new();
+        public List<string> Notes { get; set; } = new();
+        public List<string> Log { get; set; } = new();
+        public int Textures { get; set; }
+        public int Materials { get; set; }
+        public int HeightZoom { get; set; }
+        public string? Mission { get; set; }
+    }
+
+    private static readonly JsonSerializerOptions MapJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
+
+    private static MapInfo? ReadInfo(string dir)
+    {
+        var f = Path.Combine(dir, MapFile);
+        if (!File.Exists(f)) return null;
+        try { return JsonSerializer.Deserialize<MapInfo>(File.ReadAllText(f), MapJson); }
+        catch (JsonException) { return null; }
+        catch (IOException) { return null; }
+    }
+
+    /// <summary>Maps live in the output folder under "Real maps" (a space, so no mod can have the same folder).</summary>
+    private string MapsDir()
+    {
+        var dir = Path.Combine(_settings.EffectiveOutputDir, "Real maps");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private string MapDir(string name) => Path.Combine(MapsDir(), name);
+
+    private static GeoClient NewGeo() => new(Path.Combine(AppSettings.DefaultFolder, "map downloads"));
+
+    private static string MapNameArg(JsonElement a)
+    {
+        var name = Str(a, "name") ?? "";
+        if (!TerrainWriter.ValidName(name)) throw new ArgumentException("The map name must start with a letter and use only letters, numbers and _ (32 at most).");
+        if (ReservedMapNames.Contains(name)) throw new ArgumentException($"\"{name}\" is a folder name DayZ itself uses. Pick another map name.");
+        return name;
+    }
+
+    private static double Num(JsonElement a, string name, double fallback) =>
+        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d) && double.IsFinite(d) ? d : fallback;
+
+    private static bool BoolOr(JsonElement a, string name, bool fallback) =>
+        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : fallback;
+
+    private static (double Lat, double Lon, int Size) PlaceArg(JsonElement a)
+    {
+        double lat = Num(a, "lat", double.NaN), lon = Num(a, "lon", double.NaN);
+        if (double.IsNaN(lat) || double.IsNaN(lon) || Math.Abs(lat) > 82 || Math.Abs(lon) > 180)
+            throw new ArgumentException("Pick a place on the globe first (between 82° north and 82° south).");
+        int size = Int(a, "size", 5120);
+        if (!MapLayout.Sizes.Contains(size)) throw new ArgumentException("Pick one of the map sizes.");
+        return (lat, lon, size);
+    }
+
+    private static RealMapOptions MapOptions(JsonElement a)
+    {
+        var name = MapNameArg(a);
+        var (lat, lon, size) = PlaceArg(a);
+        var title = new string((Str(a, "title") ?? "").Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (title.Length > 60) title = title[..60].Trim();
+        return new RealMapOptions
+        {
+            Name = name, Title = title.Length > 0 ? title : name, Lat = lat, Lon = lon, Size = size,
+            HighDetail = Bool(a, "highDetail"),
+            HeightScale = Math.Clamp(Num(a, "heightScale", 1), 0.25, 3),
+            Roads = BoolOr(a, "roads", true), Trails = BoolOr(a, "trails", true), Buildings = BoolOr(a, "buildings", true),
+            Forests = BoolOr(a, "forests", true), Water = BoolOr(a, "water", true), Walls = BoolOr(a, "walls", true), Power = BoolOr(a, "power", true),
+            TreeDensity = Math.Clamp(Num(a, "trees", 1), 0, 2),
+            Seed = Math.Clamp(Int(a, "seed", 1), 1, 999_999),
+        };
+    }
+
+    private void LoadScan()
+    {
+        if (_scanLoaded) return;
+        _scanLoaded = true;
+        var saved = BuildingScan.Load(AppSettings.DefaultFolder);
+        if (saved.Count > 0) BuildingScan.Apply(saved);
+    }
+
+    private CancellationToken StartJob(string what)
+    {
+        if (_mapJob != null) throw new InvalidOperationException($"The map maker is still busy ({_mapJobName}). Wait for it, or click Stop.");
+        _mapJob = new CancellationTokenSource();
+        _mapJobName = what;
+        return _mapJob.Token;
+    }
+
+    private void EndJob()
+    {
+        _mapJob?.Dispose();
+        _mapJob = null;
+        _mapJobName = null;
+    }
+
+    /// <summary>Progress for the page: made on the window's thread, so reports from any thread arrive there. At most ~8 a second.</summary>
+    private IProgress<Progress> MapProgress(string job)
+    {
+        var sw = Stopwatch.StartNew();
+        long last = -1000;
+        return new Progress<Progress>(p =>
+        {
+            long now = sw.ElapsedMilliseconds;
+            if (now - last < 120 && p.Fraction < 1) return;
+            last = now;
+            _web.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "realmap.progress", job, step = p.Step, fraction = Math.Round(Math.Clamp(p.Fraction, 0, 1), 4), text = p.Text }, Json));
+        });
+    }
+
+    /// <summary>One stage's 0–1 progress as a part of the whole job.</summary>
+    private static IProgress<Progress> Stage(IProgress<Progress> to, double from, double span) => new StageProgress(to, from, span);
+
+    private sealed class StageProgress(IProgress<Progress> to, double from, double span) : IProgress<Progress>
+    {
+        public void Report(Progress p) => to.Report(p with { Fraction = from + span * Math.Clamp(p.Fraction, 0, 1) });
+    }
+
+    private static string? ReadShared(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var r = new StreamReader(fs);
+            return r.ReadToEnd();
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+}

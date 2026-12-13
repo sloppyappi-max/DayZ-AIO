@@ -38,6 +38,7 @@ DayZ Mod Maker finds them and DayZ itself through Steam automatically.
 | **Server settings** | `serverDZ.cfg` settings: server name, passwords, slots, first person only, crosshair, day and night speed, voice chat, respawn time. **Economy** settings from the mission's `globals.xml`: most infected and animals, login/logout timers, how long bodies and ruined items stay, flag timers, wear on new loot. **Load from** and **Save to** your local server. |
 | **Map editor** | A zoomable map of Chernarus, Livonia, Sakhal or any other map. **Place** buildings and props (rocks and trees by model file, with size and exact height, so they can sit
 sunk into the ground), **remove** map objects by class name or model, **clear an area** of trees, bushes, rocks and buildings, park **vehicles**, and add or drag **safe zones**, **spawn points** and **airdrop points**. **Q / E** turn the selected object or vehicle, **Ctrl+D** duplicates it, and **Measure** shows the distance between two points. Add a picture of the map once to see the terrain under the grid. Import placed and deleted objects from DayZ Editor (init.c or .json), or copy your placed objects back out as init.c. Changes are applied every time the server starts; the map's own files are never touched. |
+| **Real-world map** | Pick any place on a globe (or search for it) and get a **new DayZ map of that place**: the real hills, valleys and coast, roads and trails where they really are, DayZ buildings standing in for the real ones, and real woods, rivers, lakes, fences and power lines. Then pack it, put it on your server and play it, all from the same page. See [The real-world map maker](#the-real-world-map-maker). |
 | **Modded server** | Run a server with Workshop mods plus yours. Pick the map, add mods by Workshop link or from **the mods you've downloaded in Steam**, set the load order and which ones players need. **Set up my server** builds your mod and links each Workshop mod into the server folder (so Workshop updates reach the server), copies their keys, sets the map in `serverDZ.cfg` and writes a `start_server.bat` (port, CPU cores, restart after a crash or every few hours). Then **Start** it and **Play** on it from here. |
 | **Custom code** | Your own Enforce Script for `3_Game`, `4_World` and `5_Mission`, with example snippets. This is how you make anything the other pages don't cover. |
 | **Files & textures** | Add `.paa`, `.rvmat`, `.p3d`, `.ogg` or any file. **Convert PNG/TGA/JPG to .paa** with one click (needs DayZ Tools). |
@@ -48,8 +49,50 @@ Templates (**New from template…**) give a working starting point: clothing pac
 survival food & crafting, loot & stack rebalance, safe zone hub server, hardcore survival server,
 medical & food effects pack, map edits, a modded server starter, vehicles + airdrops + admin, and a car meet server.
 
-The menu is grouped: **Mod** (what goes in the mod), **Server** (how the server plays), **Map** and **Finish**
-(build and test).
+The menu is grouped: **Mod** (what goes in the mod), **Server** (how the server plays), **Map** (edit a map, or make
+a new one from a real place) and **Finish** (build and test).
+
+## The real-world map maker
+
+**Map → Real-world map** makes a whole new DayZ terrain from a real place:
+
+1. **Where**: turn the globe and click where the middle of your map should be, or search for a town, mountain or
+   island. Pick a size from 2.5 km to 20 km across (Chernarus is 15 km). **Look at the real heights** shows the
+   square's hills, valleys and coast on the globe before anything is made.
+2. **Name it**: the world name (also the mod `@Name` and the mission `dayzOffline.name`) and the name shown in game.
+3. **What goes on it**: roads, trails, buildings, forests, water, walls and fences, power lines; how thick the woods
+   are, how steep the hills, and a number that varies trees and look-alike buildings.
+4. **Make the map**: downloads the real heights ([AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/))
+   and the roads, buildings, water and land use ([OpenStreetMap](https://www.openstreetmap.org/copyright)), then
+   builds the map: the height map, a ground texture painted from the land use with DayZ's own ground surfaces
+   (grass, tall grass, forest floor, dirt, gravel, concrete, rock), roads made of DayZ road pieces, every real
+   building replaced by the DayZ building closest to it in kind and size (turned the same way, on a levelled pad),
+   woods of DayZ trees and bushes, lakes, rivers, the sea, place names, and a server mission made from
+   your server's Chernarus mission (loot buildings, player spawns, vehicle and crash spots, infected and animal
+   areas placed for the new map). Downloads are kept, so making it again is faster.
+
+Then, under **Put it in DayZ**:
+
+- **Measure DayZ's buildings** (once): starts your DayZ Server for a few minutes with a small mission that measures
+  every DayZ building and stops it again. Without it only the buildings whose sizes come with the app are used.
+- **Pack and install**: needs **DayZ Tools** with the **P: work drive** mounted and the game data extracted (in
+  DayZ Tools: Work Drive → Mount, then Extract Game Data). Converts the textures with ImageToPAA, packs `@Name` with
+  Addon Builder (big maps take a long time), signs it with your key, and copies it and its mission to your DayZ
+  Server and game folders.
+- **Play it**: **Start server** runs your server on the map, **Join** starts DayZ on it.
+- **Navigation mesh**: infected and animals need one to walk. It is made with Bohemia's NavMeshGenerator (DayZ Tools)
+  on the packed map, following [Bohemia's guide](https://community.bistudio.com/wiki/DayZ:Generating_navigation_mesh);
+  save it as `P:\Name\navmesh\name.nm` and pack again.
+
+Good to know:
+
+- This is new and **has not been tried in DayZ yet**: it is built from Bohemia's documented terrain formats and
+  their terrain sample, and checked by tests here, but the first maps may need fixes. Start with a small map.
+- Maps are as good as the OpenStreetMap data of the place: towns that are well mapped come out best.
+- The loot tiers painted on Chernarus (`areaflags.map`) don't fit a new map, so the new mission has none: every
+  place gets the same loot tier until you paint your own with DayZ's tools.
+- Map data © OpenStreetMap contributors, under the [ODbL](https://opendatacommons.org/licenses/odbl/): if you share
+  a map, say so in its description. Coastlines and borders on the globe are from Natural Earth (public domain).
 
 ## The in-game Test menu
 
@@ -197,6 +240,14 @@ Only when you click the button for it:
   so the running server knows those changes are in the mod now. **Discard** does the same without adding them.
 - **Open .dzmod files with DayZ Mod Maker**: adds the file type for your Windows user only
   (`HKEY_CURRENT_USER\Software\Classes`).
+- **Real-world map**: maps are made in `Real maps\<Name>` in your output folder, downloads are kept in
+  `%AppData%\DayZModMaker\map downloads`. **Measure DayZ's buildings** writes a scan mission
+  (`mpmissions\dzmm_scan.chernarusplus`) and `dzmm_scan.cfg` into the server folder, starts the server with them,
+  and removes both when it's done (the results are kept in `%AppData%\DayZModMaker\dayz_buildings.json`, the
+  server's logs of the run in `dzmm_scan_profiles`). **Pack and install** copies the map's files to `P:\<Name>`
+  (a folder of that name that this app didn't make is never replaced), puts `@Name` and its key on the server and
+  in the game folder, replaces `mpmissions\dayzOffline.<name>` (so a new map starts with a fresh world), and writes
+  `dzmm_<name>.cfg`, a copy of your `serverDZ.cfg` with the map's mission. `serverDZ.cfg` itself isn't changed.
 
 ## Things to know
 
@@ -232,9 +283,10 @@ Only when you click the button for it:
 
 | Folder | What it is |
 | --- | --- |
-| `ui/` | The editor (HTML/CSS/JS): mod generator, PBO and ZIP packer, the map view (`js/map.js`), all pages. Built into the .exe. Also opens in a browser on its own, with zip download instead of the PC features. |
+| `ui/` | The editor (HTML/CSS/JS): mod generator, PBO and ZIP packer, the map view (`js/map.js`), the real-world map page with its globe (`js/realmap.js`, coastlines in `js/earth.js`), all pages. Built into the .exe. Also opens in a browser on its own, with zip download instead of the PC features. |
 | `Desktop/` | The Windows program (WPF + WebView2). `Bridge.cs` handles the editor's requests: dialogs, files, Steam folders, DayZ Tools, launching DayZ. |
 | `Core/` | File, Steam, Workshop, server-config, signing and log logic, with no UI. |
+| `Core/RealMap/` | The real-world map maker: downloads (`GeoClient`), OpenStreetMap parsing, the world generator (`WorldGen*`), the terrain mod writer (`TerrainWriter`: world file, ground textures and materials, config), the mission (`MissionWriter`), the building scan (`BuildingScan`) and packing with DayZ Tools (`MapPacker`). |
 | `Core.Tests/` | Tests for `Core` (`dotnet test DayZModMaker/Core.Tests`). |
 | `tests/smoke.js` | Builds every template and checks the PBOs, the generated scripts and files, and the Test menu's messages (`node DayZModMaker/tests/smoke.js`). |
 

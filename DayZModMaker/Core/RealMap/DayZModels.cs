@@ -382,7 +382,30 @@ public static class DayZModels
                     Extra[m.Path] = m with { Kind = KindOf(m.Path) };
     }
 
-    public static void ClearMeasured() { lock (Extra) Extra.Clear(); }
+    public static void ClearMeasured() { lock (Extra) { Extra.Clear(); Classes.Clear(); } }
+
+    private static readonly Dictionary<string, List<string>> Classes = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Class names of models, as found by the building scan (several classes can share a model).</summary>
+    public static void SetClasses(IEnumerable<(string Model, string Class)> pairs)
+    {
+        lock (Extra)
+            foreach (var (m, c) in pairs)
+            {
+                if (!Classes.TryGetValue(m, out var l)) Classes[m] = l = new();
+                if (!l.Contains(c, StringComparer.OrdinalIgnoreCase)) l.Add(c);
+            }
+    }
+
+    /// <summary>DayZ class names a model is known by (from the building scan), plus Land_ and its file name.</summary>
+    public static List<string> ClassesFor(string model)
+    {
+        var l = new List<string>();
+        lock (Extra) if (Classes.TryGetValue(model, out var c)) l.AddRange(c);
+        var guess = "Land_" + System.IO.Path.GetFileNameWithoutExtension(model.Replace('\\', '/'));
+        if (!l.Contains(guess, StringComparer.OrdinalIgnoreCase)) l.Add(guess);
+        return l;
+    }
 
     public static int MeasuredCount { get { lock (Extra) return Extra.Count; } }
 

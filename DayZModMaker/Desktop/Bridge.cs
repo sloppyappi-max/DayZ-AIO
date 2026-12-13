@@ -14,7 +14,7 @@ namespace DayZModMaker.Desktop;
 /// Handles requests from the editor UI: { id, cmd, args } in, { id, ok, result | error } out.
 /// Everything that touches the PC (dialogs, files, Steam folders, DayZ Tools, starting DayZ) lives here.
 /// </summary>
-internal sealed class Bridge
+internal sealed partial class Bridge
 {
     private readonly MainWindow _win;
     private readonly CoreWebView2 _web;
@@ -520,6 +520,8 @@ internal sealed class Bridge
                     server = SteamLocator.IsServerDir(server) ? ReadLog(Logs.ServerProfileDir(server!), mod) : null,
                 });
             }
+            case var map when map.StartsWith("realmap.", StringComparison.Ordinal):
+                return await HandleRealMap(cmd, a);
             default:
                 throw new ArgumentException($"Unknown command: {cmd}");
         }
