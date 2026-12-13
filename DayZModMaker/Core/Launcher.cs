@@ -13,12 +13,22 @@ public static class Launcher
     public static string GameArgs(string mod, bool clientNeeded, bool testMenu = false) =>
         (testMenu ? $"\"-mod=@{mod};@{TestMod(mod)}\" " : clientNeeded ? $"\"-mod=@{mod}\" " : "") + $"-connect=127.0.0.1 -port={Port}";
 
+    /// <summary>BattlEye's starter in the DayZ game folder. DayZ's own launcher starts the game through it.</summary>
+    public const string BattlEyeStarter = "DayZ_BE.exe";
+
+    /// <summary>
+    /// DayZ_BE.exe command line that starts DayZ_x64.exe with BattlEye and these game arguments. It is the command the DayZ
+    /// Launcher runs (its log shows "DayZ_BE.exe" 0 1 1 -exe DayZ_x64.exe ...). DayZ_x64.exe started on its own has no
+    /// BattlEye, and a DayZ server always runs BattlEye, so it kicks that game: "BattlEye: Game restart required".
+    /// </summary>
+    public static string BattlEyeGameArgs(string gameArgs) => $"0 1 1 -exe DayZ_x64.exe {gameArgs}";
+
     /// <summary>DayZ's Steam app id.</summary>
     public const int DayZAppId = 221100;
 
     /// <summary>
-    /// steam.exe command line that starts DayZ the way Steam's Play button does (so BattlEye runs) with these game arguments,
-    /// skipping DayZ's launcher. A game started without BattlEye is kicked by any server that has BattlEye on.
+    /// steam.exe command line that starts DayZ the way Steam's Play button does, with these game arguments, skipping
+    /// DayZ's launcher. Only used when the DayZ folder has no DayZ_BE.exe (see BattlEyeGameArgs).
     /// </summary>
     public static string SteamGameArgs(string gameArgs) => $"-applaunch {DayZAppId} {gameArgs} -nolauncher -world=empty";
 
@@ -65,7 +75,7 @@ public static class Launcher
 
     /// <summary>
     /// Makes serverDZ.cfg accept a local, unsigned test mod (verifySignatures = 0). BattlEye is left alone: a DayZ server
-    /// runs it anyway, so the game is started with BattlEye instead (see SteamGameArgs).
+    /// runs it anyway, so the game is started with BattlEye instead (see BattlEyeGameArgs).
     /// Only for a private test server. A backup of the file is made first.
     /// </summary>
     public static List<string> PrepareTestServer(string serverDir)

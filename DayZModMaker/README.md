@@ -151,9 +151,11 @@ Only when you click the button for it:
 - **Copy to DayZ**: copies `@YourMod` into the DayZ game folder.
 - **Set up for local testing** (also part of Quick test): sets `verifySignatures = 0` in `serverDZ.cfg`, so an
   unsigned test mod can join (a dated backup is made first). Undo this before letting other players join that server.
-- **Play** starts DayZ through Steam (`steam.exe -applaunch 221100 ... -nolauncher -world=empty`), the way Steam's
-  own Play button does, so BattlEye runs: a DayZ server runs BattlEye and kicks a game started without it
-  ("BattlEye: Game restart required"). Close DayZ before clicking Play; the app won't start a second copy.
+- **Play** starts DayZ with BattlEye the same way the DayZ Launcher does: `DayZ_BE.exe 0 1 1 -exe DayZ_x64.exe ...`
+  (BattlEye's starter in the DayZ folder). A DayZ server always runs BattlEye and kicks a game started without it
+  ("BattlEye: Game restart required"), and joining again from that same game gets the same kick. Close DayZ before
+  clicking Play; the app won't start a second copy. If the DayZ folder has no `DayZ_BE.exe`, Play goes through Steam
+  instead (`steam.exe -applaunch 221100 ... -nolauncher -world=empty`).
 - **Server settings → Save to my server**: writes the settings you filled in to `serverDZ.cfg`, and the economy
   settings to the mission's `db\globals.xml` (only values already in the file; backup first).
 - **Modded server → Set up my server**: links each Workshop mod into the DayZ Server folder as `@ModName` (a

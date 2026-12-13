@@ -45,9 +45,9 @@ public static class Logs
     private static readonly (string Find, string Hint)[] KnownHints =
     {
         ("kicked off by BattlEye: Game restart required",
-            "BattlEye kicked you because DayZ was started without BattlEye. Close DayZ completely (Exit in its main menu), then click Play in this app: it starts DayZ through Steam with BattlEye."),
+            "BattlEye kicked you because this DayZ was started without BattlEye, or BattlEye needs a fresh start. Joining again from the same DayZ gets the same kick. Close DayZ completely (Exit in its main menu), then click Play in this app: it starts DayZ with BattlEye, the way the DayZ Launcher does."),
         ("kicked off by BattlEye: Client not responding",
-            "BattlEye kicked you because it got no answer from your game, usually because DayZ was started without BattlEye. Close DayZ completely, then click Play in this app."),
+            "BattlEye kicked you because it got no answer from your game: DayZ was started without BattlEye, or something (an antivirus or firewall) blocks BattlEye. Close DayZ completely, then click Play in this app."),
         ("Can't compile",
             "A script didn't compile, so DayZ stopped. The file and line are in the lines above: send them to whoever made the mod (or rebuild with the newest DayZ Mod Maker)."),
     };

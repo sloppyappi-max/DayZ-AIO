@@ -471,8 +471,8 @@ internal sealed class Bridge
             }
             case "launch.game":
             {
-                // BattlEye only starts with a fresh game, and Steam won't start a second DayZ with new options
-                if (GameRunning()) throw new InvalidOperationException("DayZ is still open. Close it completely first (Exit in its main menu): BattlEye only starts when DayZ starts fresh, and Steam won't start a second DayZ. Then click Play again.");
+                // BattlEye only loads when DayZ starts, so a DayZ that was kicked (or started without it) must be closed first
+                if (GameRunning()) throw new InvalidOperationException("DayZ is still open. Close it completely first (Exit in its main menu): BattlEye only loads when DayZ starts, so joining again from the same DayZ gets the same kick. Then click Play again.");
                 if (Bool(a, "vanilla"))
                 {
                     var dir = _settings.DayZDir;
@@ -657,12 +657,26 @@ internal sealed class Bridge
     }
 
     /// <summary>
-    /// Starts DayZ through Steam, as Steam's Play button does, so BattlEye runs and the game can join a server with
-    /// BattlEye on or off. Without Steam, or for a DayZ folder that isn't Steam's own, it starts DayZ_x64.exe, which has
-    /// no BattlEye: then only a server with BattlEye off ("Set up" on the Test page) lets it in.
+    /// Starts DayZ with BattlEye, the way the DayZ Launcher does: DayZ_BE.exe 0 1 1 -exe DayZ_x64.exe and the game
+    /// arguments. A DayZ server always runs BattlEye and kicks a game started without it ("Game restart required").
+    /// Without DayZ_BE.exe it goes through Steam's Play, and as a last resort starts DayZ_x64.exe (no BattlEye).
     /// </summary>
     private static string StartGame(string game, string args, int port, string what)
     {
+        var be = Path.Combine(game, Launcher.BattlEyeStarter);
+        if (File.Exists(be))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(be, Launcher.BattlEyeGameArgs(args)) { WorkingDirectory = game, UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223)
+            {
+                throw new InvalidOperationException("Windows asked whether BattlEye may start, and the answer was No. Click Play again and choose Yes: the server only lets DayZ in with BattlEye.");
+            }
+            return $"Started {what} with BattlEye, the same way the DayZ Launcher does (DayZ_BE.exe). It joins your local server on port {port}. " +
+                   "A small BattlEye window may show first; if Windows asks whether BattlEye may make changes, click Yes.";
+        }
         var root = SteamPath();
         var steam = root == null ? null : Path.Combine(root, "steam.exe");
         var steamGame = SteamLocator.FindApp(SteamLocator.Libraries(root), SteamLocator.GameFolder, "DayZ_x64.exe");
@@ -670,11 +684,12 @@ internal sealed class Bridge
         if (steam != null && File.Exists(steam) && sameFolder)
         {
             Process.Start(new ProcessStartInfo(steam, Launcher.SteamGameArgs(args)) { UseShellExecute = true });
-            return $"Started {what} through Steam, with BattlEye (like Steam's Play button). It joins your local server on port {port}. If Steam asks about the launch options, allow them.";
+            return $"Your DayZ folder has no {Launcher.BattlEyeStarter}, so DayZ was started through Steam instead. It joins your local server on port {port}. " +
+                   "If BattlEye kicks you, check the DayZ files in Steam (DayZ > Properties > Installed Files > Verify).";
         }
         Process.Start(new ProcessStartInfo(Path.Combine(game, "DayZ_x64.exe"), args) { WorkingDirectory = game, UseShellExecute = true });
-        var why = steam == null || !File.Exists(steam) ? "Steam wasn't found" : "this DayZ folder isn't the one Steam installed";
-        return $"Started {what} without BattlEye ({why}). It joins your local server on port {port}, which must have BattlEye off: use \"Set up\" on the Test page.";
+        return $"Started {what} without BattlEye: your DayZ folder has no {Launcher.BattlEyeStarter}. The server will kick it (\"Game restart required\"). " +
+               "Check the DayZ files in Steam (DayZ > Properties > Installed Files > Verify), then click Play again.";
     }
 
     private static string? SteamPath()
