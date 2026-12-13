@@ -141,6 +141,51 @@ public class RealMapTests
     }
 
     [Fact]
+    public void PutsFruitTreesOnTheMapAndSwitchesOffKindsWithNone()
+    {
+        using var t = new TempDir();
+        var w = MakeWorld();
+        w.Objects.Clear();
+        w.Objects.Add(WrpObject.Upright(@"dz\plants\tree\t_pyruscommunis_3s.p3d", 100, 5, 200, 90));
+        w.Objects.Add(WrpObject.Upright(@"dz\plants\tree\t_pyruscommunis_3s.p3d", 300, 5, 400, 0));
+        w.Objects.Add(WrpObject.Upright(@"dz\plants\tree\t_betulapendula_3s.p3d", 50, 5, 50, 0)); // drops nothing
+        var m = Path.Combine(t.Path, "dayzOffline.testmap");
+        Directory.CreateDirectory(Path.Combine(m, "db"));
+        File.WriteAllText(Path.Combine(m, "mapclusterproto.xml"), "<prototype><clusters>" +
+            "<export name=\"PearTree1\" shape=\"dz\\plants\\tree\\t_PyrusCommunis_3s.p3d\" /><export name=\"AppleTree1\" shape=\"dz\\plants\\tree\\t_malusdomestica_1s.p3d\" /></clusters>" +
+            "<cluster name=\"PearTree1\"><de name=\"TrajectoryPear\" /></cluster><cluster name=\"AppleTree1\"><de name=\"TrajectoryApple\" /></cluster></prototype>");
+        File.WriteAllText(Path.Combine(m, "mapgroupproto.xml"), "<prototype>\r\n\t<defaults>\r\n" +
+            "\t\t<default name=\"clusterMatrix\" de=\"TrajectoryApple\" width=\"12\" height=\"12\"/>\r\n" +
+            "\t\t<default name=\"clusterMatrix\" de=\"TrajectoryPear\" width=\"12\" height=\"12\"/>\r\n\t</defaults>\r\n</prototype>\r\n");
+        File.WriteAllText(Path.Combine(m, "db", "events.xml"), "<events>" +
+            "<event name=\"TrajectoryApple\"><nominal>140</nominal><position>player</position><active>1</active></event>" +
+            "<event name=\"TrajectoryPear\"><nominal>140</nominal><position>player</position><active>1</active></event></events>");
+        File.WriteAllText(Path.Combine(m, "mapgroupcluster.xml"), "<map><group name=\"AppleTree1\" pos=\"1 2 3\" a=\"0\" /></map>"); // Chernarus'
+        File.WriteAllText(Path.Combine(m, "mapgroupcluster01.xml"), "<map></map>");
+
+        Assert.Equal(2, MissionWriter.WriteClusters(w, m));
+        var groups = Directory.GetFiles(m, "mapgroupcluster*.xml").SelectMany(f => XDocument.Load(f).Root!.Elements("group")).ToList();
+        Assert.Equal(2, groups.Count);
+        Assert.All(groups, g => Assert.Equal("PearTree1", (string)g.Attribute("name")!));
+        var first = groups.First(g => ((string)g.Attribute("pos")!).StartsWith("100."));
+        Assert.Equal(0, double.Parse((string)first.Attribute("a")!, Inv), 3); // heading 90 (east) is a = 0, like the buildings
+
+        Assert.Equal(new[] { "TrajectoryApple" }, MissionWriter.FixClusters(m));
+        var proto = File.ReadAllText(Path.Combine(m, "mapgroupproto.xml"));
+        Assert.DoesNotContain("TrajectoryApple", proto);
+        Assert.Contains("de=\"TrajectoryPear\"", proto);
+        XDocument.Parse(proto);
+        var active = XDocument.Load(Path.Combine(m, "db", "events.xml")).Root!.Elements("event")
+            .ToDictionary(e => (string)e.Attribute("name")!, e => (string?)e.Element("active"));
+        Assert.Equal("0", active["TrajectoryApple"]);
+        Assert.Equal("1", active["TrajectoryPear"]);
+
+        // an old mission with every cluster file emptied: all of them off
+        foreach (var f in Directory.GetFiles(m, "mapgroupcluster*.xml")) File.WriteAllText(f, "<map>\r\n</map>\r\n");
+        Assert.Equal(new[] { "TrajectoryPear" }, MissionWriter.Repair(m));
+    }
+
+    [Fact]
     public void SwitchesOffEventsWithNoSpotsInOldMissions()
     {
         using var t = new TempDir();
@@ -148,13 +193,14 @@ public class RealMapTests
         Directory.CreateDirectory(Path.Combine(m, "db"));
         File.WriteAllText(Path.Combine(m, "cfgeventspawns.xml"),
             "<eventposdef><event name=\"VehicleBoat\"/><event name=\"ItemPlanks\"></event><event name=\"Loot\"/>" +
-            "<event name=\"VehicleSedan02\"><pos x=\"1\" z=\"2\" a=\"0\"/></event><event name=\"InfectedCity\"/></eventposdef>");
+            "<event name=\"VehicleSedan02\"><pos x=\"1\" z=\"2\" a=\"0\"/></event><event name=\"InfectedCity\"/><event name=\"AnimalDeer\"/></eventposdef>");
         File.WriteAllText(Path.Combine(m, "db", "events.xml"), "<events>" +
             "<event name=\"VehicleBoat\"><nominal>17</nominal><position>fixed</position><active>1</active></event>" +
             "<event name=\"ItemPlanks\"><nominal>50</nominal><position>fixed</position><active>1</active></event>" +
             "<event name=\"Loot\"><nominal>0</nominal><position>fixed</position><active>1</active></event>" +
             "<event name=\"VehicleSedan02\"><nominal>5</nominal><position>fixed</position><active>1</active></event>" +
-            "<event name=\"InfectedCity\"><nominal>50</nominal><position>player</position><active>1</active></event></events>");
+            "<event name=\"InfectedCity\"><nominal>50</nominal><position>player</position><active>1</active></event>" +
+            "<event name=\"AnimalDeer\"><nominal>9</nominal><position>fixed</position><active>1</active></event></events>");
         Assert.Equal(new[] { "VehicleBoat", "ItemPlanks" }, MissionWriter.FixEvents(m));
         var active = XDocument.Load(Path.Combine(m, "db", "events.xml")).Root!.Elements("event")
             .ToDictionary(e => (string)e.Attribute("name")!, e => (string?)e.Element("active"));
@@ -163,6 +209,7 @@ public class RealMapTests
         Assert.Equal("1", active["Loot"]);           // nothing to spawn: left as DayZ has it
         Assert.Equal("1", active["VehicleSedan02"]); // has a spot
         Assert.Equal("1", active["InfectedCity"]);   // spawns around players, not at spots
+        Assert.Equal("1", active["AnimalDeer"]);     // spawns in its areas: no spots in DayZ's own files either
         Assert.Empty(MissionWriter.FixEvents(m));    // already fixed
     }
 

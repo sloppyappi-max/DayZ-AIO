@@ -108,9 +108,9 @@ internal sealed partial class Bridge
                     {
                         try
                         {
-                            var off = Directory.Exists(md) ? MissionWriter.FixEvents(md) : new List<string>();
+                            var off = Directory.Exists(md) ? MissionWriter.Repair(md) : new List<string>();
                             if (off.Count > 0 && fixedNote.Count == 0)
-                                fixedNote.Add($"Switched off {off.Count} events this map has no spots for ({string.Join(", ", off)}), which made DayZ Server crash with \"Integer division by zero\".");
+                                fixedNote.Add($"Switched off {off.Count} events this map has nothing for ({string.Join(", ", off)}), which made DayZ Server crash with \"Integer division by zero\".");
                         }
                         catch (IOException) { } // the server is started anyway
                         catch (UnauthorizedAccessException) { }
@@ -462,7 +462,7 @@ internal sealed partial class Bridge
                 // a new map: the old saved world doesn't fit it, but it's backed up first (the newest three are kept)
                 if (MissionWriter.Backup(dest, Path.Combine(dir, "backups")) is string bak) l.Add($"Backed up the server's old copy of the mission (with its saved world) to {bak}.");
                 SafeFiles.DeleteFolder(dest, $"{dest} is in use, so the map wasn't installed. Stop DayZ Server, then try again.");
-                MissionWriter.FixEvents(missionSrc); // made by an older version: events with no spots crash the server
+                MissionWriter.Repair(missionSrc); // made by an older version: events with nothing on the map crash the server
                 ModFiles.CopyDirectory(missionSrc, dest);
                 MissionWriter.Mark(dest, name);
                 l.Add($"Copied the mission to {dest}.");

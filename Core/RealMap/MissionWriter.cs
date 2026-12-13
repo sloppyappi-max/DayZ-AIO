@@ -57,9 +57,11 @@ public static class MissionWriter
         Mark(outDir, w.Options.Name);
         log.Add($"Copied the {Path.GetFileName(baseMission)} mission (loot, items and events stay as they are).");
 
-        // fruit trees, bushes and other loot clusters sit on Chernarus' own objects
-        foreach (var f in Directory.GetFiles(outDir, "mapgroupcluster*.xml"))
-            File.WriteAllText(f, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<map>\r\n</map>\r\n");
+        // fruit trees, bushes and other loot clusters: Chernarus' own are on Chernarus' objects, so they're replaced by
+        // the trees and stones placed on this map; kinds with none on it are switched off (DayZ Server divides by zero)
+        log.Add($"Fruit, mushrooms and stones: {WriteClusters(w, outDir)} trees, bushes and stones on the map drop them.");
+        var noClusters = FixClusters(outDir);
+        if (noClusters.Count > 0) log.Add($"Switched off {string.Join(", ", noClusters)}: no tree or stone on this map drops them.");
         // contaminated areas are on Chernarus
         foreach (var f in Directory.GetFiles(outDir, "*.json").Where(f => Path.GetFileName(f).Equals("cfgEffectArea.json", StringComparison.OrdinalIgnoreCase)))
             File.WriteAllText(f, "{\r\n    \"Areas\": [],\r\n    \"SafePositions\": []\r\n}\r\n");
@@ -306,8 +308,106 @@ public static class MissionWriter
     }
 
     /// <summary>
-    /// Repairs a mission made before events with no spots were switched off: every event that is on, has a count above 0,
-    /// spawns at fixed spots and has none in cfgeventspawns.xml is switched off in db\events.xml. Returns the ones switched off.
+    /// Repairs a map's mission made by an older version, so DayZ Server doesn't crash with "Integer division by zero":
+    /// events with no spots and fruit, mushroom and stone events with no trees or stones are switched off. Returns them.
+    /// </summary>
+    public static List<string> Repair(string missionDir)
+    {
+        var off = FixEvents(missionDir);
+        off.AddRange(FixClusters(missionDir).Where(n => !off.Contains(n)));
+        return off;
+    }
+
+    private const string ClusterHead = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<map>\r\n";
+
+    /// <summary>The cluster kinds of a mission's mapclusterproto.xml: model file (lower case) to name, and name to the events it drops.</summary>
+    private static (Dictionary<string, string> ByModel, Dictionary<string, List<string>> Events) ClusterKinds(string missionDir)
+    {
+        var byModel = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var events = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var file = Path.Combine(missionDir, "mapclusterproto.xml");
+        if (!File.Exists(file)) return (byModel, events);
+        XDocument doc;
+        try { doc = XDocument.Load(file); } catch (System.Xml.XmlException) { return (byModel, events); }
+        foreach (var e in doc.Descendants("export"))
+            if ((string?)e.Attribute("name") is { Length: > 0 } n && (string?)e.Attribute("shape") is { Length: > 0 } shape)
+                byModel.TryAdd(shape.Replace('/', '\\'), n);
+        foreach (var c in doc.Descendants("cluster"))
+            if ((string?)c.Attribute("name") is { Length: > 0 } n)
+                events[n] = c.Elements("de").Select(d => (string?)d.Attribute("name") ?? "").Where(d => d.Length > 0).ToList();
+        return (byModel, events);
+    }
+
+    /// <summary>
+    /// Writes the mission's mapgroupcluster*.xml from the trees, bushes and stones placed on the map that drop fruit,
+    /// mushrooms, firewood or stones (the models in mapclusterproto.xml), at most 50000 to a file, in the files the
+    /// mission already has. Returns how many were written.
+    /// </summary>
+    public static int WriteClusters(World w, string missionDir)
+    {
+        var (byModel, _) = ClusterKinds(missionDir);
+        var files = Directory.GetFiles(missionDir, "mapgroupcluster*.xml").OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+        if (files.Count == 0) files.Add(Path.Combine(missionDir, "mapgroupcluster.xml"));
+        var found = new List<(string Name, WrpObject O)>();
+        foreach (var o in w.Objects)
+            if (byModel.TryGetValue(o.Model.Replace('/', '\\'), out var name) && w.OnMap(new P2(o.X, o.Z), 1)) found.Add((name, o));
+        const int PerFile = 50000;
+        int room = PerFile * files.Count;
+        // too many: every k-th, spread over the map
+        var keep = found.Count <= room ? found : Enumerable.Range(0, room).Select(i => found[(int)((long)i * found.Count / room)]).ToList();
+        for (int f = 0; f < files.Count; f++)
+        {
+            var sb = new StringBuilder(ClusterHead);
+            foreach (var (name, o) in keep.Skip(f * PerFile).Take(PerFile))
+            {
+                double h = Math.Atan2(o.Matrix[6], o.Matrix[8]) * 180 / Math.PI; // the compass heading Upright turned it to
+                double a = 90 - h;
+                while (a > 180) a -= 360;
+                while (a <= -180) a += 360;
+                sb.Append($"    <group name=\"{name}\" pos=\"{F(o.X)} {F(w.H(o.X, o.Z))} {F(o.Z)}\" a=\"{F(a)}\" />\r\n");
+            }
+            sb.Append("</map>\r\n");
+            File.WriteAllText(files[f], sb.ToString());
+        }
+        return keep.Count;
+    }
+
+    /// <summary>
+    /// The fruit, mushroom, firewood and stone events (Trajectory…) that no tree, bush or stone in the mission's
+    /// mapgroupcluster*.xml drops: their clusterMatrix line comes out of mapgroupproto.xml and they are switched off in
+    /// db\events.xml. DayZ Server crashes with "Integer division by zero" on a kind with nothing on the map. Returns the
+    /// events switched off.
+    /// </summary>
+    public static List<string> FixClusters(string missionDir)
+    {
+        var (_, events) = ClusterKinds(missionDir);
+        if (events.Count == 0) return new List<string>();
+        var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in Directory.GetFiles(missionDir, "mapgroupcluster*.xml"))
+            foreach (var line in File.ReadLines(f))
+            {
+                int i = line.IndexOf("name=\"", StringComparison.Ordinal);
+                if (i < 0 || !line.Contains("<group", StringComparison.Ordinal)) continue;
+                int j = line.IndexOf('"', i + 6);
+                if (j > i && events.TryGetValue(line[(i + 6)..j], out var des)) foreach (var d in des) have.Add(d);
+            }
+        var none = events.Values.SelectMany(d => d).Where(d => !have.Contains(d)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (none.Count == 0) return new List<string>();
+        var proto = Path.Combine(missionDir, "mapgroupproto.xml");
+        if (File.Exists(proto))
+        {
+            var text = File.ReadAllText(proto);
+            var cut = System.Text.RegularExpressions.Regex.Replace(text, @"[ \t]*<default\s+name=""clusterMatrix""\s+de=""([^""]+)""[^>]*/>[ \t]*\r?\n?",
+                m => none.Contains(m.Groups[1].Value) ? "" : m.Value);
+            if (cut != text) File.WriteAllText(proto, cut);
+        }
+        return DisableEvents(Path.Combine(missionDir, "db", "events.xml"), none.OrderBy(n => n, StringComparer.Ordinal).ToList());
+    }
+
+    /// <summary>
+    /// Repairs a mission made before events with no spots were switched off: every car, boat, crash site, train or plank
+    /// event (<see cref="SpotEvent"/>) that is on, has a count above 0 and has no spot in cfgeventspawns.xml is switched off
+    /// in db\events.xml. Returns the ones switched off.
     /// </summary>
     public static List<string> FixEvents(string missionDir)
     {
@@ -320,11 +420,18 @@ public static class MissionWriter
             .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>();
         var names = (evs.Root?.Elements("event") ?? Enumerable.Empty<XElement>())
             .Where(e => none.Contains((string?)e.Attribute("name") ?? "")
+                // only the kinds placed at spots: animals, infected, loot and fruit spawn from areas, with no spots in DayZ's own files
+                && SpotEvent((string?)e.Attribute("name") ?? "")
                 && string.Equals(((string?)e.Element("position"))?.Trim(), "fixed", StringComparison.OrdinalIgnoreCase)
                 && int.TryParse(((string?)e.Element("nominal"))?.Trim(), out var nominal) && nominal > 0)
             .Select(e => (string)e.Attribute("name")!).ToList();
         return DisableEvents(eventsFile, names);
     }
+
+    /// <summary>Events that spawn at the spots of cfgeventspawns.xml: cars, boats, crash sites, trains, planks.</summary>
+    public static bool SpotEvent(string name) =>
+        name.StartsWith("Vehicle", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Static", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith("Item", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Switches off (active 0) the named events in an events.xml. Returns the ones that were on. A switched-on event with
