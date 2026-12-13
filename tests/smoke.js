@@ -578,6 +578,9 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
   const hosts = new Set([...sm.matchAll(/https:\/\/([a-z0-9.-]+)/g)].map((m) => m[1]));
   const allowedHosts = ['tiles.openfreemap.org', tilesHost, 'tiles.maps.eox.at', 's3.amazonaws.com', 'cloudless.eox.at', 'registry.opendata.aws'];
   assert([...hosts].every((h) => allowedHosts.includes(h)), 'streetmap.js names only its tile services and their credits: ' + [...hosts].join(', '));
+  const ver = (fs.readFileSync(path.join(root, 'Desktop/DayZAIO.Desktop.csproj'), 'utf8').match(/<Version>(\d+)\.(\d+)\.\d+<\/Version>/) || []).slice(1).join('.');
+  assert(ver && geoCs.includes(`UserAgent = "DayZAIO/${ver} `), 'downloads name the app\'s own version (' + ver + ')');
+  assert(fs.existsSync(path.join(root, 'release-notes', 'v' + (fs.readFileSync(path.join(root, 'Desktop/DayZAIO.Desktop.csproj'), 'utf8').match(/<Version>([^<]+)<\/Version>/) || [])[1] + '.md')), 'the version has release notes');
   const links = html.match(/<link [^>]*>/g) || [];
   assert(links.length > 0 && links.every((l) => /^<link rel="stylesheet" href="css\/[\w-]+\.css">$/.test(l) || l === '<link rel="icon" href="icon.png">') && links.some((l) => l.includes('css/maplibre-gl.css')), 'index.html loads only the app\'s own styles, MapLibre\'s among them');
   const order = (n) => html.indexOf('src="js/' + n + '"');

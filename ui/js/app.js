@@ -57,6 +57,7 @@
     doc.dirty = dirty;
     try { localStorage.setItem(STORE_DOC, JSON.stringify(doc)); } catch (e) { /* ignore */ }
     updateTitle();
+    if (typeof renderNext === 'function' && !dirty) setTimeout(renderNext, 0); // saved: the note may move on
   }
   function fileName(p) { return p ? p.split(/[\\/]/).pop() : ''; }
   // unsaved work outside the project (a settings file, loot tiers): the window warns before closing
@@ -72,7 +73,8 @@
     else document.title = (doc.dirty ? '● ' : '') + name + ' – DayZ AIO';
   }
   let paths = null;   // DayZ / server / tools folders (desktop)
-  let built = null;   // last build written to disk (desktop): { dir, mod, client, at }
+  let built = null;   // last build written to disk (desktop): { dir, mod, client, at, edits }
+  let edits = 0;      // changes to the project, to tell whether the last build is out of date
   let logs = null;    // last log read (desktop)
   const actionLog = []; // messages from install / sign / launch
   function notify(text, kind) {
@@ -1473,7 +1475,7 @@
     }
     return `<div class="msg">${esc(quick.step)}</div>`;
   }
-  function renderQuick() { const b = $('#quickBox'); if (b) b.innerHTML = quickHtml(); }
+  function renderQuick() { const b = $('#quickBox'); if (b) b.innerHTML = quickHtml(); renderNext(); }
   function testMenuCard(r) {
     const tm = P.testMenu || {};
     const on = tm.enabled !== false;
@@ -1656,11 +1658,63 @@
       return list.length ? `<div class="navh">${group}</div>${list.map(btn).join('')}` : '';
     }).join('');
   }
+  // ------------------------------------------------------------ what to do next (a short note at the top of each page)
+  const NEXT_OFF = 'dzmm.nextstep.off';
+  const nextOff = () => { try { return localStorage.getItem(NEXT_OFF) === '1'; } catch (e) { return false; } };
+  // how many parts of the mod are filled in (the menu's counts, without the pages that aren't part of the mod)
+  const contentCount = () => SECTIONS.filter(([id]) => !['mod', 'build', 'test', 'realmap', 'modsettings'].includes(id))
+    .map(([, , n]) => n()).filter((c) => c !== '' && c !== 0 && c !== '!').length;
+  /** { text, label, act, v } for the page shown, or null when there's nothing to suggest. */
+  function nextStep() {
+    const sec = ui.sec, n = contentCount(), errors = last && last.errors.length;
+    const page = {
+      items: !P.items.length && { text: 'Make your first item: click Add an item and pick what it\'s based on.', label: 'Add an item', act: 'add-item' },
+      tweaks: !P.overrides.length && { text: 'Pick a DayZ item to change, like a gun\'s magazine or a backpack\'s size.', label: 'Change a vanilla item', act: 'add-ov' },
+      crafting: !P.recipes.length && { text: 'Add a recipe: two items that make something new.', label: 'Add a recipe', act: 'add-rec' },
+      loot: !lootDb && (DESKTOP && paths && paths.server.ok
+        ? { text: 'Load your server\'s types.xml to see and change what spawns.', label: 'Load from my server', act: 'loot-server' }
+        : { text: 'Open a types.xml file (from your server\'s mission folder) to see and change what spawns.', label: 'Open a types.xml…', act: 'loot-pick' }),
+      events: !evDb && (DESKTOP && paths && paths.server.ok
+        ? { text: 'Load your server\'s events.xml to change how many cars, crashes and animals there are.', label: 'Load from my server', act: 'ev-server' }
+        : { text: 'Open an events.xml file (from your server\'s mission folder) to change it.', label: 'Open an events.xml…', act: 'ev-pick' }),
+      modsettings: DESKTOP && paths && !paths.server.ok && { text: 'First tell the app where your DayZ Server is, on Test in DayZ.', label: 'Go there', act: 'go', v: 'test' },
+    }[sec];
+    if (page) return page;
+    if (sec === 'realmap' || sec === 'modsettings') return null; // they guide you themselves
+    if (!n) return sec === 'mod'
+      ? { text: 'Start here: name your mod, then click below what it should do. Or start from an example under New from template (at the top).' }
+      : sec === 'build' || sec === 'test' ? { text: 'Your mod doesn\'t do anything yet. Choose what it should do on Mod details first.', label: 'Mod details', act: 'go', v: 'mod' } : null;
+    if (errors) return sec === 'build' ? { text: 'Fix the red items below; then the mod can be built.' }
+      : { text: `There's ${errors === 1 ? 'one thing' : errors + ' things'} to fix before the mod can be built.`, label: 'Show me', act: 'go', v: 'build' };
+    if (!DESKTOP) return built && built.edits === edits && !doc.dirty
+      ? { text: `Done: unzip ${built.mod}.zip and follow its README.txt to install it. Change anything and build again to update it.` }
+      : built && built.edits === edits
+      ? { text: `Downloaded ${built.mod}.zip: unzip it and follow its README.txt. Save the project too, to change the mod later.`, label: 'Save project', act: 'save' }
+      : { text: 'When you\'re done, click Build mod (.zip) to download your mod. Save the project too, to change it later.', label: 'Build mod (.zip)', act: 'build' };
+    if (built && built.edits !== edits) return { text: 'You changed the mod since you built it. Build it again to use the changes in game.', label: 'Build mod', act: 'build' };
+    if (!built) return sec === 'build' ? { text: 'Your mod has no problems. Build it: it goes into the folder shown below.', label: 'Build mod', act: 'build' }
+      : { text: 'Your mod has no problems. When you\'re done with it, build it (you can still change it after).', label: 'Build mod', act: 'build' };
+    if (paths && !(paths.dayz.ok && paths.server.ok)) return sec === 'test' ? { text: 'Tell the app where DayZ and DayZ Server are (below), or click Search Steam again.' }
+      : { text: 'Built. To try it in game, tell the app where DayZ and DayZ Server are.', label: 'Test in DayZ', act: 'go', v: 'test' };
+    if (sec === 'test') return quick ? null : { text: 'Quick test builds the mod, installs it and starts the server and DayZ for you.', label: '▶ Quick test', act: 'quick' };
+    if (doc.dirty) return { text: 'Built. Save the project to keep your work, then try the mod in game.', label: 'Save project', act: 'save' };
+    return { text: 'Built. Try it in game: Quick test starts a local server and DayZ with your mod.', label: 'Test in DayZ', act: 'go', v: 'test' };
+  }
+  function nextHtml() {
+    if (nextOff()) return ui.sec === 'mod' ? '<div id="nextStep" class="next off"><button class="small ghost" data-act="next-on" data-tip="Show a note at the top of each page with what to do next.">Show what to do next</button></div>' : '<div id="nextStep" hidden></div>';
+    const n = nextStep();
+    if (!n) return '<div id="nextStep" hidden></div>';
+    return `<div id="nextStep" class="next" role="status"><b>Next</b><p>${esc(n.text)}</p>${n.label ? `<button class="small primary" data-act="${n.act}" ${n.v ? `data-v="${esc(n.v)}"` : ''}>${esc(n.label)}</button>` : ''}<button class="small ghost x" data-act="next-off" aria-label="Hide these notes" data-tip="Hide these notes about what to do next. Turn them on again on Mod details.">✕</button></div>`;
+  }
+  function renderNext() { const el = $('#nextStep'); if (el) el.outerHTML = nextHtml(); }
+
   function renderEditor() {
     const y = window.scrollY;
     // the loot table, the map and the mods list get the file preview's space
     document.body.classList.toggle('wide', (['loot', 'world', 'modded', 'events', 'vehicles'].includes(ui.sec) && !ui.lootFiles) || ui.sec === 'realmap' || ui.sec === 'modsettings');
     editor.innerHTML = R[ui.sec]();
+    const h = editor.querySelector(':scope > header');
+    if (h) h.insertAdjacentHTML('afterend', nextHtml()); else editor.insertAdjacentHTML('afterbegin', nextHtml());
     window.scrollTo(0, y);
     bindDrop();
     mountMap();
@@ -1699,11 +1753,12 @@
       updateAssetList();
       const ml = $('#modLaunch');
       if (ml) ml.textContent = launchText(last);
+      renderNext();
       save();
     };
     if (now) run(); else genTimer = setTimeout(run, 120);
   }
-  function touch() { if (!doc.dirty) setDoc(undefined, true); recordSoon(); }
+  function touch() { edits++; if (!doc.dirty) setDoc(undefined, true); recordSoon(); }
 
   function previewFiles() {
     const r = last;
@@ -2011,6 +2066,8 @@
     },
     'cfg-clear': async () => { if (await ask('Clear all server settings in this project?')) { P.server = {}; renderEditor(); renderNav(); touch(); changed(); } },
     build: () => build(),
+    'next-off': () => { try { localStorage.setItem(NEXT_OFF, '1'); } catch (e) { /* ignore */ } renderNext(); toast('Notes about what to do next are off. Turn them on again on Mod details.'); },
+    'next-on': () => { try { localStorage.removeItem(NEXT_OFF); } catch (e) { /* ignore */ } renderEditor(); },
     save: () => saveProject(false),
     // desktop
     'open-recent': (v) => openFromDisk(v),
@@ -2071,7 +2128,7 @@
     },
   };
   // actions that don't change the project
-  const VIEW_ONLY = new Set(['go', 'sel-item', 'sel-ov', 'sel-rec', 'build', 'save', 'open-recent', 'forget', 'choose-output', 'open-build',
+  const VIEW_ONLY = new Set(['next-off', 'next-on', 'go', 'sel-item', 'sel-ov', 'sel-rec', 'build', 'save', 'open-recent', 'forget', 'choose-output', 'open-build',
     'open-file', 'sign', 'export-zip', 'choose-path', 'detect', 'install-server', 'install-game', 'prepare', 'launch-server', 'launch-game', 'launch-server-plain', 'launch-game-plain',
     'logs', 'convert', 'del-item', 'clear-obj', 'loot-server', 'loot-pick', 'loot-files', 'loot-page', 'loot-mul', 'loot-life', 'loot-off', 'loot-reset-all',
     'cfg-load', 'cfg-save', 'cfg-clear', 'stop-server', 'restore-server', 'quick', 'quick-join', 'quick-cancel', 'publish', 'associate',
@@ -2287,6 +2344,8 @@
     if (!DESKTOP) {
       download(`${r.mod}.zip`, zipBytes(r), 'application/zip');
       toast(`Built ${r.mod}.zip. Unzip it and read README.txt`);
+      built = { zip: true, mod: r.mod, edits };
+      renderNext();
       return true;
     }
     if (building) return false;
@@ -2295,7 +2354,7 @@
       const files = buildFiles(r).map((f) => (typeof f.data === 'string' ? { path: f.path, text: f.data } : { path: f.path, b64: toB64(f.data) }));
       const res = await act(() => call('build.write', { mod: r.mod, files }));
       if (!res) return false;
-      built = { dir: res.dir, mod: r.mod, at: res.built };
+      built = { dir: res.dir, mod: r.mod, at: res.built, edits };
       notify(`Built @${r.mod} (${res.files} files) in ${res.dir}`);
       toast('Mod built');
       if (quick) return true;

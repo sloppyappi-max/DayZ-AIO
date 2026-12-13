@@ -134,7 +134,8 @@
     const startTimer = setTimeout(() => { if (!ready) fail('it didn\'t load in time (is the internet connected?)'); }, 15000);
     let satErrors = 0, satOk = 0, satWarned = false, satBroken = false;
     map.on('error', (e) => {
-      if (!ready) { fail('it couldn\'t be downloaded (is the internet connected?)'); return; }
+      // the style or its fonts and symbols failing before the first picture: no street map; a tile failing is just a gap
+      if (!ready && !(e && e.sourceId)) { fail('it couldn\'t be downloaded (is the internet connected?)'); return; }
       if (e && e.sourceId === 'dz-sat') {
         satErrors++;
         if (!satWarned && satErrors >= 8 && satOk === 0 && mode === 'satellite') {

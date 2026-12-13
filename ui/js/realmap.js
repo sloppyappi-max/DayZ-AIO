@@ -432,7 +432,7 @@
     if (cv) cv.style.visibility = on ? 'hidden' : '';
     const xy = $('#rmXY'); if (xy) xy.textContent = xyHint();
     paintLook();
-    if (!on) redraw();
+    if (!on) { S.view.zoom = Math.max(0.8, Math.min(6000, S.view.zoom)); redraw(); }
   }
   // the map's square, the search results and the look at the heights, on the detailed globe (only what changed)
   function syncStreet() {
@@ -464,6 +464,7 @@
     if (!label && !S.nameEdited) S.title = '';
     peek = null; peekImg = null;
     save();
+    paintNext();
     paintSide();
     redraw();
   }
@@ -472,6 +473,7 @@
   function html(c) {
     ctx = c;
     return `<div id="rmRoot" class="rm">
+      <div id="rmNext"></div>
       <div class="rm-top">
         <div class="card wide rm-globe">
           <div class="globewrap">
@@ -1174,7 +1176,22 @@
     const s = $('#rmSteps'); if (s) s.innerHTML = stepsHtml();
     const m = $('#rmMaps'); if (m) m.innerHTML = mapsHtml();
   }
-  function paintAll() { paintSide(); paintJob(); paintRest(); }
+  // what to do next, from where the map is (the same note as the app's other pages; hidden with them)
+  function nextHtml() {
+    try { if (localStorage.getItem('dzmm.nextstep.off') === '1') return ''; } catch (e) { /* ignore */ }
+    if (busy()) return '';
+    const d = ctx.DESKTOP, made = opened && S.place && opened.name.toLowerCase() === S.name.toLowerCase() ? opened : null, s = made && made.status || {};
+    let n;
+    if (!S.place) n = { text: 'Search for a place, or click the globe where the middle of your map should be. Zoom in to place it exactly.' };
+    else if (!d) n = { text: 'Making the map needs the Windows app (DayZAIO.exe). Here you can look around the globe.' };
+    else if (!made) n = { text: 'Check the size, the name and what goes on the map, then make it. Downloads are kept, so making it again is quicker.', label: 'Make the map', rm: 'build', off: !validName(S.name) };
+    else if (!s.packed) n = { text: 'Your map is made. Next: pack it into its mod and install it on your server and in DayZ.', label: 'Pack and install', rm: 'pack' };
+    else if (!s.navmesh) n = { text: 'Packed. Make the navigation mesh next, so infected and animals can walk the map.', label: 'Make navmesh', rm: 'navmesh' };
+    else n = { text: 'All done: start your server and join to play the map. You can change it in the 3D editor any time.', label: 'Start server', rm: 'server' };
+    return `<div class="next" role="status"><b>Next</b><p>${esc(n.text)}</p>${n.label ? `<button class="small primary" data-rm="${n.rm}" ${n.off ? 'disabled' : ''}>${esc(n.label)}</button>` : ''}<button class="small ghost x" data-rm="nextoff" aria-label="Hide these notes" data-tip="Hide these notes about what to do next. Turn them on again on Mod details.">✕</button></div>`;
+  }
+  function paintNext() { const el = $('#rmNext'); if (el) el.innerHTML = nextHtml(); }
+  function paintAll() { paintNext(); paintSide(); paintJob(); paintRest(); }
   function say(text, kind) {
     log.unshift({ text, kind: kind || 'ok' });
     log.length = Math.min(log.length, 30);
@@ -1210,6 +1227,7 @@
     };
   }
   const ACT = {
+    nextoff: () => { try { localStorage.setItem('dzmm.nextstep.off', '1'); } catch (e) { /* ignore */ } paintNext(); ctx.toast('Notes about what to do next are off. Turn them on again on Mod details.'); },
     zin: () => { if (streetShown) { street.zoomBy(2); return; } S.view.zoom = Math.min(6000, S.view.zoom * 2); redraw(); save(); },
     zout: () => { if (streetShown) { street.zoomBy(0.5); return; } S.view.zoom = Math.max(0.8, S.view.zoom / 2); redraw(); save(); },
     look: (v) => {

@@ -417,6 +417,15 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
 - Changes are checked (numbers are kept in their range, choices must be one of the options) and each one is logged in
   the server's script log with the admin's Steam ID.
 
+## Help while you work
+
+- **Hover over anything** (or reach it with Tab) and a short note says what it does: every button, field, switch,
+  tab and menu entry, in the 3D editor too.
+- **Next**: a note at the top of each page says what to do next, with a button that does it: on an empty project,
+  where to start; on a page with nothing in it yet, how to fill it; then fixing problems, building, saving and
+  testing in game. On the Real-world map page it leads from picking a place to making, packing and playing the map.
+  The ✕ hides these notes; **Show what to do next** on Mod details brings them back.
+
 ## Things to know
 
 - **Textures** must be `.paa`, with sizes that are powers of two (512, 1024, 2048…).

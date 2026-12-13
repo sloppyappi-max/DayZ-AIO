@@ -1176,7 +1176,7 @@
   }
   function paintPalette(box) {
     if (!box.querySelector('.m3-search')) {
-      box.innerHTML = `<input class="m3-search" type="search" placeholder="Search models: house, pine, wall…" aria-label="Search models">
+      box.innerHTML = `<input class="m3-search" type="search" placeholder="Search models: house, pine, wall…" aria-label="Search models" data-tip="Find a model by name or kind (house, pine, wall…), then click it and click the ground to place it.">
         <div class="m3-chips">${[[-1, 'All']].concat(gl3.CATS.map((c, i) => [i, c[1]])).map(([i, l]) => `<button class="small ghost" data-m3cat="${i}">${esc(l)}</button>`).join('')}</div>
         <div class="m3-list" role="listbox" aria-label="Models"></div>`;
       box.querySelector('.m3-search').value = paintPalette.q || '';
