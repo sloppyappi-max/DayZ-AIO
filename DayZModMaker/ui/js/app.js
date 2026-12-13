@@ -1383,6 +1383,8 @@
     const tm = P.testMenu || {};
     const on = tm.enabled !== false;
     const key = (window.DZTest && window.DZTest.KEY) || 'F8';
+    const flyKey = (window.DZTest && window.DZTest.FLY_KEY) || 'F7';
+    const buildKey = (window.DZTest && window.DZTest.BUILD_KEY) || 'F6';
     const ids = r.test ? r.test.allowed : G.testIds(P, DESKTOP ? { ownerIds: steamId ? [steamId] : [] } : null);
     const who = !DESKTOP ? '' : steamId
       ? `<div class="msg ok">Your Steam account (${esc(steamId)}) can use it${ids.length > 1 ? `, plus ${ids.length - 1} more ID${ids.length > 2 ? 's' : ''}` : ''}.</div>`
@@ -1391,7 +1393,9 @@
       ${chk('testMenu.enabled', on, 'Add the Test menu when I test', `A separate test-only mod (@${esc(r.mod)}_Test). Quick test and the steps below load it next to your mod. Never put it on a public server.`, true)}
       ${on ? `<div class="tm-grid">
         <div><b>Spawn</b><small>Every item, weapon, vehicle, infected and animal in the game, your mod's items first. In your hands, inventory, on the ground or where you look.</small></div>
-        <div><b>Player &amp; world</b><small>Heal, god mode, hunger, blood, legs, time of day, weather, teleport (also to your zones and drop points), repair or delete what you look at.</small></div>
+        <div><b>Build</b><small>Bunkers, buildings, walls, wrecks, rocks and trees from every map. <b>Build mode (${buildKey})</b>: you fly and can't be hurt, and the mouse places, turns, moves and copies. Grid, line up, slope, undo. Saved for your mod.</small></div>
+        <div><b>Edit item</b><small>Colours, textures and condition of what you hold or look at, live. Config values like weight and size for your mod's items.</small></div>
+        <div><b>Player &amp; world</b><small>Heal, god mode, <b>fly (${flyKey})</b>, hunger, blood, legs, time of day, weather, teleport (also to your zones and drop points), repair or delete what you look at.</small></div>
         <div><b>Your mod</b><small>Switch your mod's features on and off while the server runs, or all off to compare with vanilla. Run timed features (airdrops, messages) now.</small></div>
         <div><b>Reset</b><small>Deletes what you spawned, time and weather back to normal, heals you, all features back on. No restart.</small></div>
         <div><b>Stats</b><small>Exact server numbers: your health, blood, shock, food, water, stamina, sickness, every body part; the health of every part of what you look at, quantity, temperature, fuel and more.</small></div>
@@ -1452,6 +1456,7 @@
   }
   function testPreview(r) {
     const T = r.test.name;
+    const buildKey = (window.DZTest && window.DZTest.BUILD_KEY) || 'F6';
     const lay = (n) => (r.test.pboFiles.find((f) => f.path === `gui/${T}_${n}.layout`) || {}).data || '';
     const own = (P.items || []).map((i) => i.cls).filter(Boolean);
     const menu = {
@@ -1464,14 +1469,14 @@
       status: own.length ? `Spawned ${own[0]} in your hands. Reset removes it.` : 'Spawned KA-M (AKM) in your hands. Reset removes it.',
     };
     const hud = {
-      you_text: 'YOU   (F8: Test menu)\nSurvivor\nHealth 100 / 100    Blood 5000 / 5000    Shock 100 / 100\nFood 1543 / 20000    Water 2310 / 5000    Stamina 100 / 100\nHeat comfort 0.2    Wet 0    Bleeding 0    Legs OK\nSick: none    God mode: off\nIn hands: KA-M (AKM)  100 / 100  chamber loaded  magazine 30 / 30\nPosition 4521.3 / 10213.8  height 341.2',
+      you_text: 'YOU   (F8: Test menu)\nSurvivor\nHealth 100 / 100    Blood 5000 / 5000    Shock 100 / 100\nFood 1543 / 20000    Water 2310 / 5000    Stamina 100 / 100\nHeat comfort 0.2    Wet 0    Bleeding 0    Legs OK\nSick: none    God mode: off    Fly: off\nIn hands: KA-M (AKM)  100 / 100  chamber loaded  magazine 30 / 30\nPosition 4521.3 / 10213.8  height 341.2',
       target_text: 'LOOKING AT\nInfected  (ZmbM_HermitSkinny_Beige)\nDistance 23.4 m\nHealth 40 / 100  (Damaged)\nAiming at Head  0 / 100\nAttachments 2    Items inside 3',
       log_text: 'LAST HITS\n14:02:11  You hit Infected (ZmbM_HermitSkinny_Beige) in Head with KA-M [Bullet_762x39]: -60 health, -0 blood, -100 shock, 23.4 m. Left 40\n14:01:58  Infected (ZmbM_HermitSkinny_Beige) hit you in Torso with bare hands: -4.5 health, -50 blood, -10 shock, 1.2 m. Left 95.5',
       hide: ['build_bg'],
     };
     const building = {
       target_text: 'LOOKING AT\nRock  (stone5)\nModel DZ\\rocks\\stone5.p3d\nDistance 18.2 m',
-      build_text: 'BUILDING  stone5\nLeft / Right arrow: turn (135)     Up / Down arrow: raise or sink into the ground (-2.40 m)\n[  ]: tilt (12)     ;  \': lean (0)     -  =: size (340%)     Shift: slower\nHome: follow my aim (on)     End: straighten     Insert: place here     Delete: stop     F8: menu',
+      build_text: 'BUILD MODE   (F6 ends it)     flying: W A S D go where you look, Shift is fast, F7 walks\nPlaced stone5. Saved for your mod (3 changes). Undo takes it back.\nPLACING stone5, following the crosshair     turn 135   tilt 12   lean 0   height -2.40 m   size 340%   grid off\nClick: place     Right click or Delete: put it away     Wheel: turn 15 (Shift: 1)     Middle click: build what you look at instead\nArrows: turn and raise     Ctrl + arrows: move one step     [ ]: tilt     ; \': lean     - =: size     End: straighten     Shift: slower\nHome: follow / line up / hold     Page Up / Down: recent things (2)     Backspace: undo     F8: objects, grid and settings',
       hide: ['you_bg', 'log_bg'],
     };
     const tabs = (window.DZTest && window.DZTest.TABS) || [];
@@ -1482,7 +1487,7 @@
       cats: bt.BUILD_CATS || [], sel: { cats: 1, list: 0 }, bg: { [`tab${tabs.indexOf('Build')}_bg`]: 'rgb(52,92,150)' },
       list: ['Bunker   (Land_Underground_Entrance)   [Livonia]', 'Military tent   (Land_Mil_Tent_Big1_1)', 'Guard tower   (Land_Mil_Tower_Small)', 'Barracks   (Land_Mil_Barracks1)', 'Concrete wall   (Land_Mil_WallConcrete_2m)', 'Check point   (Land_Mil_CheckPoint)'],
       search: 'bunker', btn0_t: 'Build it', btn1_t: 'Move what I look at', btn2_t: 'Delete what I look at', btn3_t: 'Undo',
-      info: 'Buildings and objects from every map, Livonia and Sakhal included.\n\nBuild it shows a see-through copy that follows your aim. Close the menu and steer it with the arrow keys; Insert places it. Each one is saved for your mod.',
+      info: 'Buildings and objects from every map, Livonia and Sakhal included.\n\nBuild it starts Build mode (F6): you fly, can\'t be hurt, and a see-through copy follows your aim. Click places it, the wheel turns it, right click puts it away. Each one is saved for your mod.',
       status: 'Placed Land_Underground_Entrance. Saved for your mod (3 changes). Undo takes it back.',
     };
     if (buildMenu) for (let k = 0; k < tabs.length; k++) if (k !== tabs.indexOf('Build')) buildMenu.bg[`tab${k}_bg`] = '';
@@ -1490,7 +1495,7 @@
       <div class="tm-screen">${layoutHtml(parseLayout(lay('menu')), menu)}</div>
       <p class="hint">The stats overlay while the menu is closed:</p>
       <div class="tm-screen game">${layoutHtml(parseLayout(lay('hud')), hud)}</div>
-      ${buildMenu ? `<p class="hint">The Build tab, and building: a see-through copy follows your aim until you place it.</p>
+      ${buildMenu ? `<p class="hint">The Build tab, and Build mode (${esc(buildKey)}): you fly, the mouse builds, and a see-through copy follows your aim until you click.</p>
       <div class="tm-screen">${layoutHtml(parseLayout(lay('menu')), buildMenu)}</div>
       <div class="tm-screen game">${layoutHtml(parseLayout(lay('hud')), building)}</div>` : ''}`;
   }

@@ -4,8 +4,9 @@ A Windows program for making DayZ (PC) mods without setting up a modding toolcha
 want, click **Build mod**, and you get a ready-to-use `@YourMod` folder with a packed `.pbo`.
 Then test it in DayZ on your own PC from inside the program, edit the map, park ready-to-drive vehicles, run
 airdrops, give yourself admin commands, tune events and the economy, or set up a modded server. In game, an
-**F8 Test menu** lets you spawn anything, build bunkers, buildings and rock hills, change how items look and
-work, and save all of it back into your mod.
+**F8 Test menu** lets you spawn anything, fly (**F7**), build bunkers, buildings and rock hills in a **Build
+mode** made for building (**F6**: you fly, can't be hurt and the mouse builds), change how items look and work,
+and save all of it back into your mod.
 
 ![Every page of DayZ Mod Maker](docs/overview.png)
 
@@ -59,12 +60,12 @@ press **F8** to open a menu with the same idea as this program, so you can try y
 | Tab | What you can do |
 | --- | --- |
 | **Spawn** | Your mod's items, every weapon, magazine, piece of clothing, food, tool, vehicle, infected, animal and building in the game, from every map (Livonia and Sakhal ones are marked), with search. Put it in your hands, in your inventory, on the ground or where you're looking. Vehicles come with every part and full fluids. |
-| **Player & world** | Heal, god mode, stop bleeding, cure sickness, food and water, lose health or blood, fix legs, empty your inventory, kill yourself to test respawns. Set the time and weather (or freeze it). Teleport to where you look, to coordinates, to your safe zones, drop points, vehicle spots and spawn points, and back. Repair, damage, ruin, fill, empty, start or delete what you look at. Clear infected, animals, bodies, items or vehicles around you. |
+| **Player & world** | Heal, god mode, **fly** (or **F7**), stop bleeding, cure sickness, food and water, lose health or blood, fix legs, empty your inventory, kill yourself to test respawns. Set the time and weather (or freeze it). Teleport to where you look, to coordinates, to your safe zones, drop points, vehicle spots and spawn points, and back. Repair, damage, ruin, fill, empty, start or delete what you look at. Clear infected, animals, bodies, items or vehicles around you. |
 | **Your mod** | Switch each of your mod's features off and on **live** (safe zones, airdrops, kill feed, admin commands, stamina, loadout, messages, locked time and weather and so on), and run things now instead of waiting for their timer: an airdrop, the restart warning, a server message, re-spawning the vehicles. |
 | **Reset** | Put everything back **without restarting**: delete everything you spawned, time and weather back to normal, heal you and turn god mode off, turn all your features back on. Or all of it at once. |
 | **Stats** | Exact numbers from the server for you and for what you're looking at, updated twice a second. |
 | **Damage log** | Every hit you take or give: who, which body part, with what weapon and ammo, how much health, blood and shock it took, the distance, and what's left. |
-| **Build** | Build on the map while you play. **Bunkers & military**, **Buildings**, **Walls & fences**, **Wrecks** and **Other objects** list every building and object in the game, from every map (Livonia and Sakhal ones are marked), with search. **Rocks & cliffs** and **Trees & bushes** list the game's rock and plant models. **Build it** shows a see-through copy that follows your aim; close the menu and steer it: arrow keys turn it and raise it or **sink it into the ground**, `[` `]` tilt, `;` `'` lean, `-` `=` make it smaller or bigger (5% to 20 times), Shift for fine moves, **Insert** places it (again for another copy), **Delete** stops. **Move**, **copy** or **delete** whatever you look at, yours or part of the map, **clear** trees, bushes and rocks (or everything) around you, and **undo**. |
+| **Build** | Build on the map while you play. **Bunkers & military**, **Buildings**, **Walls & fences**, **Wrecks** and **Other objects** list every building and object in the game, from every map (Livonia and Sakhal ones are marked), with search. **Rocks & cliffs** and **Trees & bushes** list the game's rock and plant models. **Build it** starts **Build mode** (below) with a see-through copy that follows your aim. **Move**, **copy** or **delete** whatever you look at, yours or part of the map, **clear** trees, bushes and rocks (or everything) around you, and **undo**. **Build mode & tools** has Build mode on and off, a grid, the mouse wheel step, leaning with the slope and natural variety. |
 | **Edit item** | Change what you hold or look at. **Looks**: pick a part of it and give it a colour, the texture of another version of the item (another hoodie colour, a gun's camo) or one of your mod's textures, live. **Condition**: pristine to ruined, quantity, hot to frozen, wet or dry, food stage, battery, live. **Settings for my mod**: weight, inventory size, room inside, capacity, stack size, magazine size, warmth, water absorbency, name, description, health and food values of your own items, or any other config value. |
 
 **The stats overlay** stays on screen while you play (switch it with the button in the menu):
@@ -83,6 +84,32 @@ Only you can use it: the program reads your Steam ID from Steam on this PC (add 
 weight or textures, loot settings) take a restart to show up; **Edit item** saves them for your mod and Quick test
 does the restart. Turn it off on **Test in DayZ** if you don't want it. **Never put `@YourMod_Test` on a public server**: it
 is only for your own test server, and the program only adds it there.
+
+### Build mode (F6)
+
+A mode made just for building. Press **F6** (or pick something in **F8 > Build**): you fly, nothing can hurt
+you, and shooting, punching and raising your hands are switched off so the mouse is free to build.
+
+| | |
+| --- | --- |
+| **Placing** | A see-through copy follows your crosshair, up to 300 m away, and sits on the ground, a floor or a roof. **Click** places it (click again for another), **right click** or **Delete** puts it away, the **mouse wheel** turns it (15° a notch, **Shift** + wheel 1°), **middle click** swaps to what you're looking at. |
+| **Fine control** | Arrow keys turn it and raise it or **sink it into the ground**, **Ctrl** + arrows move it one step, `[` `]` tilt, `;` `'` lean, `-` `=` smaller or bigger (5% to 20 times), **End** straightens it, **Shift** for slow moves, **Insert** places too. |
+| **Follow, line up, hold** | **Home** switches between following your aim, **lining up** right next to the last one (walls and fences in a row) and holding still. |
+| **Nothing picked** | **Click** (or Insert) picks up what you look at to move it, yours or part of the map; **right** or **middle click** builds more of it; **Delete** deletes it. |
+| **Any time** | **Page Up** / **Page Down** build the last things you placed again, **Backspace** undoes. |
+| **Settings** (F8 > Build > Build mode & tools) | **Grid** 0.5, 1, 2 or 5 m (and the wheel lands on whole steps); **wheel step** 5°, 15°, 45° or 90°; **lean with the ground's slope**; **natural variety**, a random turn and size after each tree or rock. |
+
+Press **F6** again to stop: you land on whatever is right below you. The bar at the bottom of the screen always
+shows what you're placing, its angle, height and size, and the keys.
+
+### Fly (F7)
+
+Press **F7** (or **F8 > Player & world > Fly on / off**). **W A S D** fly where you look: look up to climb and
+down to dive. **Shift** is fast (70 m/s), walking slow. **F7** again lands you on whatever is right below you.
+If you leave the game while flying you're put on the ground first, so you never log back in up in the air.
+
+DayZ uses **F1** to **F11** for gestures. While the Test mod runs, **F6**, **F7** and **F8** don't start
+gestures, and no gesture starts while you fly or build.
 
 ### Building and editing in game, saved to your mod
 

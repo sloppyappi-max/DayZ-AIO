@@ -32,7 +32,7 @@
   ];
 
   const BUILD_CATS = ['Built this session', 'Bunkers & military', 'Buildings', 'Walls & fences', 'Wrecks', 'Other objects',
-    'Rocks & cliffs', 'Trees & bushes', 'Ground & map tools'];
+    'Rocks & cliffs', 'Trees & bushes', 'Build mode & tools'];
   const EDIT_CATS = ['Looks', 'Condition (live)', 'Settings for my mod'];
 
   // ---------------------------------------------------------------- 4_World: shared helpers, saving, the server side
@@ -598,7 +598,7 @@ ${objs.map((o) => `\t\tAdd(${o.src}, ${es(o.type)}, "${v3(o.pos)}", "${v3(o.ori)
 			b.m_Gone = true;
 			b.m_Picked = true;
 			srv.Send(player, "ghost", k.ToString() + "|" + b.m_Type + "|" + ${T}_Data.V(b.m_Pos) + "|" + ${T}_Data.V(b.m_Ypr) + "|" + Hundredths(b.m_Scale) + "|-|-");
-			srv.Tell(player, "Moving " + ${T}_World.Label(b.m_Type) + ": steer it, Insert puts it down, Delete puts it back where it was.");
+			srv.Tell(player, "Moving " + ${T}_World.Label(b.m_Type) + ": click or Insert puts it down, Delete puts it back where it was.");
 			return;
 		}
 		if (index >= 0)
@@ -617,7 +617,7 @@ ${objs.map((o) => `\t\tAdd(${o.src}, ${es(o.type)}, "${v3(o.pos)}", "${v3(o.ori)
 		}
 		vector pos = obj.GetPosition();
 		srv.Send(player, "ghost", "-1|" + copy + "|" + ${T}_Data.V(pos) + "|" + ${T}_Data.V(obj.GetOrientation()) + "|" + Hundredths(obj.GetScale()) + "|" + ${T}_Data.V(pos) + "|" + key);
-		srv.Tell(player, "Moving " + ${T}_World.Label(copy) + " (part of the map): the original goes when you put this down with Insert.");
+		srv.Tell(player, "Moving " + ${T}_World.Label(copy) + " (part of the map): the original goes when you put this down (click or Insert).");
 	}
 
 	void Cancel(int k)
@@ -1275,25 +1275,44 @@ ${objs.map((o) => `\t\tAdd(${o.src}, ${es(o.type)}, "${v3(o.pos)}", "${v3(o.ori)
   }
 
   // ---------------------------------------------------------------- 5_Mission: the see-through copy you steer, and the two menu tabs
-  function builderC(T, mod, info, KEY) {
+  function builderC(T, mod, info, KEY, FLY_KEY, BUILD_KEY) {
     const own = (info.items || []);
     const tex = (info.textures || []);
-    return `// ${T}: building in game. A see-through copy follows your aim; keys turn, raise, tilt and resize it; Insert places it.
+    FLY_KEY = FLY_KEY || 'F7';
+    BUILD_KEY = BUILD_KEY || 'F6';
+    return `// ${T}: building in game. A copy of what you build follows your aim; the mouse and keys turn, raise, tilt and resize it.
+// Build mode (${BUILD_KEY}) is made for building: you fly, can't be hurt, and the mouse places, turns and copies.
 class ${T}_Builder
 {
 	static ref ${T}_Builder s_Me;
+	// Build mode settings (${KEY} > Build > Build mode & tools)
+	static float s_Grid;
+	static int s_Step = 15;
+	static bool s_Slope;
+	static bool s_Vary;
+	// the last nine things placed, newest first (Page Up / Page Down)
+	static ref array<string> s_Recent;
 
 	protected string m_Type = "";
 	protected Object m_Ghost;
+	protected Object m_Skip;
 	protected vector m_Base;
+	protected bool m_OnSurface;
 	protected vector m_Ypr;
+	protected vector m_Normal;
 	protected float m_Scale = 1;
+	protected float m_Size = 1;
 	protected float m_Lift;
-	protected bool m_Follow = true;
+	protected float m_Rise;
+	protected int m_Mode;
 	protected int m_Entry = -1;
 	protected string m_HidePos = "-";
 	protected string m_HideKey = "-";
 	protected int m_Seen = -1;
+	protected bool m_HasLast;
+	protected vector m_LastPos;
+	protected vector m_LastYpr;
+	protected float m_LastScale = 1;
 
 	static ${T}_Builder Get()
 	{
@@ -1312,20 +1331,29 @@ class ${T}_Builder
 		return m_Ghost;
 	}
 
+	// follow: the copy follows the crosshair; otherwise it stays at pos (moving something from exactly where it is)
 	void Start(string type, vector pos, vector ypr, float scale, int entry, bool follow, string hidePos, string hideKey)
 	{
 		Remove();
 		m_Type = type;
 		m_Base = pos;
+		m_OnSurface = false;
+		m_Normal = "0 1 0";
 		m_Ypr = ypr;
 		m_Scale = scale;
 		if (m_Scale <= 0)
 			m_Scale = 1;
+		m_Size = m_Scale;
 		m_Entry = entry;
-		m_Follow = follow;
+		m_Mode = 2;
+		if (follow)
+			m_Mode = 0;
 		m_Lift = 0;
 		m_HidePos = hidePos;
 		m_HideKey = hideKey;
+		m_Skip = null;
+		if (hideKey != "-")
+			m_Skip = MapObject(${T}_Data.P(hidePos), hideKey);
 		if (${T}_World.IsModel(type))
 			m_Ghost = GetGame().CreateStaticObjectUsingP3D(${T}_World.Path(type), pos, ypr, m_Scale, true);
 		else
@@ -1338,8 +1366,27 @@ class ${T}_Builder
 			m_Type = "";
 			return;
 		}
+		MeasureRise();
+		if (m_Mode == 0)
+			Follow();
 		Apply();
-		${T}_Data.s_Status = "Building " + ${T}_World.Label(type) + ": aim where it goes and press Insert. The keys are on screen.";
+		if (${T}_BuildMode.s_On)
+			${T}_Data.s_Status = "Building " + ${T}_World.Label(type) + ": click to place it, as many as you like.";
+		else
+			${T}_Data.s_Status = "Building " + ${T}_World.Label(type) + ": aim where it goes and press Insert. The keys are on screen.";
+	}
+
+	// the map object being moved: the aim looks through it
+	static Object MapObject(vector at, string key)
+	{
+		array<Object> found = new array<Object>;
+		GetGame().GetObjectsAtPosition(at, 0.75, found, null);
+		foreach (Object obj : found)
+		{
+			if (${T}_World.Matches(obj, key))
+				return obj;
+		}
+		return null;
 	}
 
 	void Remove()
@@ -1358,15 +1405,74 @@ class ${T}_Builder
 		Remove();
 		m_Type = "";
 		m_Entry = -1;
+		m_Skip = null;
 		${T}_Data.s_BuildHelp = "";
-		${T}_Data.s_Status = "Stopped building.";
+		if (${T}_BuildMode.s_On)
+			${T}_Data.s_Status = "Put away. Aim at something: click moves it, right click builds more of it.";
+		else
+			${T}_Data.s_Status = "Stopped building.";
 	}
 
+	// how high DayZ stands this model above the ground when it sets it on its base, at 100% size
+	void MeasureRise()
+	{
+		m_Rise = 0;
+		if (!m_Ghost)
+			return;
+		vector box[2];
+		m_Ghost.ClippingInfo(box);
+		vector low = box[0];
+		float bottom = -low[1];
+		vector p = m_Ghost.GetPosition();
+		m_Ghost.SetScale(1);
+		m_Ghost.SetOrientation(Vector(m_Ypr[0], 0, 0));
+		m_Ghost.SetPosition(Vector(p[0], GetGame().SurfaceY(p[0], p[2]), p[2]));
+		m_Ghost.PlaceOnSurface();
+		vector placed = m_Ghost.GetPosition();
+		float rise = placed[1] - GetGame().SurfaceY(placed[0], placed[2]);
+		if (rise > 0.01 && rise < bottom + 0.25)
+			m_Rise = rise;
+		else if (bottom > 0 && bottom < 50)
+			m_Rise = bottom;
+	}
+
+	// a spot on a surface stands it on its base; a spot from something already built is its exact centre
 	vector GhostPos()
 	{
 		vector p = m_Base;
+		if (m_OnSurface)
+			p[1] = p[1] + m_Rise * m_Scale;
 		p[1] = p[1] + m_Lift;
 		return p;
+	}
+
+	vector GhostYpr()
+	{
+		if (!s_Slope || !m_OnSurface)
+			return m_Ypr;
+		vector slope = Slope(m_Ypr[0], m_Normal);
+		return Vector(slope[0], slope[1] + m_Ypr[1], slope[2] + m_Ypr[2]);
+	}
+
+	// turned to face "yaw", with its up along the ground's slope
+	static vector Slope(float yaw, vector up)
+	{
+		vector n = up.Normalized();
+		if (n[1] < 0.5)
+			return Vector(yaw, 0, 0);
+		vector turn = Vector(yaw, 0, 0);
+		vector ahead = turn.AnglesToVector();
+		ahead = ahead - n * vector.Dot(ahead, n);
+		if (ahead.Length() < 0.01)
+			return Vector(yaw, 0, 0);
+		ahead.Normalize();
+		vector m4[4];
+		Math3D.DirectionAndUpMatrix(ahead, n, m4);
+		vector m3[3];
+		m3[0] = m4[0];
+		m3[1] = m4[1];
+		m3[2] = m4[2];
+		return Math3D.MatrixToAngles(m3);
 	}
 
 	void Apply()
@@ -1374,19 +1480,289 @@ class ${T}_Builder
 		if (!m_Ghost)
 			return;
 		m_Ghost.SetPosition(GhostPos());
-		m_Ghost.SetOrientation(m_Ypr);
+		m_Ghost.SetOrientation(GhostYpr());
 		m_Ghost.SetScale(m_Scale);
 		m_Ghost.Update();
 	}
 
-	// where the camera points on the ground, up to 150 m away
-	bool Aim(out vector pos)
+	// where the crosshair points: the first roof, floor, thing or ground it hits (not this copy, you, or what's being moved)
+	bool Aim(out vector pos, out vector normal, out bool ground)
 	{
+		normal = "0 1 0";
+		ground = true;
+		Object me = GetGame().GetPlayer();
 		vector from = GetGame().GetCurrentCameraPosition();
-		vector to = from + (GetGame().GetCurrentCameraDirection() * 150);
+		float range = 150;
+		if (${T}_BuildMode.s_On)
+			range = 300;
+		vector to = from + (GetGame().GetCurrentCameraDirection() * range);
+		RaycastRVParams ray = new RaycastRVParams(from, to, me);
+		ray.type = ObjIntersectGeom;
+		ray.flags = CollisionFlags.ALLOBJECTS;
+		ray.sorted = true;
+		array<ref RaycastRVResult> hits = new array<ref RaycastRVResult>;
+		array<Object> skip = new array<Object>;
+		if (me)
+			skip.Insert(me);
+		if (m_Ghost)
+			skip.Insert(m_Ghost);
+		if (m_Skip)
+			skip.Insert(m_Skip);
+		if (DayZPhysics.RaycastRVProxy(ray, hits, skip))
+		{
+			foreach (RaycastRVResult h : hits)
+			{
+				if (!h)
+					continue;
+				if (h.obj && skip.Find(h.obj) >= 0)
+					continue;
+				if (h.parent && skip.Find(h.parent) >= 0)
+					continue;
+				pos = h.pos;
+				ground = !h.obj && !h.parent;
+				if (ground)
+					normal = GetGame().SurfaceGetNormal(pos[0], pos[2]);
+				return true;
+			}
+		}
 		vector hitDir;
 		int comp;
-		return DayZPhysics.RaycastRV(from, to, pos, hitDir, comp, null, null, GetGame().GetPlayer(), false, true);
+		if (DayZPhysics.RaycastRV(from, to, pos, hitDir, comp, null, null, me, false, true))
+		{
+			normal = GetGame().SurfaceGetNormal(pos[0], pos[2]);
+			return true;
+		}
+		return false;
+	}
+
+	// follow the crosshair, on the grid if there is one
+	void Follow()
+	{
+		vector aim;
+		vector normal;
+		bool ground;
+		if (!Aim(aim, normal, ground))
+			return;
+		if (s_Grid > 0)
+		{
+			aim[0] = Math.Round(aim[0] / s_Grid) * s_Grid;
+			aim[2] = Math.Round(aim[2] / s_Grid) * s_Grid;
+			if (ground)
+				aim[1] = GetGame().SurfaceY(aim[0], aim[2]);
+		}
+		m_Base = aim;
+		m_Normal = normal;
+		m_OnSurface = true;
+	}
+
+	// line up with the last one placed: the next spot along its longest side, at the end nearer the crosshair
+	void LineUp()
+	{
+		if (!m_HasLast || !m_Ghost)
+			return;
+		vector box[2];
+		if (!m_Ghost.GetCollisionBox(box))
+			m_Ghost.ClippingInfo(box);
+		vector low = box[0];
+		vector high = box[1];
+		float across = (high[0] - low[0]) * m_LastScale;
+		float along = (high[2] - low[2]) * m_LastScale;
+		vector turn = Vector(m_LastYpr[0], 0, 0);
+		vector ahead = turn.AnglesToVector();
+		ahead[1] = 0;
+		ahead.Normalize();
+		vector side = Vector(ahead[2], 0, -ahead[0]);
+		vector step = side * across;
+		if (along > across)
+			step = ahead * along;
+		if (step.Length() < 0.05)
+			return;
+		vector next = m_LastPos + step;
+		vector aim;
+		vector normal;
+		bool ground;
+		if (Aim(aim, normal, ground) && vector.Distance(m_LastPos - step, aim) < vector.Distance(next, aim))
+			next = m_LastPos - step;
+		next[1] = m_LastPos[1] + GetGame().SurfaceY(next[0], next[2]) - GetGame().SurfaceY(m_LastPos[0], m_LastPos[2]);
+		m_Base = next;
+		m_OnSurface = false;
+	}
+
+	// Home: follow the crosshair, line up with the last one, hold still
+	void NextMode()
+	{
+		int next = m_Mode + 1;
+		if (next == 1 && !m_HasLast)
+			next = 2;
+		if (next > 2)
+			next = 0;
+		SetMode(next);
+	}
+
+	void SetMode(int mode)
+	{
+		m_Mode = mode;
+		if (m_Mode == 1)
+			m_Ypr[0] = m_LastYpr[0];
+		if (m_Mode == 0)
+			${T}_Data.s_Status = "It follows the crosshair again.";
+		else if (m_Mode == 1)
+			${T}_Data.s_Status = "Lining up: it goes on from the end of the last one, on the side you look at. Click to place each next one.";
+		else
+			${T}_Data.s_Status = "Holding still: fly around it and fine-tune it with the keys, then click to place it.";
+	}
+
+	string ModeText()
+	{
+		if (m_Mode == 1)
+			return "lining up with the last one";
+		if (m_Mode == 2)
+			return "holding still";
+		return "following the crosshair";
+	}
+
+	// Ctrl + arrows: one grid step (10 cm without a grid) along the map's lines nearest to where you look
+	void Nudge(float right, float ahead)
+	{
+		if (m_Mode != 2)
+			SetMode(2);
+		vector dir = GetGame().GetCurrentCameraDirection();
+		vector fwd = "0 0 1";
+		if (Math.AbsFloat(dir[0]) > Math.AbsFloat(dir[2]))
+		{
+			if (dir[0] > 0)
+				fwd = "1 0 0";
+			else
+				fwd = "-1 0 0";
+		}
+		else if (dir[2] < 0)
+			fwd = "0 0 -1";
+		vector side = Vector(fwd[2], 0, -fwd[0]);
+		float step = 0.1;
+		if (s_Grid > 0)
+			step = s_Grid;
+		m_Base = m_Base + side * (right * step) + fwd * (ahead * step);
+	}
+
+	// the mouse wheel: turn by the step, landing on whole steps when the grid is on
+	void Turn(float degrees, bool snap)
+	{
+		float yaw = m_Ypr[0] + degrees;
+		if (snap && s_Grid > 0 && s_Step > 1)
+			yaw = Math.Round(yaw / s_Step) * s_Step;
+		m_Ypr[0] = Wrap(yaw);
+	}
+
+	static float Wrap(float yaw)
+	{
+		float y = yaw;
+		while (y < 0)
+			y += 360;
+		while (y >= 360)
+			y -= 360;
+		return y;
+	}
+
+	static void Remember(string type)
+	{
+		if (!s_Recent)
+			s_Recent = new array<string>;
+		int at = s_Recent.Find(type);
+		if (at >= 0)
+			s_Recent.RemoveOrdered(at);
+		s_Recent.InsertAt(type, 0);
+		while (s_Recent.Count() > 9)
+			s_Recent.Remove(s_Recent.Count() - 1);
+	}
+
+	// Page Up / Page Down: build the newer or older of the last nine things placed
+	void Recent(int step)
+	{
+		if (!s_Recent || s_Recent.Count() == 0)
+		{
+			${T}_Data.s_Status = "Nothing placed yet: pick something in ${KEY} > Build first.";
+			return;
+		}
+		int n = s_Recent.Count();
+		bool had = Active();
+		int at = -1;
+		if (had)
+			at = s_Recent.Find(m_Type);
+		if (at < 0)
+			at = 0;
+		else
+			at = at + step;
+		if (at < 0)
+			at = n - 1;
+		if (at >= n)
+			at = 0;
+		string type = s_Recent[at];
+		vector ypr;
+		float size = 1;
+		int mode = m_Mode;
+		vector base = m_Base;
+		bool onSurface = m_OnSurface;
+		if (had)
+		{
+			ypr = Vector(m_Ypr[0], 0, 0);
+			size = m_Size;
+		}
+		else
+		{
+			vector look = GetGame().GetCurrentCameraDirection();
+			vector angles = look.VectorToAngles();
+			ypr = Vector(angles[0], 0, 0);
+		}
+		if (m_Entry >= 0)
+			Stop();
+		Start(type, ${T}_Data.AimPos(60), ypr, size, -1, true, "-", "-");
+		if (!Active())
+			return;
+		if (had && mode == 2)
+		{
+			m_Base = base;
+			m_OnSurface = onSurface;
+			m_Mode = 2;
+		}
+		else if (had && mode == 1 && m_HasLast)
+			m_Mode = 1;
+		int shown = at + 1;
+		${T}_Data.s_Status = "Recent " + shown.ToString() + " of " + n.ToString() + ": " + ${T}_World.Label(type) + ".";
+	}
+
+	static string GridText()
+	{
+		if (s_Grid <= 0)
+			return "off";
+		return ${T}_World.M(s_Grid) + " m";
+	}
+
+	static void NextGrid()
+	{
+		if (s_Grid <= 0)
+			s_Grid = 0.5;
+		else if (s_Grid < 1)
+			s_Grid = 1;
+		else if (s_Grid < 2)
+			s_Grid = 2;
+		else if (s_Grid < 5)
+			s_Grid = 5;
+		else
+			s_Grid = 0;
+		${T}_Data.s_Status = "Grid: " + GridText() + ".";
+	}
+
+	static void NextStep()
+	{
+		if (s_Step < 15)
+			s_Step = 15;
+		else if (s_Step < 45)
+			s_Step = 45;
+		else if (s_Step < 90)
+			s_Step = 90;
+		else
+			s_Step = 5;
+		${T}_Data.s_Status = "The wheel turns by " + s_Step.ToString() + " degrees.";
 	}
 
 	// a ghost the server sent: picking up something to move it
@@ -1405,7 +1781,7 @@ class ${T}_Builder
 		string posText = g[2];
 		string yprText = g[3];
 		string scaleText = g[4];
-		Start(g[1], ${T}_Data.P(posText), ${T}_Data.P(yprText), scaleText.ToFloat() / 100, entryText.ToInt(), false, g[5], g[6]);
+		Start(g[1], ${T}_Data.P(posText), ${T}_Data.P(yprText), scaleText.ToFloat() / 100, entryText.ToInt(), ${T}_BuildMode.s_On, g[5], g[6]);
 	}
 
 	void Update(float dt, bool menuOpen)
@@ -1425,16 +1801,44 @@ class ${T}_Builder
 			${T}_Data.s_BuildHelp = Help();
 	}
 
+	// a key pressed now, counted once
+	static bool Pressed(KeyCode key)
+	{
+		if (!KeyState(key))
+			return false;
+		ClearKey(key);
+		return true;
+	}
+
 	void Keys(float dt)
 	{
+		bool ctrl = KeyState(KeyCode.KC_LCONTROL) != 0;
 		float k = dt;
 		if (KeyState(KeyCode.KC_LSHIFT))
 			k = dt * 0.2;
 		vector ypr = m_Ypr;
-		if (KeyState(KeyCode.KC_LEFT))
-			ypr[0] = ypr[0] - 60 * k;
-		if (KeyState(KeyCode.KC_RIGHT))
-			ypr[0] = ypr[0] + 60 * k;
+		if (ctrl)
+		{
+			if (Pressed(KeyCode.KC_LEFT))
+				Nudge(-1, 0);
+			if (Pressed(KeyCode.KC_RIGHT))
+				Nudge(1, 0);
+			if (Pressed(KeyCode.KC_UP))
+				Nudge(0, 1);
+			if (Pressed(KeyCode.KC_DOWN))
+				Nudge(0, -1);
+		}
+		else
+		{
+			if (KeyState(KeyCode.KC_LEFT))
+				ypr[0] = ypr[0] - 60 * k;
+			if (KeyState(KeyCode.KC_RIGHT))
+				ypr[0] = ypr[0] + 60 * k;
+			if (KeyState(KeyCode.KC_UP))
+				m_Lift = m_Lift + 1.5 * k;
+			if (KeyState(KeyCode.KC_DOWN))
+				m_Lift = m_Lift - 1.5 * k;
+		}
 		if (KeyState(KeyCode.KC_LBRACKET))
 			ypr[1] = ypr[1] - 30 * k;
 		if (KeyState(KeyCode.KC_RBRACKET))
@@ -1443,62 +1847,84 @@ class ${T}_Builder
 			ypr[2] = ypr[2] - 30 * k;
 		if (KeyState(KeyCode.KC_APOSTROPHE))
 			ypr[2] = ypr[2] + 30 * k;
-		if (ypr[0] < 0)
-			ypr[0] = ypr[0] + 360;
-		if (ypr[0] >= 360)
-			ypr[0] = ypr[0] - 360;
+		ypr[0] = Wrap(ypr[0]);
 		ypr[1] = Math.Clamp(ypr[1], -90, 90);
 		ypr[2] = Math.Clamp(ypr[2], -90, 90);
-		if (KeyState(KeyCode.KC_UP))
-			m_Lift = m_Lift + 1.5 * k;
-		if (KeyState(KeyCode.KC_DOWN))
-			m_Lift = m_Lift - 1.5 * k;
-		if (KeyState(KeyCode.KC_EQUALS))
-			m_Scale = m_Scale * (1 + 0.6 * k);
-		if (KeyState(KeyCode.KC_MINUS))
-			m_Scale = m_Scale / (1 + 0.6 * k);
-		m_Scale = Math.Clamp(m_Scale, 0.05, 20);
-		if (KeyState(KeyCode.KC_HOME))
+		if (KeyState(KeyCode.KC_EQUALS) || KeyState(KeyCode.KC_MINUS))
 		{
-			ClearKey(KeyCode.KC_HOME);
-			m_Follow = !m_Follow;
+			if (KeyState(KeyCode.KC_EQUALS))
+				m_Scale = m_Scale * (1 + 0.6 * k);
+			if (KeyState(KeyCode.KC_MINUS))
+				m_Scale = m_Scale / (1 + 0.6 * k);
+			m_Scale = Math.Clamp(m_Scale, 0.05, 20);
+			m_Size = m_Scale;
 		}
-		if (KeyState(KeyCode.KC_END))
+		if (Pressed(KeyCode.KC_END))
 		{
-			ClearKey(KeyCode.KC_END);
 			ypr[1] = 0;
 			ypr[2] = 0;
 			m_Lift = 0;
 			m_Scale = 1;
+			m_Size = 1;
 		}
 		m_Ypr = ypr;
-		if (m_Follow)
-		{
-			vector aim;
-			if (Aim(aim))
-				m_Base = aim;
-		}
+		if (Pressed(KeyCode.KC_HOME))
+			NextMode();
+		if (Pressed(KeyCode.KC_PRIOR))
+			Recent(-1);
+		if (Pressed(KeyCode.KC_NEXT))
+			Recent(1);
+		if (!Active())
+			return;
+		if (m_Mode == 0)
+			Follow();
+		else if (m_Mode == 1)
+			LineUp();
 		Apply();
-		if (KeyState(KeyCode.KC_INSERT))
-		{
-			ClearKey(KeyCode.KC_INSERT);
+		if (Pressed(KeyCode.KC_INSERT))
 			Place();
-		}
-		if (KeyState(KeyCode.KC_DELETE))
-		{
-			ClearKey(KeyCode.KC_DELETE);
+		if (Pressed(KeyCode.KC_DELETE))
 			Stop();
-		}
 	}
 
 	void Place()
 	{
+		vector pos = GhostPos();
+		vector ypr = GhostYpr();
+		// moving something puts it down once; building places as many copies as you click
+		bool moving = m_Entry >= 0 || m_HideKey != "-";
 		int scale = Math.Round(m_Scale * 100);
-		string msg = "place|" + m_Type + "|" + ${T}_Data.V(GhostPos()) + "|" + ${T}_Data.V(m_Ypr) + "|" + scale.ToString() + "|" + m_Entry.ToString() + "|" + m_HidePos + "|" + m_HideKey;
+		string msg = "place|" + m_Type + "|" + ${T}_Data.V(pos) + "|" + ${T}_Data.V(ypr) + "|" + scale.ToString() + "|" + m_Entry.ToString() + "|" + m_HidePos + "|" + m_HideKey;
 		${T}_Data.Send("build", msg);
 		m_Entry = -1;
 		m_HidePos = "-";
 		m_HideKey = "-";
+		m_Skip = null;
+		m_HasLast = true;
+		m_LastPos = pos;
+		m_LastYpr = ypr;
+		m_LastScale = m_Scale;
+		Remember(m_Type);
+		if (moving)
+		{
+			Remove();
+			m_Type = "";
+			${T}_Data.s_BuildHelp = "";
+			return;
+		}
+		if (s_Vary)
+		{
+			m_Ypr[0] = Math.RandomFloat(0, 360);
+			m_Scale = m_Size * Math.RandomFloat(0.85, 1.15);
+		}
+	}
+
+	static string RecentText()
+	{
+		if (!s_Recent || s_Recent.Count() == 0)
+			return "none yet";
+		int n = s_Recent.Count();
+		return n.ToString();
 	}
 
 	string Help()
@@ -1506,15 +1932,258 @@ class ${T}_Builder
 		int yaw = Math.Round(m_Ypr[0]);
 		int tilt = Math.Round(m_Ypr[1]);
 		int lean = Math.Round(m_Ypr[2]);
-		int lift = Math.Round(m_Lift * 10);
 		int size = Math.Round(m_Scale * 100);
-		string follow = "on";
-		if (!m_Follow)
-			follow = "off";
-		string s = "BUILDING  " + ${T}_World.Label(m_Type) + "\\n";
+		string s;
+		if (${T}_BuildMode.s_On)
+		{
+			s = ${T}_BuildMode.TopLines();
+			s += "PLACING " + ${T}_World.Label(m_Type) + ", " + ModeText() + "     turn " + yaw.ToString() + "   tilt " + tilt.ToString() + "   lean " + lean.ToString() + "   height " + ${T}_World.M(m_Lift) + " m   size " + size.ToString() + "%   grid " + GridText() + "\\n";
+			s += "Click: place     Right click or Delete: put it away     Wheel: turn " + s_Step.ToString() + " (Shift: 1)     Middle click: build what you look at instead\\n";
+			s += "Arrows: turn and raise     Ctrl + arrows: move one step     [ ]: tilt     ; ': lean     - =: size     End: straighten     Shift: slower\\n";
+			s += "Home: follow / line up / hold     Page Up / Down: recent things (" + RecentText() + ")     Backspace: undo     ${KEY}: objects, grid and settings";
+			return s;
+		}
+		s = "BUILDING  " + ${T}_World.Label(m_Type) + "   (" + ModeText() + ")\\n";
 		s += "Left / Right arrow: turn (" + yaw.ToString() + ")     Up / Down arrow: raise or sink into the ground (" + ${T}_World.M(m_Lift) + " m)\\n";
 		s += "[  ]: tilt (" + tilt.ToString() + ")     ;  ': lean (" + lean.ToString() + ")     -  =: size (" + size.ToString() + "%)     Shift: slower\\n";
-		s += "Home: follow my aim (" + follow + ")     End: straighten     Insert: place here     Delete: stop     ${KEY}: menu";
+		s += "Home: follow / line up / hold     End: straighten     Insert: place here     Delete: stop     ${BUILD_KEY}: Build mode (mouse)     ${KEY}: menu";
+		return s;
+	}
+}
+
+// Build mode (${BUILD_KEY}): made for building. You fly and can't be hurt; the mouse places, turns, moves and copies;
+// shooting, punching and raising your hands are off so the mouse buttons are free.
+class ${T}_BuildMode
+{
+	static bool s_On;
+	static PlayerBase s_Player;
+	static Object s_Target;
+	static bool s_Left;
+	static bool s_Right;
+	static bool s_Middle;
+	static float s_Quiet;
+	static float s_Look;
+
+	static void Toggle()
+	{
+		if (s_On)
+			Off(true);
+		else
+			On();
+	}
+
+	static void On()
+	{
+		PlayerBase player = PlayerBase.Cast(GetGame().GetPlayer());
+		if (!player || s_On)
+			return;
+		s_On = true;
+		s_Player = player;
+		s_Quiet = 0.3;
+		${T}_Data.s_Building = true;
+		Block(true);
+		${T}_Data.Send("me", "buildon");
+		${T}_Data.s_Status = "Build mode on. Pick something in ${KEY} > Build, or press Page Up for the last thing you placed.";
+	}
+
+	// tellServer: false when the server already ended it, or this game is closing
+	static void Off(bool tellServer)
+	{
+		if (!s_On)
+			return;
+		s_On = false;
+		${T}_Data.s_Building = false;
+		${T}_Builder.Get().Stop();
+		Block(false);
+		if (tellServer)
+			${T}_Data.Send("me", "buildoff");
+		s_Target = null;
+		${T}_Data.s_BuildHelp = "";
+		${T}_Data.s_Status = "Build mode off.";
+	}
+
+	// in Build mode the mouse builds: shooting, punching, using what you hold, raising your hands and zeroing are off
+	static void Block(bool on)
+	{
+		array<string> names = {"UAFire", "UADefaultAction", "UATempRaiseWeapon", "UAZeroingUp", "UAZeroingDown", "UAUIQuickbarToggle"};
+		foreach (string name : names)
+		{
+			UAInput input = GetUApi().GetInputByName(name);
+			if (input)
+				input.ForceDisable(on);
+		}
+	}
+
+	static void Update(float dt, bool menuOpen)
+	{
+		// mouse buttons count when they go down, never for a press that closed a menu
+		bool left = (GetMouseState(MouseState.LEFT) & 0x80000000) != 0;
+		bool right = (GetMouseState(MouseState.RIGHT) & 0x80000000) != 0;
+		bool middle = (GetMouseState(MouseState.MIDDLE) & 0x80000000) != 0;
+		bool click = left && !s_Left;
+		bool rightClick = right && !s_Right;
+		bool middleClick = middle && !s_Middle;
+		s_Left = left;
+		s_Right = right;
+		s_Middle = middle;
+		if (${T}_Data.s_BuildModeOff)
+		{
+			${T}_Data.s_BuildModeOff = false;
+			Off(false);
+		}
+		if (!s_On)
+			return;
+		PlayerBase player = PlayerBase.Cast(GetGame().GetPlayer());
+		if (!player || player != s_Player || !player.IsAlive())
+		{
+			Off(false);
+			return;
+		}
+		if (menuOpen)
+		{
+			s_Quiet = 0.3;
+			return;
+		}
+		if (s_Quiet > 0)
+		{
+			s_Quiet -= dt;
+			Discard();
+			return;
+		}
+		${T}_Builder b = ${T}_Builder.Get();
+		s_Look += dt;
+		if (s_Look >= 0.1)
+		{
+			s_Look = 0;
+			s_Target = LookAt(player, b.Ghost());
+		}
+		if (b.Active())
+		{
+			if (click)
+				b.Place();
+			else if (rightClick)
+				b.Stop();
+			else if (middleClick)
+				Copy(s_Target);
+			Wheel(b);
+		}
+		else
+		{
+			if (click || ${T}_Builder.Pressed(KeyCode.KC_INSERT))
+				${T}_BuildTab.LookAt("pick", s_Target);
+			else if (rightClick || middleClick)
+				Copy(s_Target);
+			if (${T}_Builder.Pressed(KeyCode.KC_DELETE))
+				${T}_BuildTab.LookAt("del", s_Target);
+			if (${T}_Builder.Pressed(KeyCode.KC_PRIOR))
+				b.Recent(-1);
+			if (${T}_Builder.Pressed(KeyCode.KC_NEXT))
+				b.Recent(1);
+			if (!b.Active())
+				${T}_Data.s_BuildHelp = Help();
+		}
+		if (${T}_Builder.Pressed(KeyCode.KC_BACK))
+		{
+			${T}_Data.Send("build", "undo");
+			${T}_Data.s_Status = "Undoing the last change.";
+		}
+	}
+
+	// just after a menu closes: keys typed in it don't count here
+	static void Discard()
+	{
+		ClearKey(KeyCode.KC_BACK);
+		ClearKey(KeyCode.KC_DELETE);
+		ClearKey(KeyCode.KC_INSERT);
+		ClearKey(KeyCode.KC_HOME);
+		ClearKey(KeyCode.KC_END);
+		ClearKey(KeyCode.KC_PRIOR);
+		ClearKey(KeyCode.KC_NEXT);
+	}
+
+	// the mouse wheel, like DayZ's own tent placing: one notch turns by the step (Shift: 1 degree)
+	static void Wheel(${T}_Builder b)
+	{
+		float step = ${T}_Builder.s_Step;
+		bool snap = true;
+		if (KeyState(KeyCode.KC_LSHIFT))
+		{
+			step = 1;
+			snap = false;
+		}
+		UAInput next = GetUApi().GetInputByName("UANextAction");
+		UAInput prev = GetUApi().GetInputByName("UAPrevAction");
+		if (next && next.LocalRelease())
+			b.Turn(-step, snap);
+		if (prev && prev.LocalRelease())
+			b.Turn(step, snap);
+	}
+
+	// build more of what you look at, the same way round and size
+	static void Copy(Object obj)
+	{
+		if (!obj)
+		{
+			${T}_Data.s_Status = "Aim at something with the crosshair first.";
+			return;
+		}
+		string copy = ${T}_BuildTab.CopyType(obj);
+		if (copy == "")
+		{
+			${T}_Data.s_Status = "DayZ doesn't let mods place this one (only objects with a class name, rocks and trees).";
+			return;
+		}
+		${T}_Builder.Get().Start(copy, obj.GetPosition(), obj.GetOrientation(), obj.GetScale(), -1, true, "-", "-");
+	}
+
+	// what the crosshair is on, up to 300 m away (not you, what you carry, or the copy being placed)
+	static Object LookAt(PlayerBase player, Object ghost)
+	{
+		vector from = GetGame().GetCurrentCameraPosition();
+		vector to = from + (GetGame().GetCurrentCameraDirection() * 300);
+		vector hitPos;
+		vector hitDir;
+		int comp;
+		set<Object> hits = new set<Object>;
+		if (!DayZPhysics.RaycastRV(from, to, hitPos, hitDir, comp, hits, null, player, true, false, ObjIntersectView, 0.05))
+			return null;
+		for (int i = 0; i < hits.Count(); i++)
+		{
+			Object o = hits.Get(i);
+			if (!o || o == player || o == ghost)
+				continue;
+			EntityAI ent = EntityAI.Cast(o);
+			if (ent && ent.GetHierarchyRootPlayer() == player)
+				continue;
+			return o;
+		}
+		return null;
+	}
+
+	static string TopLines()
+	{
+		string fly = "walking (${FLY_KEY} flies)";
+		if (s_Player && s_Player.${T}_IsFlying())
+			fly = "flying: W A S D go where you look, Shift is fast, ${FLY_KEY} walks";
+		string s = "BUILD MODE   (${BUILD_KEY} ends it)     " + fly + "\\n";
+		if (${T}_Data.s_Status != "")
+			s += ${T}_Data.s_Status + "\\n";
+		return s;
+	}
+
+	static string Help()
+	{
+		string look = "nothing";
+		if (s_Target)
+		{
+			look = s_Target.GetType();
+			if (look == "")
+				look = ${T}_World.Label(s_Target.GetShapeName());
+		}
+		string s = TopLines();
+		s += "LOOKING AT " + look + "\\n";
+		s += "Click or Insert: move it     Right or middle click: build more of it     Delete: delete it     Backspace: undo\\n";
+		s += "Page Up / Down: build the last things you placed (" + ${T}_Builder.RecentText() + ")     ${KEY} > Build: every building, wall, rock and tree, grid and settings";
 		return s;
 	}
 }
@@ -1671,9 +2340,18 @@ ${BUILD_CATS.map((c) => `\t\tcats.AddItem(${es(c)}, null, 0);\n`).join('')}	}
 			}
 			if (q.IndexOf(".p3d") > 0 && ${T}_World.ModelOk(q))
 				m.AddRow("Use the model typed in Search: " + q, ${T}_World.Path(q));
-			Help(m, "Make hills, cliffs and mountains from big rocks: build one, make it bigger (=), tilt it ([ ]) and sink it into the ground (Down arrow). Stack and overlap a few.\\n\\nThe list comes from the game's files and what grows within 300 m of you. To use one you see: aim at it and pick Copy what I look at (Ground & map tools).");
+			Help(m, "Make hills, cliffs and mountains from big rocks: build one, make it bigger (=), tilt it ([ ]) and sink it into the ground (Down arrow). Stack and overlap a few.\\n\\nThe list comes from the game's files and what grows within 300 m of you. To use one you see: aim at it and pick Copy what I look at (Build mode & tools), or middle click it in Build mode (${BUILD_KEY}).");
 			return;
 		}
+		string mode = "off";
+		if (${T}_BuildMode.s_On)
+			mode = "on";
+		int step = ${T}_Builder.s_Step;
+		m.AddRow("Build mode (${BUILD_KEY}): " + mode + ".  Fly, can't be hurt, the mouse builds", "tool|mode");
+		m.AddRow("Grid: " + ${T}_Builder.GridText() + "   (off, 0.5, 1, 2 or 5 m)", "tool|grid");
+		m.AddRow("Mouse wheel turns by: " + step.ToString() + " degrees   (5, 15, 45 or 90)", "tool|step");
+		m.AddRow("Lean with the ground's slope: " + OnOff(${T}_Builder.s_Slope), "tool|slope");
+		m.AddRow("Natural variety, a random turn and size after each one (trees, rocks): " + OnOff(${T}_Builder.s_Vary), "tool|vary");
 		m.AddRow("Move what I look at (yours or part of the map)", "tool|pick");
 		m.AddRow("Copy what I look at (build more of it)", "tool|copy");
 		m.AddRow("Delete what I look at (yours or part of the map)", "tool|del");
@@ -1682,18 +2360,19 @@ ${BUILD_CATS.map((c) => `\t\tcats.AddItem(${es(c)}, null, 0);\n`).join('')}	}
 		m.AddRow("Undo the last change", "tool|undo");
 		m.AddRow("Stop building", "tool|stop");
 		m.AddRow("Save now", "tool|save");
-		m.Info("The ground's own shape (its height, rivers, roads) is part of the map file, so no mod can change it while DayZ runs. You can:\\n- build hills and cliffs from big rocks, sunk into the ground\\n- clear trees, rocks and buildings to open up an area\\n- move or copy any rock, tree or building you see\\n- place bunkers (search bunker in Bunkers & military)\\n\\nRemoved map objects are saved for your mod and stay gone after a restart.");
+		m.Info("Build mode (${BUILD_KEY}) is made for building: you fly, can't be hurt, and the mouse builds. Click places, right click puts it away, the wheel turns it, Home lines walls and fences up end to end. Pick a row and press Build it to change it.\\n\\nThe ground's own shape (its height, rivers, roads) is part of the map file, so no mod can change it while DayZ runs. You can:\\n- build hills and cliffs from big rocks, sunk into the ground\\n- clear trees, rocks and buildings to open up an area\\n- move or copy any rock, tree or building you see\\n- place bunkers (search bunker in Bunkers & military)\\n\\nRemoved map objects are saved for your mod and stay gone after a restart.");
 	}
 
 	static void Help(${T}_Menu m, string first)
 	{
-		m.Info(first + "\\n\\nBuild it shows a see-through copy that follows your aim. Close the menu and steer it:\\nLeft / Right arrow: turn\\nUp / Down arrow: raise or sink into the ground\\n[ and ]: tilt     ; and ': lean\\n- and =: smaller or bigger\\nHome: stop or start following your aim\\nEnd: straighten\\nInsert: place it (again for another copy)\\nDelete: stop\\n\\nEach one is saved for your mod.");
+		m.Info(first + "\\n\\nBuild it starts Build mode (${BUILD_KEY}): you fly, can't be hurt, and a copy follows your crosshair onto the ground, roofs and other things. Then:\\nClick: place it (again for more)\\nRight click: put it away\\nMouse wheel: turn it\\nArrows: turn, raise or sink it\\nCtrl + arrows: move it one step\\n[ ] tilt     ; ' lean     - = size\\nHome: follow the crosshair, line up with the last one (walls, fences) or hold still\\nPage Up / Down: the last things you placed\\nBackspace: undo     ${BUILD_KEY}: end Build mode\\n\\nEach one is saved for your mod.");
 	}
 
 	static void Run(${T}_Menu m, int button, string value, string box)
 	{
 		if (button == 1)
 		{
+			${T}_BuildMode.On();
 			Look("pick");
 			m.Close();
 			return;
@@ -1732,6 +2411,7 @@ ${BUILD_CATS.map((c) => `\t\tcats.AddItem(${es(c)}, null, 0);\n`).join('')}	}
 		vector dir = GetGame().GetCurrentCameraDirection();
 		vector angles = dir.VectorToAngles();
 		vector at = ${T}_Data.AimPos(60);
+		${T}_BuildMode.On();
 		${T}_Builder.Get().Start(value, at, Vector(angles[0], 0, 0), 1, -1, true, "-", "-");
 		m.Close();
 	}
@@ -1741,8 +2421,42 @@ ${BUILD_CATS.map((c) => `\t\tcats.AddItem(${es(c)}, null, 0);\n`).join('')}	}
 		PlayerBase player = PlayerBase.Cast(GetGame().GetPlayer());
 		if (tool == "pick")
 		{
+			${T}_BuildMode.On();
 			Look("pick");
 			m.Close();
+		}
+		else if (tool == "mode")
+		{
+			if (${T}_BuildMode.s_On)
+			{
+				${T}_BuildMode.Off(true);
+				m.Fill();
+				return;
+			}
+			${T}_BuildMode.On();
+			m.Close();
+		}
+		else if (tool == "grid")
+		{
+			${T}_Builder.NextGrid();
+			m.Fill();
+		}
+		else if (tool == "step")
+		{
+			${T}_Builder.NextStep();
+			m.Fill();
+		}
+		else if (tool == "slope")
+		{
+			${T}_Builder.s_Slope = !${T}_Builder.s_Slope;
+			${T}_Data.s_Status = "Lean with the ground's slope: " + OnOff(${T}_Builder.s_Slope) + ".";
+			m.Fill();
+		}
+		else if (tool == "vary")
+		{
+			${T}_Builder.s_Vary = !${T}_Builder.s_Vary;
+			${T}_Data.s_Status = "Natural variety: " + OnOff(${T}_Builder.s_Vary) + ".";
+			m.Fill();
 		}
 		else if (tool == "del")
 			Look("del");
@@ -1754,17 +2468,13 @@ ${BUILD_CATS.map((c) => `\t\tcats.AddItem(${es(c)}, null, 0);\n`).join('')}	}
 				m.Status("Aim at it with the crosshair first, then open the menu.");
 				return;
 			}
-			string copy = "";
-			string type = obj.GetType();
-			if (type != "" && GetGame().ConfigIsExisting("CfgVehicles " + type))
-				copy = type;
-			else if (${T}_World.ModelOk(obj.GetShapeName()))
-				copy = ${T}_World.Path(obj.GetShapeName());
+			string copy = CopyType(obj);
 			if (copy == "")
 			{
 				m.Status("DayZ doesn't let mods place this one (only objects with a class name, rocks and trees).");
 				return;
 			}
+			${T}_BuildMode.On();
 			${T}_Builder.Get().Start(copy, obj.GetPosition(), obj.GetOrientation(), obj.GetScale(), -1, true, "-", "-");
 			m.Close();
 		}
@@ -1790,10 +2500,17 @@ ${BUILD_CATS.map((c) => `\t\tcats.AddItem(${es(c)}, null, 0);\n`).join('')}	}
 	// pick up or delete what the crosshair was on
 	static void Look(string cmd)
 	{
-		Object obj = ${T}_Data.s_LookObj;
+		LookAt(cmd, ${T}_Data.s_LookObj);
+	}
+
+	static void LookAt(string cmd, Object obj)
+	{
 		if (!obj)
 		{
-			${T}_Data.s_Status = "Aim at it with the crosshair first, then open the menu.";
+			if (${T}_BuildMode.s_On)
+				${T}_Data.s_Status = "Aim at it with the crosshair first.";
+			else
+				${T}_Data.s_Status = "Aim at it with the crosshair first, then open the menu.";
 			return;
 		}
 		string key = obj.GetType();
@@ -1804,6 +2521,26 @@ ${BUILD_CATS.map((c) => `\t\tcats.AddItem(${es(c)}, null, 0);\n`).join('')}	}
 				key = ${T}_World.Path(obj.GetShapeName());
 		}
 		${T}_Data.Send("build", cmd + "|" + ${T}_Data.V(obj.GetPosition()) + "|" + key);
+	}
+
+	// what to build to get more of this: its class name, or its rock or tree model, or "" if mods can't place it
+	static string CopyType(Object obj)
+	{
+		if (!obj)
+			return "";
+		string type = obj.GetType();
+		if (type != "" && GetGame().ConfigIsExisting("CfgVehicles " + type))
+			return type;
+		if (${T}_World.ModelOk(obj.GetShapeName()))
+			return ${T}_World.Path(obj.GetShapeName());
+		return "";
+	}
+
+	static string OnOff(bool b)
+	{
+		if (b)
+			return "on";
+		return "off";
 	}
 }
 

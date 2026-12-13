@@ -200,7 +200,8 @@ td.rb { white-space: nowrap; }
 /* in-game Test menu card */
 .tm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 10px 0; }
 .tm-grid > div { background: var(--code); border-radius: 6px; padding: 8px 10px; }
-.tm-grid b { display: block; margin-bottom: 2px; }
+.tm-grid > div > b { display: block; margin-bottom: 2px; }
+.tm-grid small b { color: var(--ink); font-weight: 600; }
 .tm-grid small { color: var(--mute); line-height: 1.35; display: block; font-size: 14px; }
 .tm-ids textarea { min-height: 56px; height: 64px; }
 .tm-prev .tm-screen { position: relative; width: 100%; aspect-ratio: 16 / 9; container-type: inline-size; overflow: hidden; margin: 6px 0 12px;

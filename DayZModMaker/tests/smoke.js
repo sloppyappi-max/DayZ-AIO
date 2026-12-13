@@ -310,6 +310,19 @@ const dcfg = G.generate(dup, new Map()).pboFiles.find((f) => f.path === 'config.
 assert(dcfg.includes('weight = 900;') && !dcfg.includes('weight = 500;'), 'extra config wins over the fields');
 const D = ctx.DZTest;
 assert(D.rpcBase('A') !== D.rpcBase('B') && D.rpcBase('A') === D.rpcBase('A'), 'rpc ids per mod');
+// fly (F7) and Build mode (F6)
+assert(D.KEY === 'F8' && D.FLY_KEY === 'F7' && D.BUILD_KEY === 'F6', 'test keys: ' + [D.KEY, D.FLY_KEY, D.BUILD_KEY].join());
+{
+  const mg = tfile('MissionGameplay.c'), fly = tfile('Fly.c'), bld = tfile('Builder.c'), srv = tfile('Server.c');
+  assert(['KC_F6', 'KC_F7', 'KC_F8'].every((k) => mg.includes(k)) && mg.includes('MyServerFun_Test_BuildMode.Update(') && mg.includes('override void OnMissionFinish()'), 'F6/F7/F8 keys and Build mode in MissionGameplay.c');
+  assert(/class MyServerFun_Test_Fly extends HumanCommandScript/.test(fly) && fly.includes('override void OnDisconnect()') && fly.includes('override void OnReconnect()'), 'fly command lands you when you leave the game');
+  assert(fly.includes('modded class EmoteManager') && fly.includes('CanPlayEmoteClientCheck'), 'F6/F7/F8 do not start gestures');
+  assert(bld.includes('class MyServerFun_Test_BuildMode') && bld.includes('RaycastRVProxy') && bld.includes('ForceDisable(') && bld.includes('GetMouseState(MouseState.LEFT)'), 'Build mode: aim, blocked actions and the mouse');
+  assert(srv.includes('"buildon"') && srv.includes('"buildoff"') && srv.includes('"fly"') && srv.includes('Send(player, "buildmode", "off")'), 'server side of fly and Build mode');
+  assert(tr.test.pboFiles.some((f) => f.path === 'scripts/4_World/MyServerFun_Test/Fly.c'), 'Fly.c is packed');
+  const rd = (tr.files.find((f) => f.path.endsWith('README_TEST_MENU.txt')) || {}).data || '';
+  assert(rd.includes('profiles\\MyServerFun_Test\\changes.json') && rd.includes('Build mode: press F6') && rd.includes('Fly: press F7') && !/\$\{|undefined/.test(rd), 'README_TEST_MENU: save path, Build mode and fly');
+}
 
 // ---- found in a full error review: keep them from coming back
 // the Test menu's "Save to mod" message: the fields the game sends, the count the server waits for, and SetValue's parameters agree

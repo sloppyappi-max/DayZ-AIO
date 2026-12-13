@@ -9,6 +9,8 @@
   const es = (s) => '"' + String(s ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ') + '"';
   const cstr = (s) => '"' + String(s ?? '').replace(/"/g, '""').replace(/\r?\n/g, ' ') + '"';
   const KEY = 'F8';
+  const FLY_KEY = 'F7';
+  const BUILD_KEY = 'F6';
 
   function hash(s) {
     let h = 7;
@@ -70,7 +72,7 @@
         box('you', exact(10, 10, 420, 250)),
         box('log', exact(10, 270, 640, 170)),
         box('target', exact(10, 110, 440, 360), [['halign', 'right_ref']]),
-        box('build', exact(0, 30, 900, 130), [['halign', 'center_ref'], ['valign', 'bottom_ref']]),
+        box('build', exact(0, 30, 1180, 172), [['halign', 'center_ref'], ['valign', 'bottom_ref']]),
       ], 0);
   }
 
@@ -102,6 +104,9 @@ class ${T}_Data
 	static string s_Built = "";
 	static int s_BuiltVersion;
 	static string s_BuildHelp = "";
+	static bool s_Building;
+	static bool s_BuildModeOff;
+	static int s_KeyTime;
 
 	static void Receive(string kind, string text)
 	{
@@ -137,6 +142,10 @@ ${live ? '\t\t\tApplyFlags(text);\n' : ''}		}
 			s_Ghost = text;
 			s_GhostVersion++;
 		}
+		else if (kind == "buildmode")
+		{
+			s_BuildModeOff = text == "off";
+		}
 		else if (kind == "built")
 		{
 			s_Built = text;
@@ -171,6 +180,14 @@ ${live ? '\t\t\tApplyFlags(text);\n' : ''}		}
 			if (e)
 				e.SetObjectTexture(index.ToInt(), a[3]);
 		}
+	}
+
+	// a Test menu key is down or was just pressed. DayZ plays a gesture for each of F1 to F11, so those don't.
+	static bool TestKeyDown()
+	{
+		if (KeyState(KeyCode.KC_${BUILD_KEY}) || KeyState(KeyCode.KC_${FLY_KEY}) || KeyState(KeyCode.KC_${KEY}))
+			return true;
+		return GetGame().GetTime() - s_KeyTime < 600;
 	}
 
 	// positions and angles travel as whole centimetres (hundredths of a degree), so nothing is rounded away
@@ -315,6 +332,7 @@ class ${T}_Server
 	protected ref map<string, vector> m_Back;
 	protected ref array<Object> m_Spawned;
 	protected ref array<string> m_God;
+	protected ref array<string> m_BuildGod;
 	protected bool m_DateSaved;
 	protected int m_Year;
 	protected int m_Month;
@@ -334,6 +352,7 @@ ${ids.map((id) => `\t\tm_Allowed.Insert(${es(id)});\n`).join('')}		m_View = new 
 		m_Back = new map<string, vector>;
 		m_Spawned = new array<Object>;
 		m_God = new array<string>;
+		m_BuildGod = new array<string>;
 		GetGame().GetCallQueue(CALL_CATEGORY_GAMEPLAY).CallLater(Tick, 500, true);
 	}
 
@@ -365,6 +384,12 @@ ${ids.map((id) => `\t\tm_Allowed.Insert(${es(id)});\n`).join('')}		m_View = new 
 	void OnConnect(PlayerBase player, PlayerIdentity identity)
 	{
 		SendFlags(player);
+		// a new body: it can be hurt and isn't flying, whatever the last one was doing
+		if (identity)
+		{
+			m_God.RemoveItem(identity.GetPlainId());
+			m_BuildGod.RemoveItem(identity.GetPlainId());
+		}
 		if (player && Allowed(identity))
 		{
 			m_View.Set(identity.GetPlainId(), "hud");
@@ -561,6 +586,41 @@ ${cars.map((v, i) => `\t\t${i ? 'else if' : 'if'} (type == ${es(v.type)})\n\t\t{
 				Tell(p, "God mode on: you can't be hurt.");
 			else
 				Tell(p, "God mode off: you can be hurt again.");
+		}
+		else if (what == "buildon")
+		{
+			// Build mode: flying and god mode on; god mode goes back off at the end only if Build mode turned it on
+			if (m_God.Find(id) < 0)
+			{
+				m_God.Insert(id);
+				if (m_BuildGod.Find(id) < 0)
+					m_BuildGod.Insert(id);
+			}
+			p.SetAllowDamage(false);
+			if (!p.${T}_FlyWanted())
+				p.${T}_SetFly(true);
+			Tell(p, "Build mode on: you fly and can't be hurt. Pick something in ${KEY} > Build, ${BUILD_KEY} ends it.");
+		}
+		else if (what == "buildoff")
+		{
+			if (m_BuildGod.Find(id) >= 0)
+			{
+				m_BuildGod.RemoveItem(id);
+				m_God.RemoveItem(id);
+				p.SetAllowDamage(true);
+			}
+			if (p.${T}_FlyWanted())
+				p.${T}_SetFly(false);
+			Tell(p, "Build mode off: you're on the ground below you.");
+		}
+		else if (what == "fly")
+		{
+			bool fly = !p.${T}_FlyWanted();
+			p.${T}_SetFly(fly);
+			if (fly)
+				Tell(p, "Fly on: W A S D fly where you look (look up to climb), Shift is fast. ${FLY_KEY} again lands you.");
+			else
+				Tell(p, "Fly off: you're on the ground below you.");
 		}
 		else if (what == "bleed")
 		{
@@ -1035,7 +1095,11 @@ ${live.length ? `		if (a.Count() < 2)
 			Heal(player);
 			player.SetAllowDamage(true);
 			m_God.RemoveItem(id);
-			done += "You're healed and can be hurt again. ";
+			m_BuildGod.RemoveItem(id);
+			if (player.${T}_FlyWanted())
+				player.${T}_SetFly(false);
+			Send(player, "buildmode", "off");
+			done += "You're healed, can be hurt again, aren't flying and Build mode is off. ";
 		}
 ${live.length ? `		if (all || what == "flags")
 		{
@@ -1231,7 +1295,7 @@ ${live.length ? `		if (all || what == "flags")
 		}
 		int bleeding = p.GetBleedingSourceCount();
 		s += "Heat comfort " + heat + "    Wet " + wet + "    Bleeding " + bleeding.ToString() + "    Legs " + Legs(p) + "\\n";
-		s += "Sick: " + Agents(p) + "    God mode: " + OnOff(!p.GetAllowDamage()) + "\\n";
+		s += "Sick: " + Agents(p) + "    God mode: " + OnOff(!p.GetAllowDamage()) + "    Fly: " + OnOff(p.${T}_IsFlying()) + "\\n";
 		s += "In hands: " + Hands(p) + "\\n";
 		vector pos = p.GetPosition();
 		s += "Position " + N(pos[0]) + " / " + N(pos[2]) + "  height " + N(pos[1]);
@@ -1428,6 +1492,193 @@ ${live.length ? `		if (all || what == "flags")
   }
 
   // ---------------------------------------------------------------- 5_Mission: server hooks and "Run now"
+  // a sync juncture id per mod, 150-198: vanilla uses 0-26 and 200, DayZ Expansion 100
+  function flyJuncture(mod) { return 150 + (hash(mod) % 49); }
+
+  function flyC(T, mod) {
+    return `// ${T}: flying, switched on and off with ${FLY_KEY} or the Test menu (Player & world).
+// The server switches it with a sync juncture, so your game and the server start and stop flying on the same frame.
+// While flying, W A S D fly where you look (look up to climb, down to dive), Shift is fast, walking is slow.
+// Switching it off puts you on the roof, floor, ground or water right below you: no fall damage.
+class ${T}_Fly extends HumanCommandScript
+{
+	static const int JUNCTURE = ${flyJuncture(mod)};
+
+	protected PlayerBase m_Player;
+	protected HumanInputController m_Input;
+	protected int m_SpeedVar;
+	protected vector m_Start;
+
+	void ${T}_Fly(PlayerBase player)
+	{
+		m_Player = player;
+		m_Input = player.GetInputController();
+		m_SpeedVar = player.GetAnimInterface().BindVariableFloat("MovementSpeed");
+	}
+
+	override void PreAnimUpdate(float pDt)
+	{
+		m_Start = m_Player.PhysicsGetPositionWS();
+		// stand still in the air, facing where you look
+		PreAnim_SetFloat(m_SpeedVar, 0);
+		if (m_Input)
+			SetHeading(m_Input.GetHeadingAngle());
+	}
+
+	override void PrePhysUpdate(float pDt)
+	{
+		PrePhys_SetTranslation(vector.Zero);
+	}
+
+	override bool PostPhysUpdate(float pDt)
+	{
+		if (!m_Player.${T}_IsFlying())
+		{
+			PostPhys_SetPosition(LandingSpot(m_Player, m_Start));
+			return false;
+		}
+		vector pos = m_Start + FlyStep(pDt);
+		float lowest = GetGame().SurfaceY(pos[0], pos[2]) + 0.05;
+		if (pos[1] < lowest)
+			pos[1] = lowest;
+		PostPhys_SetPosition(pos);
+		return true;
+	}
+
+	// how far to fly this frame: where you look, 4 m/s walking, 15 running, 70 with Shift
+	vector FlyStep(float dt)
+	{
+		if (!m_Input)
+			return vector.Zero;
+		float speed;
+		vector dir;
+		m_Input.GetMovement(speed, dir);
+		if (speed <= 0)
+			return vector.Zero;
+		float mps = 15;
+		if (speed > 2.5)
+			mps = 70;
+		else if (speed < 1.5)
+			mps = 4;
+		float heading = m_Input.GetHeadingAngle();
+		float pitch = 0;
+		HumanCommandWeapons hcw = m_Player.GetCommandModifier_Weapons();
+		if (hcw)
+			pitch = hcw.GetBaseAimingAngleUD() * Math.DEG2RAD;
+		float ahead = dir[2] * Math.Cos(pitch);
+		float sideways = dir[0];
+		vector move = Vector(Math.Cos(heading) * sideways - Math.Sin(heading) * ahead, dir[2] * Math.Sin(pitch), Math.Sin(heading) * sideways + Math.Cos(heading) * ahead);
+		return move * (mps * dt);
+	}
+
+	// where you land: the first roof, floor or ground below, or the sea if that's higher
+	static vector LandingSpot(PlayerBase player, vector pos)
+	{
+		float groundY = GetGame().SurfaceY(pos[0], pos[2]);
+		if (GetGame().SurfaceIsSea(pos[0], pos[2]))
+			groundY = Math.Max(groundY, GetGame().SurfaceGetSeaLevel());
+		vector spot = Vector(pos[0], groundY, pos[2]);
+		vector hitPos;
+		vector hitDir;
+		int hitPart;
+		if (pos[1] > groundY + 0.1 && DayZPhysics.RaycastRV(pos + "0 0.5 0", spot, hitPos, hitDir, hitPart, null, null, player, false, false, ObjIntersectGeom))
+		{
+			if (hitPos[1] > spot[1])
+				spot = hitPos;
+		}
+		return spot;
+	}
+}
+
+modded class PlayerBase
+{
+	protected bool m_${T}_Fly;
+	protected bool m_${T}_FlyWanted;
+
+	bool ${T}_IsFlying()
+	{
+		return m_${T}_Fly;
+	}
+
+	// server: what flying was last switched to
+	bool ${T}_FlyWanted()
+	{
+		return m_${T}_FlyWanted;
+	}
+
+	// server only: flying on or off, on the same frame here and in the player's game
+	void ${T}_SetFly(bool on)
+	{
+		m_${T}_FlyWanted = on;
+		ScriptJunctureData ctx = new ScriptJunctureData;
+		ctx.Write(on);
+		SendSyncJuncture(${T}_Fly.JUNCTURE, ctx);
+	}
+
+	override void OnSyncJuncture(int pJunctureID, ParamsReadContext pCtx)
+	{
+		if (pJunctureID == ${T}_Fly.JUNCTURE)
+		{
+			bool on;
+			if (pCtx.Read(on))
+				m_${T}_Fly = on;
+			return;
+		}
+		super.OnSyncJuncture(pJunctureID, pCtx);
+	}
+
+	// leaving the game while flying: land first, so the server saves you on the ground, not in the air
+	override void OnDisconnect()
+	{
+		if (m_${T}_Fly || m_${T}_FlyWanted)
+		{
+			m_${T}_Fly = false;
+			m_${T}_FlyWanted = false;
+			SetPosition(${T}_Fly.LandingSpot(this, GetPosition()));
+		}
+		super.OnDisconnect();
+	}
+
+	// back in the same body before it logged out: land, so your game and the server agree again
+	override void OnReconnect()
+	{
+		super.OnReconnect();
+		if (m_${T}_FlyWanted)
+			${T}_SetFly(false);
+	}
+
+	// starts flying from walking, falling or swimming; other moves (ladders, vehicles, actions) finish first
+	override bool ModCommandHandlerInside(float pDt, int pCurrentCommandID, bool pCurrentCommandFinished)
+	{
+		if (super.ModCommandHandlerInside(pDt, pCurrentCommandID, pCurrentCommandFinished))
+			return true;
+		if (!m_${T}_Fly)
+			return false;
+		if (pCurrentCommandID == DayZPlayerConstants.COMMANDID_SCRIPT && ${T}_Fly.Cast(GetCommand_Script()))
+			return true;
+		if (pCurrentCommandID == DayZPlayerConstants.COMMANDID_MOVE || pCurrentCommandID == DayZPlayerConstants.COMMANDID_FALL || pCurrentCommandID == DayZPlayerConstants.COMMANDID_SWIM)
+		{
+			StartCommand_Script(new ${T}_Fly(this));
+			return true;
+		}
+		return false;
+	}
+}
+
+// DayZ plays a gesture for each of F1 to F11. None plays from a Test menu key, in Build mode, or while flying:
+// a gesture would stop flying and drop you.
+modded class EmoteManager
+{
+	override bool CanPlayEmoteClientCheck(int id)
+	{
+		if (id > 0 && (${T}_Data.TestKeyDown() || ${T}_Data.s_Building || (m_Player && m_Player.${T}_IsFlying())))
+			return false;
+		return super.CanPlayEmoteClientCheck(id);
+	}
+}
+`;
+  }
+
   function missionServerC(T, mod, info) {
     return `// ${T}: starts the Test menu's server side and fills in ${mod}'s "Run now" actions.
 modded class MissionServer
@@ -1492,10 +1743,25 @@ modded class MissionGameplay
 			m_${T}_Hello = true;
 			${T}_Data.Send("hello", "game");
 		}
-		if (KeyState(KeyCode.KC_F8))
+		if (KeyState(KeyCode.KC_${KEY}))
 		{
-			ClearKey(KeyCode.KC_F8);
+			ClearKey(KeyCode.KC_${KEY});
+			${T}_Data.s_KeyTime = GetGame().GetTime();
 			${T}_ToggleMenu();
+		}
+		if (KeyState(KeyCode.KC_${FLY_KEY}))
+		{
+			ClearKey(KeyCode.KC_${FLY_KEY});
+			${T}_Data.s_KeyTime = GetGame().GetTime();
+			if (!GetGame().GetUIManager().GetMenu())
+				${T}_Data.Send("me", "fly");
+		}
+		if (KeyState(KeyCode.KC_${BUILD_KEY}))
+		{
+			ClearKey(KeyCode.KC_${BUILD_KEY});
+			${T}_Data.s_KeyTime = GetGame().GetTime();
+			if (!GetGame().GetUIManager().GetMenu())
+				${T}_BuildMode.Toggle();
 		}
 		m_${T}_Timer += timeslice;
 		if (m_${T}_Timer >= 0.25)
@@ -1511,8 +1777,16 @@ modded class MissionGameplay
 			else
 				${T}_Data.SetView("off");
 		}
+		${T}_BuildMode.Update(timeslice, menuOpen);
 		${T}_Builder.Get().Update(timeslice, menuOpen);
 		m_${T}_Hud.Update(menuOpen);
+	}
+
+	// leaving the server: the mouse buttons Build mode turned off work again
+	override void OnMissionFinish()
+	{
+		${T}_BuildMode.Off(false);
+		super.OnMissionFinish();
 	}
 
 	void ${T}_ToggleMenu()
@@ -1988,6 +2262,7 @@ ${items.length ? items.map((c) => `\t\t\t\tAddModItem(${es(c)});\n`).join('') : 
 			{
 				AddRow("Heal fully (health, blood, shock, food, water, bleeding, sickness)", "me|heal");
 				AddRow("God mode on / off", "me|god");
+				AddRow("Fly on / off (or ${FLY_KEY}): fly where you look, Shift is fast", "me|fly");
 				AddRow("Stop bleeding", "me|bleed");
 				AddRow("Cure all sickness", "me|cure");
 				AddRow("Fill food and water", "me|feed");
@@ -2086,9 +2361,9 @@ ${runRows || `\t\t\t\tInfo("Nothing to run now: ${mod} has no timed features (ai
 			AddRow("Reset everything", "reset|all");
 			AddRow("Delete everything I spawned", "reset|spawns");
 			AddRow("Time and weather back to normal", "reset|world");
-			AddRow("Heal me and turn god mode off", "reset|me");
+			AddRow("Heal me, turn god mode and flying off", "reset|me");
 ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "reset|flags");\n` : ''}			AddRow("Clear the damage log", "clearlog");
-			Info("Reset everything, without a restart:\\n- deletes everything spawned from this menu\\n- time and weather back to normal\\n- heals you and turns god mode off\\n${info.live.length ? `- turns all of ${mod}'s features back on\\n` : ''}- clears the damage log\\n\\nChanges to items, textures and other config need a server restart.");
+			Info("Reset everything, without a restart:\\n- deletes everything spawned from this menu\\n- time and weather back to normal\\n- heals you, turns god mode off and lands you\\n${info.live.length ? `- turns all of ${mod}'s features back on\\n` : ''}- clears the damage log\\n\\nChanges to items, textures and other config need a server restart.");
 			return;
 		}
 		if (m_Tab == 4)
@@ -2500,13 +2775,12 @@ Both sides need both mods, even if ${mod} is normally server-only.
 In game press ${KEY}:
   Spawn          every item, weapon, vehicle, infected, animal and building in the game (from every map),
                  your mod's items first. In your hands, in your inventory, on the ground, or where you look.
-  Build          bunkers, buildings, walls, wrecks, rocks and trees. A see-through copy follows your aim:
-                 Left/Right arrow turn, Up/Down arrow raise or sink into the ground, [ ] tilt, ; ' lean,
-                 - = size, Home follow aim on/off, End straighten, Insert place, Delete stop.
+  Build          bunkers, buildings, walls, wrecks, rocks and trees, placed in Build mode (below).
                  Move, copy or delete what you look at (also parts of the map), clear an area, undo.
+                 Build mode & tools: Build mode on / off, grid, mouse wheel step, slope, natural variety.
   Edit item      what you hold or look at: colours and textures per part (live), condition (live),
                  and config values like weight, size and capacity for your mod.
-  Player & world heal, god mode, hunger, blood, legs, time of day, weather, teleport,
+  Player & world heal, god mode, fly, hunger, blood, legs, time of day, weather, teleport,
                  repair / damage / delete what you look at, clear an area.
   Your mod       switch ${mod}'s features on and off while the server runs${info.run.length ? ', run timed features now' : ''}.
   Reset          deletes everything you spawned, time and weather back to normal, heals you,
@@ -2515,8 +2789,28 @@ In game press ${KEY}:
   Damage log     every hit you deal or take: body part, weapon, ammo, damage, distance.
 The stats overlay (top left, top right) and the last hits stay on screen while the menu is closed.
 
+Fly: press ${FLY_KEY} (or ${KEY} > Player & world > Fly on / off). W A S D fly where you look: look up to climb,
+  down to dive. Shift is fast (70 m/s), walking slow. Press ${FLY_KEY} again to land on whatever is right below you.
+
+Build mode: press ${BUILD_KEY} (or ${KEY} > Build > Build mode & tools). Picking something to build starts it too.
+  You fly and can't be hurt. Shooting, punching and raising your hands are off, so the mouse builds.
+  Pick what to build in ${KEY} > Build: a see-through copy follows your aim (up to 300 m away) and sits
+  on the ground, a floor or a roof.
+  While placing:  click places it (click again for more), right click or Delete puts it away,
+                  the wheel turns it (Shift + wheel: 1 degree), middle click swaps to what you look at.
+                  Left/Right arrow turn, Up/Down arrow raise or sink into the ground, Ctrl + arrows move
+                  one step, [ ] tilt, ; ' lean, - = size, End straighten, Shift slower, Insert places too.
+                  Home: follow your aim / line up (right next to the last one: walls, fences) / hold still.
+  Nothing picked: click or Insert moves what you look at, right or middle click builds more of it,
+                  Delete deletes it.
+  Any time:       Page Up / Page Down build the last things you placed again, Backspace undoes.
+  Settings (${KEY} > Build > Build mode & tools): grid 0.5, 1, 2 or 5 m; wheel step 5, 15, 45 or 90 degrees;
+  lean with the ground's slope; natural variety (a random turn and size after each one, for trees and rocks).
+  Press ${BUILD_KEY} again to stop: you land on whatever is right below you.
+  ${BUILD_KEY}, ${FLY_KEY} and ${KEY} are DayZ's gesture keys too: while this mod runs they don't start gestures.
+
 Saving: everything you build, move, remove or change for your mod is saved on the server in
-  profiles\${T}\changes.json. DayZ Mod Maker adds it to your project (Test in DayZ page, and by itself
+  profiles\\${T}\\changes.json. DayZ Mod Maker adds it to your project (Test in DayZ page, and by itself
   before the next build). Until then the server builds it again at every start.
 
 The ground itself (its height, rivers, roads) is part of the map file: no mod can change it while DayZ runs.
@@ -2542,10 +2836,11 @@ Config changes (item stats, textures, recipes) still need a server restart.
       { path: `scripts/4_World/${T}/Data.c`, data: dataC(T, mod, rpc, inf.live.length > 0) },
       { path: `scripts/4_World/${T}/Server.c`, data: serverC(T, mod, inf) },
       { path: `scripts/4_World/${T}/Build.c`, data: B.buildC(T, mod, inf) },
+      { path: `scripts/4_World/${T}/Fly.c`, data: flyC(T, mod) },
       { path: `scripts/5_Mission/${T}/MissionServer.c`, data: missionServerC(T, mod, inf) },
       { path: `scripts/5_Mission/${T}/MissionGameplay.c`, data: gameplayC(T) },
       { path: `scripts/5_Mission/${T}/Menu.c`, data: menuC(T, mod, inf) },
-      { path: `scripts/5_Mission/${T}/Builder.c`, data: B.builderC(T, mod, inf, KEY) },
+      { path: `scripts/5_Mission/${T}/Builder.c`, data: B.builderC(T, mod, inf, KEY, FLY_KEY, BUILD_KEY) },
       { path: `gui/${T}_menu.layout`, data: menuLayout(T, `Test menu: ${inf.name || mod}    (${KEY} opens and closes)`) },
       { path: `gui/${T}_hud.layout`, data: hudLayout(T) },
     ];
@@ -2558,5 +2853,5 @@ Config changes (item stats, textures, recipes) still need a server restart.
     return { name: T, rpc, pboFiles, files, key: KEY, allowed: inf.ownerIds };
   }
 
-  root.DZTest = { build, rpcBase, testName, menuLayout, hudLayout, TABS, ORDER, KEY };
+  root.DZTest = { build, rpcBase, testName, menuLayout, hudLayout, TABS, ORDER, KEY, FLY_KEY, BUILD_KEY, flyJuncture };
 })(typeof window !== 'undefined' ? window : globalThis);
