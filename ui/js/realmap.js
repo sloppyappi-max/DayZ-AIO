@@ -35,6 +35,8 @@
   let st = null;          // what the desktop app says: folders, tools, scan, maps, busy
   let results = [];       // search results
   let job = null;         // { job, fraction, text } while something runs
+  let jobEnd = null;      // { job, bad, text, fraction, step } after a job failed or was stopped, until closed (or the next job)
+  let jobEndTimer = 0;
   let opened = null;      // the map shown below (realmap.open result)
   let peek = null;        // { lat, lon, size, image, lowest, highest, sea }
   let peekImg = null;
@@ -535,10 +537,22 @@
   }
   function busy() { return !!(job || (st && st.busy)); }
 
+  const JOB_WHAT = { build: 'Making the map', pack: 'Packing the map', scan: 'Measuring DayZ\'s buildings', navmesh: 'Making the navigation mesh' };
+  function jobEndHtml() {
+    const e = jobEnd, pct = Math.round((e.fraction || 0) * 100);
+    const what = JOB_WHAT[e.job] || 'The job';
+    const head = e.bad ? `${what} failed` : `${what}: stopped`;
+    const full = `${head} at ${pct}%${e.step ? ` (${e.step})` : ''}: ${e.text}`;
+    return `<div class="tj-row"><b class="tj-head">${esc(head)}</b><span class="tj-pct">at ${pct}%</span><span style="flex:1"></span>
+      ${e.bad ? '<button class="small" data-tj="copy" data-tip="Copies the error, with how far it got, so you can paste it into a message.">Copy</button>' : ''}
+      <button class="small" data-tj="close" aria-label="Close" data-tip="Hides this message.">✕</button></div>
+      <div class="tj-msg" id="rmJobText" title="${esc(full)}">${esc(e.text)}</div>
+      <div class="bar" role="progressbar" aria-label="${esc(head)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>`;
+  }
   function jobHtml() {
-    if (!job) return '';
+    if (!job) return jobEnd ? jobEndHtml() : '';
     const pct = Math.round((job.fraction || 0) * 100);
-    const what = { build: 'Making the map', pack: 'Packing the map', scan: 'Measuring DayZ\'s buildings', navmesh: 'Making the navigation mesh' }[job.job] || 'Working';
+    const what = JOB_WHAT[job.job] || 'Working';
     // shown in the top bar, so it stays in view while the page scrolls (and on other pages)
     return `<div class="tj-row"><b>${what}</b><span class="tj-pct" id="rmJobPct">${pct}%</span><span class="tj-text" id="rmJobText" title="${esc(job.text || '')}">${esc(job.text || '')}</span>
       <button class="small" data-tj="cancel" data-tip="Stops what's running. Anything it had finished is kept.">Stop</button></div>
@@ -1173,11 +1187,23 @@
   function paintJob() {
     const el = document.getElementById('topJob');
     if (!el) return;
-    el.hidden = !job;
+    el.hidden = !job && !jobEnd;
+    el.classList.toggle('bad', !job && !!jobEnd && jobEnd.bad);
+    el.classList.toggle('stopped', !job && !!jobEnd && !jobEnd.bad);
+    el.setAttribute('role', !job && jobEnd && jobEnd.bad ? 'alert' : 'status');
     el.innerHTML = jobHtml();
     if (!el.dataset.bound) {
       el.dataset.bound = '1';
-      el.addEventListener('click', (e) => { if (e.target.closest('[data-tj="cancel"]')) ACT.cancel(); });
+      el.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-tj]');
+        if (!b) return;
+        if (b.dataset.tj === 'cancel') ACT.cancel();
+        if (b.dataset.tj === 'close') { jobEnd = null; paintJob(); }
+        if (b.dataset.tj === 'copy' && jobEnd) {
+          const t = document.getElementById('rmJobText');
+          try { await navigator.clipboard.writeText(t ? t.title : jobEnd.text); ctx.toast('Copied the error'); } catch (err) { ctx.toast('Copy was blocked: hover over the message to read all of it'); }
+        }
+      });
     }
   }
   function paintRest() {
@@ -1226,8 +1252,16 @@
     if (running) return null;
     running = true;
     job = { job: kind, fraction: 0, text: 'Starting…' };
+    jobEnd = null; clearTimeout(jobEndTimer);
     paintAll();
-    try { return await fn(); } catch (e) { say(e.message, /^Stopp/.test(e.message) ? 'w' : 'e'); return null; } finally { running = false; job = null; await refresh(); }
+    try { return await fn(); } catch (e) {
+      const stopped = /^Stopp/.test(e.message);
+      say(e.message, stopped ? 'w' : 'e');
+      // the top bar keeps showing what went wrong (an error until it's closed, a stop for a few seconds)
+      jobEnd = { job: kind, bad: !stopped, text: e.message || 'Something went wrong.', fraction: job ? job.fraction : 0, step: job && job.text !== 'Starting…' ? job.text : '' };
+      if (stopped) jobEndTimer = setTimeout(() => { if (jobEnd && !jobEnd.bad) { jobEnd = null; paintJob(); } }, 8000);
+      return null;
+    } finally { running = false; job = null; await refresh(); }
   }
   function options() {
     return {

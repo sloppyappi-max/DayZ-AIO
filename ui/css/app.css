@@ -265,6 +265,14 @@ td.rb { white-space: nowrap; }
 .tj-pct { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
 .tj-text { flex: 1; min-width: 0; color: var(--mute); font-size: 13px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .top-job .bar { margin: 0; }
+.top-job.bad { border-color: var(--bad); }
+.top-job.bad .tj-head, .top-job.bad .tj-pct { color: var(--bad); }
+.top-job.bad .bar i { background: var(--bad); }
+.top-job.stopped { border-color: var(--warn); }
+.top-job.stopped .tj-head, .top-job.stopped .tj-pct { color: var(--warn); }
+.top-job.stopped .bar i { background: var(--warn); }
+.tj-head { white-space: nowrap; }
+.tj-msg { color: var(--ink); font-size: 13px; line-height: 1.3; margin: -2px 0 6px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .rm-job, #rmResult .card, #rmSteps .card, #rmMaps .card { max-width: 1400px; }
 .rm-job { border-color: var(--accent); }
 .bar { height: 10px; background: var(--code); border-radius: 5px; overflow: hidden; margin-top: 10px; }
