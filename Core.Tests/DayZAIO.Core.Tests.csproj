@@ -15,7 +15,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
-    <ProjectReference Include="..\Core\DayZModMaker.Core.csproj" />
+    <ProjectReference Include="..\Core\DayZAIO.Core.csproj" />
   </ItemGroup>
 
 </Project>

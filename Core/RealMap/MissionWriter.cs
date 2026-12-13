@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
 
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>
 /// Makes the server mission for a generated map from the server's own Chernarus mission: the loot, item and event

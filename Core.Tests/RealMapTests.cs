@@ -2,10 +2,10 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
-using DayZModMaker.Core;
-using DayZModMaker.Core.RealMap;
+using DayZAIO.Core;
+using DayZAIO.Core.RealMap;
 
-namespace DayZModMaker.Core.Tests;
+namespace DayZAIO.Core.Tests;
 
 /// <summary>
 /// The real-world map maker on made-up data: a small hilly square with a village, a road, a track, woods and a lake.

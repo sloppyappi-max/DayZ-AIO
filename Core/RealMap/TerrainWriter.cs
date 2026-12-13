@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>
 /// Writes a generated map as the source of a DayZ terrain mod: the folder that goes on the P: drive (config.cpp, the
@@ -283,7 +283,7 @@ public static class TerrainWriter
         File.WriteAllText(Path.Combine(src, "navmesh", "README.txt"),
             $"Put {low}.nm here (made with DayZDiag: see the map maker's \"Navigation mesh\" steps), then pack the map again.\r\n", new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(src, MapPacker.Marker),
-            $"Made by DayZ Mod Maker's real-world map maker: {o.Title} ({o.Lat.ToString("0.#####", CultureInfo.InvariantCulture)}, {o.Lon.ToString("0.#####", CultureInfo.InvariantCulture)}), {L.Size} m.\r\n", new UTF8Encoding(false));
+            $"Made by DayZ AIO's real-world map maker: {o.Title} ({o.Lat.ToString("0.#####", CultureInfo.InvariantCulture)}, {o.Lon.ToString("0.#####", CultureInfo.InvariantCulture)}), {L.Size} m.\r\n", new UTF8Encoding(false));
 
         progress?.Report(new Progress("write", 0.9, "Preview"));
         var preview = Path.Combine(workDir, "preview.png");
@@ -440,7 +440,7 @@ public static class TerrainWriter
         double sy = w.H(spawn.X, spawn.Z);
         var sb = new StringBuilder();
         void Line(string s = "") => sb.Append(s).Append("\r\n");
-        Line($"// {Q(title)}: a real-world DayZ map made with DayZ Mod Maker from OpenStreetMap (© OpenStreetMap contributors, ODbL)");
+        Line($"// {Q(title)}: a real-world DayZ map made with DayZ AIO from OpenStreetMap (© OpenStreetMap contributors, ODbL)");
         Line($"// and AWS Terrain Tiles heights. Centre: {o.Lat.ToString("0.#####", CultureInfo.InvariantCulture)}, {o.Lon.ToString("0.#####", CultureInfo.InvariantCulture)}; {L.Size} m across.");
         Line("class CfgPatches");
         Line("{");

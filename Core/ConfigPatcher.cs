@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace DayZModMaker.Core;
+namespace DayZAIO.Core;
 
 /// <summary>Small, careful edits to the server's own files. Callers make a backup first.</summary>
 public static class ConfigPatcher

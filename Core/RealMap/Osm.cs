@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 public sealed class OsmLine
 {

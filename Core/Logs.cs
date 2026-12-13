@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace DayZModMaker.Core;
+namespace DayZAIO.Core;
 
 /// <summary>Finds and reads DayZ's newest log files, and picks out the lines that point at problems.</summary>
 public static class Logs
@@ -49,7 +49,7 @@ public static class Logs
         ("kicked off by BattlEye: Client not responding",
             "BattlEye kicked you because it got no answer from your game: DayZ was started without BattlEye, or something (an antivirus or firewall) blocks BattlEye. Close DayZ completely, then click Play in this app."),
         ("Can't compile",
-            "A script didn't compile, so DayZ stopped. The file and line are in the lines above: send them to whoever made the mod (or rebuild with the newest DayZ Mod Maker)."),
+            "A script didn't compile, so DayZ stopped. The file and line are in the lines above: send them to whoever made the mod (or rebuild with the newest DayZ AIO)."),
     };
 
     /// <summary>Plain explanations of known problems found in a log (each at most once).</summary>

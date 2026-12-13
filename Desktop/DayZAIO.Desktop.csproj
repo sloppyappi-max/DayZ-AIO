@@ -7,14 +7,14 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>DayZModMaker</AssemblyName>
-    <RootNamespace>DayZModMaker.Desktop</RootNamespace>
-    <Product>DayZ Mod Maker</Product>
-    <Version>2.7.1</Version>
+    <AssemblyName>DayZAIO</AssemblyName>
+    <RootNamespace>DayZAIO.Desktop</RootNamespace>
+    <Product>DayZ AIO</Product>
+    <Version>2.8.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- Allows compiling on Linux/macOS build machines; the app itself runs on Windows. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <!-- One DayZModMaker.exe: debug info embedded, no reference docs next to it. -->
+    <!-- One DayZAIO.exe: debug info embedded, no reference docs next to it. -->
     <DebugType>embedded</DebugType>
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
     <PublishDocumentationFile>false</PublishDocumentationFile>
@@ -22,7 +22,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
-    <ProjectReference Include="..\Core\DayZModMaker.Core.csproj" />
+    <ProjectReference Include="..\Core\DayZAIO.Core.csproj" />
     <!-- The editor UI is built into the .exe and unpacked to %LocalAppData% on start. -->
     <EmbeddedResource Include="..\ui\**\*" LogicalName="ui/%(RecursiveDir)%(Filename)%(Extension)" />
     <Resource Include="app.ico" />

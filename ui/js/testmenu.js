@@ -78,7 +78,7 @@
 
   // ---------------------------------------------------------------- 4_World: shared data, RPC, hit hooks
   function dataC(T, mod, rpc, live) {
-    return `// ${T}: the in-game Test menu for ${mod}, made with DayZ Mod Maker.
+    return `// ${T}: the in-game Test menu for ${mod}, made with DayZ AIO.
 // ONLY for your own test server. Never put @${T} on a public server.
 
 const int ${T}_RPC_CMD = ${rpc};
@@ -2717,7 +2717,7 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 
   // ---------------------------------------------------------------- config.cpp, mod.cpp, readme
   function configCpp(T, mod, name) {
-    return `// ${T} - the in-game Test menu for ${mod}, made with DayZ Mod Maker.
+    return `// ${T} - the in-game Test menu for ${mod}, made with DayZ AIO.
 // ONLY for your own test server. Never put @${T} on a public server.
 class CfgPatches
 {
@@ -2736,8 +2736,8 @@ class CfgMods
 	{
 		dir = ${cstr(T)};
 		name = ${cstr(name + ' - Test menu')};
-		credits = "DayZ Mod Maker";
-		author = "DayZ Mod Maker";
+		credits = "DayZ AIO";
+		author = "DayZ AIO";
 		authorID = "0";
 		version = "1.0";
 		extra = 0;
@@ -2767,7 +2767,7 @@ ${'='.repeat(T.length + 30)}
 
 ONLY FOR YOUR OWN TEST SERVER. Never put @${T} on a public server and never upload it to the Workshop.
 
-DayZ Mod Maker adds it by itself when you use Quick test (Test page). To add it by hand:
+DayZ AIO adds it by itself when you use Quick test (Test page). To add it by hand:
   server:  -mod=@${mod};@${T}
   game:    -mod=@${mod};@${T}
 Both sides need both mods, even if ${mod} is normally server-only.
@@ -2810,7 +2810,7 @@ Build mode: press ${BUILD_KEY} (or ${KEY} > Build > Build mode & tools). Picking
   ${BUILD_KEY}, ${FLY_KEY} and ${KEY} are DayZ's gesture keys too: while this mod runs they don't start gestures.
 
 Saving: everything you build, move, remove or change for your mod is saved on the server in
-  profiles\\${T}\\changes.json. DayZ Mod Maker adds it to your project (Test in DayZ page, and by itself
+  profiles\\${T}\\changes.json. DayZ AIO adds it to your project (Test in DayZ page, and by itself
   before the next build). Until then the server builds it again at every start.
 
 The ground itself (its height, rivers, roads) is part of the map file: no mod can change it while DayZ runs.
@@ -2846,7 +2846,7 @@ Config changes (item stats, textures, recipes) still need a server restart.
     ];
     const files = [
       { path: `@${T}/mod.cpp`, data: [`name = ${cstr((inf.name || mod) + ' - Test menu')};`, 'picture = "";', 'logo = "";', 'logoSmall = "";', 'logoOver = "";',
-        `tooltip = ${cstr('Test menu for ' + mod + ' (' + KEY + '). Only for your own test server.')};`, 'overview = "";', 'action = "";', 'author = "DayZ Mod Maker";', 'version = "1.0";'].join('\n') + '\n' },
+        `tooltip = ${cstr('Test menu for ' + mod + ' (' + KEY + '). Only for your own test server.')};`, 'overview = "";', 'action = "";', 'author = "DayZ AIO";', 'version = "1.0";'].join('\n') + '\n' },
       { path: `@${T}/README_TEST_MENU.txt`, data: readme(T, mod, inf) },
     ];
     for (const f of pboFiles) files.push({ path: `source/${T}/${f.path}`, data: f.data });

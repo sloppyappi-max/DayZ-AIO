@@ -1,4 +1,4 @@
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>A DayZ model the map maker can place, with its size in metres and the height of its centre above the ground.</summary>
 public sealed record ModelInfo(string Path, double SizeX, double SizeZ, double Height, double CenterY, string Kind, bool Measured = true)

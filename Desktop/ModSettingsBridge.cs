@@ -1,8 +1,8 @@
 using System.IO;
 using System.Text.Json;
-using DayZModMaker.Core;
+using DayZAIO.Core;
 
-namespace DayZModMaker.Desktop;
+namespace DayZAIO.Desktop;
 
 /// <summary>
 /// modsettings.*: the settings files of the server's mods (profiles\…, and the mission's mod folders and

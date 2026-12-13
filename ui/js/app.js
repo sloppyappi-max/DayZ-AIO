@@ -1,4 +1,4 @@
-// DayZ Mod Maker UI
+// DayZ AIO UI
 (function () {
   'use strict';
   const C = window.DZCatalog, G = window.DZGen, K = window.DZPack;
@@ -19,7 +19,7 @@
   const testArgs = (r) => ({ client: !!(r && r.client), test: !!(r && r.test) });
 
   // ------------------------------------------------------------ desktop bridge
-  // Inside DayZModMaker.exe the page talks to Windows through WebView2 messages.
+  // Inside DayZAIO.exe the page talks to Windows through WebView2 messages.
   const WV = window.chrome && window.chrome.webview;
   const DESKTOP = !!WV;
   const pending = new Map();
@@ -61,7 +61,7 @@
   function updateTitle() {
     const name = doc.path ? fileName(doc.path).replace(/\.dzmod(\.json)?$|\.json$/i, '') : (P.meta.name || 'Untitled') + ' (not saved)';
     if (DESKTOP) call('app.state', { title: name, dirty: doc.dirty }).catch(() => {});
-    else document.title = (doc.dirty ? '● ' : '') + name + ' – DayZ Mod Maker';
+    else document.title = (doc.dirty ? '● ' : '') + name + ' – DayZ AIO';
   }
   let paths = null;   // DayZ / server / tools folders (desktop)
   let built = null;   // last build written to disk (desktop): { dir, mod, client, at }
@@ -150,7 +150,7 @@
   function projectJson() {
     const a = {};
     for (const x of P.assets) if (assets.has(x.path)) a[x.path] = toB64(assets.get(x.path));
-    return JSON.stringify({ app: 'DayZ Mod Maker', project: P, assetData: a }, null, 1);
+    return JSON.stringify({ app: 'DayZ AIO', project: P, assetData: a }, null, 1);
   }
   function openProject(text, path) {
     const j = JSON.parse(text);
@@ -400,7 +400,7 @@
       <div class="grid two">${fld('Extra required addons', 'meta.extraAddons', P.meta.extraAddons, { ph: 'e.g. DZ_Vehicles_Wheeled, CF', hint: 'Other mods or vanilla addons yours depends on, comma separated.' })}</div>
     </div>
     ${DESKTOP ? `<div class="card"><h3>Recent projects</h3><div id="recent" class="list" style="position:static;max-height:none"></div>
-      ${associated ? '' : '<div class="row" style="margin-top:12px"><button class="small" data-act="associate">Open .dzmod files with DayZ Mod Maker</button><small class="hint">Then double-click a project file to open it here.</small></div>'}</div>` : ''}`;
+      ${associated ? '' : '<div class="row" style="margin-top:12px"><button class="small" data-act="associate">Open .dzmod files with DayZ AIO</button><small class="hint">Then double-click a project file to open it here.</small></div>'}</div>` : ''}`;
 
   function baseSelect(it, i) {
     const groups = {};
@@ -826,7 +826,7 @@
         ${defs.length ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th>Setting group</th><th>What admins can change</th><th>In chat</th></tr></thead><tbody>
           ${groups.map((g) => `<tr><td><b>${esc(g.name)}</b></td><td>${esc(g.list.join(', '))}</td><td style="white-space:nowrap"><code>/get ${esc(g.prefix)}</code></td></tr>`).join('')}
         </tbody></table></div>
-        <p class="hint" style="margin-top:6px">${defs.length} settings from your features. Their values in DayZ Mod Maker are the defaults.</p>`
+        <p class="hint" style="margin-top:6px">${defs.length} settings from your features. Their values in DayZ AIO are the defaults.</p>`
         : '<div class="msg w">None of your features has settings yet. Turn some on on the Gameplay page (welcome message, server messages, airdrops, safe zones, fixed time...).</div>'}
         <div class="tm-ids">${fld('Who can change them: Steam64 IDs, one per line', 'settings.ids', st.ids || '', { area: true, mono: true, hint: `Admins from the commands list above can too${ids.length ? ` (${ids.length} in all)` : ''}. More can be added on the server, one per line in <code>profiles\\${esc(r.mod)}\\admins.txt</code>.` })}</div>
         ${mine ? `<div class="row">${mine}</div>` : ''}
@@ -836,7 +836,7 @@
           <tr><td><code>/get</code></td><td>The groups of settings.</td></tr>
           <tr><td><code>/get ${esc((groups[0] || { prefix: 'welcome' }).prefix)}</code></td><td>Every setting in a group, with its value.</td></tr>
           <tr><td><code>/set ${esc((defs[0] || { key: 'welcome.seconds' }).key)} ${esc(defs[0] ? (defs[0].kind === 'bool' ? 'off' : defs[0].def) : '20')}</code></td><td>Changes one. Numbers outside the allowed range are moved into it.</td></tr>
-          <tr><td><code>/set name default</code></td><td>Back to the value from DayZ Mod Maker.</td></tr>
+          <tr><td><code>/set name default</code></td><td>Back to the value from DayZ AIO.</td></tr>
         </tbody></table></div></details>
         ${menu && r.pboFiles.some((f) => f.path === `gui/${r.mod}_settings.layout`) ? `<details class="tm-prev"><summary>What the window looks like in game</summary>${settingsPreview(r, defs, groups)}</details>` : ''}
         <ul class="hint" style="margin:10px 0 0;padding-left:20px">
@@ -856,7 +856,7 @@
     const allowed = pick.kind === 'bool' ? 'on or off' : pick.kind === 'int' || pick.kind === 'float' ? `a number from ${pick.min} to ${pick.max}` : pick.kind === 'choice' ? 'one of: ' + String(pick.options).split('|').join(', ') : 'any text';
     const sample = {
       groups: groups.map((x) => x.name), list: rows.map((d) => `${d.name}:  ${show(d)}`), sel: { groups: groups.indexOf(g), list: Math.min(1, rows.length - 1) },
-      info: `${pick.group}: ${pick.name}\n\n${pick.help}\n\nNow: ${show(pick)}\nFrom DayZ Mod Maker: ${show(pick)}\nAllowed: ${allowed}\n\nIn chat: /set ${pick.key} ...`,
+      info: `${pick.group}: ${pick.name}\n\n${pick.help}\n\nNow: ${show(pick)}\nFrom DayZ AIO: ${show(pick)}\nAllowed: ${allowed}\n\nIn chat: /set ${pick.key} ...`,
       value: pick.kind === 'bool' ? show(pick) : pick.def, status: `${pick.group}, ${pick.name}: ${show(pick)}`,
       hide: pick.kind === 'bool' ? [] : ['togglebtn'],
     };
@@ -1211,7 +1211,7 @@
   // the real-world map maker: its own page script (js/realmap.js), not part of the mod project
   const rmCtx = {
     DESKTOP,
-    call: (cmd, args) => (DESKTOP ? call(cmd, args) : Promise.reject(new Error('This needs the Windows app (DayZModMaker.exe).'))),
+    call: (cmd, args) => (DESKTOP ? call(cmd, args) : Promise.reject(new Error('This needs the Windows app (DayZAIO.exe).'))),
     notify: (t, k) => notify(t, k), toast: (t) => toast(t), ask: (t) => ask(t),
   };
   // the settings of the server's mods: its own page script (js/modsettings.js)
@@ -1313,7 +1313,7 @@
   R.modded = () => {
     const md = P.modded, r = gen();
     const h = head('Modded server', 'Run a DayZ server with Workshop mods (Community Framework, admin tools, traders, vehicles, maps…) together with your own mod. Pick the map and the mods; ' +
-      (DESKTOP ? 'DayZ Mod Maker puts them in your server folder with their keys and writes a start_server.bat.' : 'your build gets a start_server.bat and step-by-step instructions.'));
+      (DESKTOP ? 'DayZ AIO puts them in your server folder with their keys and writes a start_server.bat.' : 'your build gets a start_server.bat and step-by-step instructions.'));
     const on = `<div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start">${chk('modded.enabled', md.enabled, 'Make a modded server', 'Adds <code>server/start_server.bat</code> to your build' + (DESKTOP ? ' and loads these mods in Quick test.' : '.'), true)}
       <button class="small ghost" data-act="loot-files">${ui.lootFiles ? 'Hide' : 'Show'} your mod's files</button></div></div>`;
     if (!md.enabled) {
@@ -1333,7 +1333,7 @@
         <td class="rb">
           <button class="small ghost" data-act="mod-up" data-v="${i}" ${i ? '' : 'disabled'} aria-label="Load earlier" title="Load earlier">↑</button><button class="small ghost" data-act="mod-down" data-v="${i}" ${i < n - 1 ? '' : 'disabled'} aria-label="Load later" title="Load later">↓</button>
           <button class="small ghost" data-act="mod-link" data-v="${esc(String(m.id).trim())}" ${/^\d+$/.test(String(m.id).trim()) ? '' : 'disabled'} title="Open its Workshop page" aria-label="Open its Workshop page">↗</button><button class="small danger" data-act="mod-del" data-v="${i}" aria-label="Remove">✕</button></td></tr>`).join('');
-    const own = `<tr class="own"><td class="num">${n + 1}</td><td><b>@${esc(r.mod)}</b> <small class="hint">your mod</small></td><td><small class="hint">built by DayZ Mod Maker</small></td>
+    const own = `<tr class="own"><td class="num">${n + 1}</td><td><b>@${esc(r.mod)}</b> <small class="hint">your mod</small></td><td><small class="hint">built by DayZ AIO</small></td>
         <td class="c">${r.client ? '✓' : '<small class="hint">no</small>'}</td><td class="c">✓</td><td></td></tr>`;
     const ws = DESKTOP ? `<div class="card wide"><h3>Workshop mods on this PC</h3>
         <p class="hint">Mods you've subscribed to in Steam. Subscribe on the Steam Workshop first, let Steam download them, then add them here.</p>
@@ -1392,7 +1392,7 @@
 
   R.assets = () => head('Files & textures', 'Add your textures (.paa), materials (.rvmat), models (.p3d), sounds (.ogg) or any other file. They are packed into the mod\'s PBO.') +
     `<div class="card"><label class="drop" id="drop"><input type="file" id="assetInput" multiple hidden><b>Drop files here</b> or click to choose.<br><small class="hint">Textures must be .paa. Name colour textures ending in <code>_co.paa</code>.</small></label>
-    ${DESKTOP ? `<div class="row" style="margin-top:12px"><button data-act="convert">Convert PNG / TGA / JPG to .paa…</button><small class="hint">Uses ImageToPAA from DayZ Tools. Image sizes must be powers of two: 512×512, 1024×1024, 2048×2048…</small></div>` : '<p class="hint" style="margin-top:10px">Convert .png/.tga with DayZ Tools → ImageToPAA, or use the DayZ Mod Maker desktop app, which converts for you.</p>'}</div>
+    ${DESKTOP ? `<div class="row" style="margin-top:12px"><button data-act="convert">Convert PNG / TGA / JPG to .paa…</button><small class="hint">Uses ImageToPAA from DayZ Tools. Image sizes must be powers of two: 512×512, 1024×1024, 2048×2048…</small></div>` : '<p class="hint" style="margin-top:10px">Convert .png/.tga with DayZ Tools → ImageToPAA, or use the DayZ AIO desktop app, which converts for you.</p>'}</div>
     ${P.assets.length ? `<div class="card"><table><thead><tr><th>Path in your mod</th><th>Size</th><th></th></tr></thead><tbody>
       ${P.assets.map((a, n) => `<tr><td><input value="${esc(a.path)}" data-on="rename" data-i="${n}" aria-label="Path" spellcheck="false"></td><td style="white-space:nowrap">${(a.size / 1024).toFixed(1)} KB</td>
       <td><button class="small danger" data-act="del-asset" data-v="${n}">Remove</button></td></tr>`).join('')}
@@ -1631,7 +1631,7 @@
         <div id="logBox">${logsHtml()}</div>
       </div>
       <div class="card"><h3>Undo server changes</h3>
-        <p class="hint">Puts back the newest backups of serverDZ.cfg and your mission's cfgeconomycore.xml that DayZ Mod Maker made. Run it again to go back further. Your mod folders are left alone.</p>
+        <p class="hint">Puts back the newest backups of serverDZ.cfg and your mission's cfgeconomycore.xml that DayZ AIO made. Run it again to go back further. Your mod folders are left alone.</p>
         <div class="row"><button data-act="restore-server" ${pth.server.ok ? '' : 'disabled'}>Undo server changes…</button></div>
       </div>`;
   };
@@ -2042,7 +2042,7 @@
     publish: () => runStep('tools.publisher'),
     associate: async () => {
       const r = await act(() => call('app.associate'));
-      if (r) { associated = r.associated; renderEditor(); toast('.dzmod files now open in DayZ Mod Maker'); }
+      if (r) { associated = r.associated; renderEditor(); toast('.dzmod files now open in DayZ AIO'); }
     },
     'launch-server-plain': async () => { await runStep('launch.server', { vanilla: true }); pollServer(); },
     'launch-game-plain': () => runStep('launch.game', { vanilla: true }),
@@ -2487,7 +2487,7 @@
     if (!(await confirmDiscard())) return;
     const res = await act(() => call('project.open', { path: path || null }));
     if (!res) return;
-    try { openProject(res.text, res.path); } catch (err) { notify('That file is not a DayZ Mod Maker project.', 'e'); }
+    try { openProject(res.text, res.path); } catch (err) { notify('That file is not a DayZ AIO project.', 'e'); }
   }
 
   $('#buildBtn').addEventListener('click', build);
@@ -2508,7 +2508,7 @@
   $('#openFile').addEventListener('change', (e) => {
     const f = e.target.files[0];
     if (!f) return;
-    f.text().then((t) => { try { openProject(t); } catch (err) { toast('That file is not a DayZ Mod Maker project'); } });
+    f.text().then((t) => { try { openProject(t); } catch (err) { toast('That file is not a DayZ AIO project'); } });
     e.target.value = '';
   });
   const tpl = $('#template');

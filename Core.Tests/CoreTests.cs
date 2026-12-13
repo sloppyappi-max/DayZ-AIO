@@ -1,7 +1,7 @@
 using System.Text;
-using DayZModMaker.Core;
+using DayZAIO.Core;
 
-namespace DayZModMaker.Core.Tests;
+namespace DayZAIO.Core.Tests;
 
 public sealed class TempDir : IDisposable
 {
@@ -514,5 +514,44 @@ public class GameChangesTests
         using var t = new TempDir();
         Assert.Throws<ArgumentException>(() => GameChanges.ChangesPath(t.Path, "..\\x"));
         Assert.Throws<ArgumentException>(() => GameChanges.Read(t.Path, "a/b"));
+    }
+}
+
+public class AppFoldersTests
+{
+    [Fact]
+    public void Pick_MovesTheOldFolderAcross()
+    {
+        using var t = new TempDir();
+        Directory.CreateDirectory(Path.Combine(t.Path, "DayZModMaker", "keys"));
+        File.WriteAllText(Path.Combine(t.Path, "DayZModMaker", "keys", "me.biprivatekey"), "key");
+        var dir = AppFolders.Pick(t.Path, "DayZAIO", AppFolders.OldName);
+        Assert.Equal(Path.Combine(t.Path, "DayZAIO"), dir);
+        Assert.Equal("key", File.ReadAllText(Path.Combine(dir, "keys", "me.biprivatekey")));
+        Assert.False(Directory.Exists(Path.Combine(t.Path, "DayZModMaker")));
+    }
+
+    [Fact]
+    public void Pick_LeavesBothAloneWhenTheNewOneExists()
+    {
+        using var t = new TempDir();
+        Directory.CreateDirectory(Path.Combine(t.Path, "DayZModMaker"));
+        Directory.CreateDirectory(Path.Combine(t.Path, "DayZAIO"));
+        Assert.Equal(Path.Combine(t.Path, "DayZAIO"), AppFolders.Pick(t.Path, "DayZAIO", AppFolders.OldName));
+        Assert.True(Directory.Exists(Path.Combine(t.Path, "DayZModMaker")));
+        // nothing there yet: the new name, not made
+        using var u = new TempDir();
+        Assert.Equal(Path.Combine(u.Path, "DayZAIO"), AppFolders.Pick(u.Path, "DayZAIO", AppFolders.OldName));
+    }
+
+    [Fact]
+    public void Keep_UsesTheOldBuildsFolderWhileOnlyItExists()
+    {
+        using var t = new TempDir();
+        Assert.Equal(Path.Combine(t.Path, "DayZ AIO"), AppFolders.Keep(t.Path, "DayZ AIO", AppFolders.OldDocuments));
+        Directory.CreateDirectory(Path.Combine(t.Path, "DayZ Mod Maker"));
+        Assert.Equal(Path.Combine(t.Path, "DayZ Mod Maker"), AppFolders.Keep(t.Path, "DayZ AIO", AppFolders.OldDocuments));
+        Directory.CreateDirectory(Path.Combine(t.Path, "DayZ AIO"));
+        Assert.Equal(Path.Combine(t.Path, "DayZ AIO"), AppFolders.Keep(t.Path, "DayZ AIO", AppFolders.OldDocuments));
     }
 }

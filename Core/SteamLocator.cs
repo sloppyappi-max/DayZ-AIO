@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace DayZModMaker.Core;
+namespace DayZAIO.Core;
 
 /// <summary>Finds DayZ, DayZ Server and DayZ Tools in the user's Steam libraries.</summary>
 public static partial class SteamLocator

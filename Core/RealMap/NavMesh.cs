@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>
 /// The parts of making a map's navigation mesh that don't need Windows: Bohemia's NavMeshGenerator (DayZ Tools) reads
@@ -60,10 +60,10 @@ public static class NavMesh
         var mission = Path.Combine(gameDir, "mpmissions", MissionName(mapName));
         if (Directory.Exists(mission)) Directory.Delete(mission, true);
         Directory.CreateDirectory(mission);
-        File.WriteAllText(Path.Combine(mission, "init.c"), "// Made by DayZ Mod Maker to generate the navigation mesh: a completely empty mission.\r\nvoid main()\r\n{\r\n}\r\n");
+        File.WriteAllText(Path.Combine(mission, "init.c"), "// Made by DayZ AIO to generate the navigation mesh: a completely empty mission.\r\nvoid main()\r\n{\r\n}\r\n");
         var cfg = new StringBuilder();
-        cfg.Append("// Made by DayZ Mod Maker while it makes the navigation mesh of ").Append(mapName).Append(". Removed when it's done.\r\n");
-        cfg.Append("hostname = \"DayZ Mod Maker navmesh\";\r\npassword = \"\";\r\npasswordAdmin = \"\";\r\nmaxPlayers = 1;\r\n");
+        cfg.Append("// Made by DayZ AIO while it makes the navigation mesh of ").Append(mapName).Append(". Removed when it's done.\r\n");
+        cfg.Append("hostname = \"DayZ AIO navmesh\";\r\npassword = \"\";\r\npasswordAdmin = \"\";\r\nmaxPlayers = 1;\r\n");
         cfg.Append("verifySignatures = 2;\r\nforceSameBuild = 1;\r\ndisableVoN = 1;\r\nguaranteedUpdates = 1;\r\n");
         cfg.Append("loginQueueConcurrentPlayers = 1;\r\nloginQueueMaxPlayers = 1;\r\ninstanceId = 99;\r\nstorageAutoFix = 1;\r\n");
         cfg.Append("class Missions\r\n{\r\n\tclass DayZ\r\n\t{\r\n\t\ttemplate = \"").Append(MissionName(mapName)).Append("\";\r\n\t};\r\n};\r\n");

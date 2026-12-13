@@ -4,11 +4,11 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
-using DayZModMaker.Core;
+using DayZAIO.Core;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 
-namespace DayZModMaker.Desktop;
+namespace DayZAIO.Desktop;
 
 /// <summary>
 /// Handles requests from the editor UI: { id, cmd, args } in, { id, ok, result | error } out.
@@ -22,8 +22,8 @@ internal sealed partial class Bridge
     private string? _startupFile;
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-    private const string ProjectFilter = "DayZ Mod Maker project (*.dzmod)|*.dzmod;*.dzmod.json|JSON files (*.json)|*.json";
-    private const string ProgId = "DayZModMaker.Project";
+    private const string ProjectFilter = "DayZ AIO project (*.dzmod)|*.dzmod;*.dzmod.json|JSON files (*.json)|*.json";
+    private const string ProgId = "DayZAIO.Project";
     private Process? _server;
 
     public Bridge(MainWindow win, CoreWebView2 web, string? startupFile)
@@ -82,7 +82,7 @@ internal sealed partial class Bridge
                 Associate();
                 return new { associated = IsAssociated() };
             case "ui.ask":
-                return MessageBox.Show(_win, Str(a, "text") ?? "", "DayZ Mod Maker", MessageBoxButton.YesNo, MessageBoxImage.Question)
+                return MessageBox.Show(_win, Str(a, "text") ?? "", "DayZ AIO", MessageBoxButton.YesNo, MessageBoxImage.Question)
                        == MessageBoxResult.Yes;
 
             // ---- projects
@@ -91,7 +91,7 @@ internal sealed partial class Bridge
                 var path = Str(a, "path");
                 if (path == null)
                 {
-                    var dlg = new OpenFileDialog { Filter = ProjectFilter, Title = "Open a DayZ Mod Maker project", InitialDirectory = ProjectsDir() };
+                    var dlg = new OpenFileDialog { Filter = ProjectFilter, Title = "Open a DayZ AIO project", InitialDirectory = ProjectsDir() };
                     if (dlg.ShowDialog(_win) != true) return null;
                     path = dlg.FileName;
                 }
@@ -227,7 +227,7 @@ internal sealed partial class Bridge
                     Filter = "Images (*.png;*.tga;*.jpg;*.jpeg;*.bmp)|*.png;*.tga;*.jpg;*.jpeg;*.bmp",
                 };
                 if (dlg.ShowDialog(_win) != true) return null;
-                var work = Path.Combine(Path.GetTempPath(), "DayZModMaker-paa-" + Guid.NewGuid().ToString("N"));
+                var work = Path.Combine(Path.GetTempPath(), "DayZAIO-paa-" + Guid.NewGuid().ToString("N"));
                 try
                 {
                     var names = dlg.FileNames;
@@ -562,10 +562,12 @@ internal sealed partial class Bridge
     /// <summary>Makes .dzmod files open in this program (for the current Windows user only).</summary>
     private static void Associate()
     {
+        // the file type as DayZ Mod Maker (before 2.8) registered it
+        Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\DayZModMaker.Project", false);
         using (var ext = Registry.CurrentUser.CreateSubKey(@"Software\Classes\.dzmod")) ext.SetValue("", ProgId);
         using (var prog = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ProgId}"))
         {
-            prog.SetValue("", "DayZ Mod Maker project");
+            prog.SetValue("", "DayZ AIO project");
             using (var icon = prog.CreateSubKey("DefaultIcon")) icon.SetValue("", $"\"{Environment.ProcessPath}\",0");
             using (var cmd = prog.CreateSubKey(@"shell\open\command")) cmd.SetValue("", OpenCommand);
         }

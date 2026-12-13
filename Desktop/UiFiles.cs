@@ -1,7 +1,7 @@
 using System.IO;
 using System.Reflection;
 
-namespace DayZModMaker.Desktop;
+namespace DayZAIO.Desktop;
 
 /// <summary>Unpacks the editor UI that is embedded in the .exe, once per build of the app.</summary>
 internal static class UiFiles

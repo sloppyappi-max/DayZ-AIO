@@ -1,4 +1,4 @@
-namespace DayZModMaker.Core;
+namespace DayZAIO.Core;
 
 /// <summary>Command lines for testing a mod locally: a DayZ server and the game joining it.</summary>
 public static class Launcher

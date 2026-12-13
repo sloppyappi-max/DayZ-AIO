@@ -113,7 +113,7 @@
     return out.length ? out.join('') + (out.length >= 300 ? '<p class="hint">Showing the first 300. Type more to narrow it down.</p>' : '') : '<p class="hint">No setting has those words.</p>';
   }
 
-  // ------------------------------------------------------------ settings.json of a mod made with DayZ Mod Maker
+  // ------------------------------------------------------------ settings.json of a mod made with DayZ AIO
   /** profiles/<mod>/settings.json from a mod with in-game settings: { About, Settings: [{ Key, Name, Value, Default, Allowed }] }. */
   function isOurs(d) {
     return !!d && typeof d === 'object' && !Array.isArray(d) && typeof d.About === 'string' && Array.isArray(d.Settings) && d.Settings.length > 0 &&
@@ -157,7 +157,7 @@
     return `<div class="ms-set${changed ? ' changed' : ''}" data-row="${i}">
       <div class="ms-set-n"><b>${esc(name)}</b><code>${esc(e.Key)}</code></div>
       <div class="ms-set-v">${input}<small class="ms-bad" ${bad ? '' : 'hidden'}>${esc(bad)}</small></div>
-      <div class="ms-set-d"><small class="hint" title="The value in DayZ Mod Maker">Mod: ${esc(showVal(k, e.Default))}</small>
+      <div class="ms-set-d"><small class="hint" title="The value in DayZ AIO">Mod: ${esc(showVal(k, e.Default))}</small>
         <button type="button" class="small ghost" data-ms="sreset" data-v="${i}" ${changed ? '' : 'hidden'}>Reset</button></div></div>`;
   }
   function oursHtml() {
@@ -170,7 +170,7 @@
       groups.get(g).push(oursRow(e, i, name));
     });
     const changed = d.Settings.filter((e) => e.Value !== e.Default).length;
-    return `<div class="msg">This mod was made with DayZ Mod Maker. Admins can change these in game too; the server reads this file when it starts and writes it when they do.</div>
+    return `<div class="msg">This mod was made with DayZ AIO. Admins can change these in game too; the server reads this file when it starts and writes it when they do.</div>
       <div class="row ms-ours-top"><small class="hint" id="msChanged">${changed ? `${changed} changed from the mod's own value${changed > 1 ? 's' : ''}` : 'All as the mod made them'}</small><span style="flex:1"></span>
         <button type="button" class="small ghost" data-ms="sresetall" ${changed ? '' : 'disabled'}>Reset all</button></div>
       ${[...groups].map(([g, rows]) => `<section class="ms-ours"><h4>${esc(g)} <span class="n">${rows.length}</span></h4>${rows.join('')}</section>`).join('') || '<p class="hint">No setting has those words.</p>'}`;
@@ -205,7 +205,7 @@
       <p class="hint">Your own mod's settings are on these pages. Change them there and build again (or use <b>Quick test</b>).</p>
       <div class="ms-own">${own.pages.map(([id, name, n]) => `<button class="small" data-ms="go" data-v="${esc(id)}">${esc(name)}${n ? ` <span class="n">${esc(n)}</span>` : ''}</button>`).join('')}</div></div>` : '';
     if (!ctx.DESKTOP) {
-      return `<div id="msRoot">${ownCard}<div class="card wide"><h3>Your server's mods</h3><p class="hint">Changing the settings of the mods on your server needs the Windows app (DayZModMaker.exe): it finds each mod's settings files in your server folder and shows them as switches, numbers and lists.</p></div></div>`;
+      return `<div id="msRoot">${ownCard}<div class="card wide"><h3>Your server's mods</h3><p class="hint">Changing the settings of the mods on your server needs the Windows app (DayZAIO.exe): it finds each mod's settings files in your server folder and shows them as switches, numbers and lists.</p></div></div>`;
     }
     return `<div id="msRoot">${ownCard}
       <div class="ms-top">

@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- File, folder and tool logic for DayZ Mod Maker. No UI, so it builds and is tested on any OS. -->
+  <!-- File, folder and tool logic for DayZ AIO. No UI, so it builds and is tested on any OS. -->
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>DayZModMaker.Core</RootNamespace>
+    <RootNamespace>DayZAIO.Core</RootNamespace>
     <DebugType>embedded</DebugType>
   </PropertyGroup>
 

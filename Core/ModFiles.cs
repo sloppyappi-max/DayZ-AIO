@@ -1,4 +1,4 @@
-namespace DayZModMaker.Core;
+namespace DayZAIO.Core;
 
 /// <summary>Writes a built mod to disk and copies it into DayZ and DayZ Server folders.</summary>
 public static class ModFiles
@@ -92,7 +92,7 @@ public static class ModFiles
         _ => "types",
     };
 
-    /// <summary>Undoes the mod maker's edits to the server: restores the newest backups of serverDZ.cfg, cfgeconomycore.xml and globals.xml.</summary>
+    /// <summary>Undoes DayZ AIO's edits to the server: restores the newest backups of serverDZ.cfg, cfgeconomycore.xml and globals.xml.</summary>
     public static List<string> RestoreServerBackups(string serverDir, string? mission)
     {
         var log = new List<string>();

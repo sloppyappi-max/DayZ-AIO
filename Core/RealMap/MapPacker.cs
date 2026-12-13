@@ -1,4 +1,4 @@
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>
 /// Turns a written map into a DayZ mod with Bohemia's DayZ Tools: ImageToPAA for the textures, then Addon Builder,

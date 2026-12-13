@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace DayZModMaker.Core;
+namespace DayZAIO.Core;
 
 /// <summary>
 /// What was built and edited with the in-game Test menu. The server saves it to

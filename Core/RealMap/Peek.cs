@@ -1,4 +1,4 @@
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>A quick look at a place before the map is made: its real heights, shaded and coloured by height.</summary>
 public static class Peek

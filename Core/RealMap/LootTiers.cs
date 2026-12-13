@@ -1,7 +1,7 @@
 using System.Text;
 using System.Xml.Linq;
 
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>
 /// Loot tiers and loot areas of a generated map, and DayZ's areaflags.map that holds them for the central economy.

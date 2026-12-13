@@ -1,4 +1,4 @@
-# DayZ Mod Maker
+# DayZ AIO
 
 A Windows program for making DayZ (PC) mods without setting up a modding toolchain. Fill in what you
 want, click **Build mod**, and you get a ready-to-use `@YourMod` folder with a packed `.pbo`.
@@ -8,19 +8,25 @@ airdrops, give yourself admin commands, tune events and the economy, or set up a
 mode** made for building (**F6**: you fly, can't be hurt and the mouse builds), change how items look and work,
 and save all of it back into your mod.
 
-![Every page of DayZ Mod Maker](docs/overview.png)
+![Every page of DayZ AIO](docs/overview.png)
 
 ## Get it
 
-1. On GitHub, open the repo's **Actions** tab → **DayZ Mod Maker** → the newest run.
-2. Download **DayZModMaker-windows-x64** at the bottom, unzip it, and run `DayZModMaker.exe`.
+1. On GitHub, open the repo's **Actions** tab → **DayZ AIO** → the newest run.
+2. Download **DayZAIO-windows-x64** at the bottom, unzip it, and run `DayZAIO.exe`.
 
 It's one file and needs nothing installed (it uses the Microsoft Edge WebView2 Runtime that comes with
 Windows 10 and 11). Put it anywhere, for example on your desktop.
 
 For testing, also install these free programs from **Steam → Library → Tools**:
 **DayZ Server** (to run your mod locally) and **DayZ Tools** (to sign mods and convert textures).
-DayZ Mod Maker finds them and DayZ itself through Steam automatically.
+DayZ AIO finds them and DayZ itself through Steam automatically.
+
+**Used DayZ Mod Maker before?** That's this program's old name (up to version 2.7). The first time DayZ AIO starts, it
+moves your settings, signing key, downloads and autosave from the old `DayZModMaker` folders in `%AppData%` and
+`%LocalAppData%` to `DayZAIO` (close the old program first). Builds stay in `Documents\DayZ Mod Maker` if that's
+where they already are. Your `.dzmod` projects open as before. To double-click them into DayZ AIO, click the button
+on **Mod details** once more. You can delete the old `DayZModMaker.exe`.
 
 ## What you can make
 
@@ -129,7 +135,7 @@ Good to know:
 
 ## The in-game Test menu
 
-When you start your test server from DayZ Mod Maker (**Quick test**, or **Start server** and **Play** on
+When you start your test server from DayZ AIO (**Quick test**, or **Start server** and **Play** on
 **Test in DayZ** or **Modded server**), a second small mod, `@YourMod_Test`, is loaded with yours. In game,
 press **F8** to open a menu with the same idea as this program, so you can try your mod while you play:
 
@@ -215,13 +221,13 @@ settings and textures on items, like any config change, need a restart (Quick te
 
 - **Save** (Ctrl+S) writes a `.dzmod` project file. **Ctrl+Shift+S** saves a copy elsewhere.
   **Open…** (Ctrl+O) opens one (older `.dzmod.json` files open too). Recent projects are listed on **Mod details**,
-  where one click makes Windows open `.dzmod` files with DayZ Mod Maker when you double-click them.
+  where one click makes Windows open `.dzmod` files with DayZ AIO when you double-click them.
   Textures and other files you added are stored inside the project file.
 - **Undo / Redo** (Ctrl+Z / Ctrl+Y, or the buttons at the top) step back through every change. Inside a
   text box, Ctrl+Z undoes typing as usual.
 - The window title shows ● when there are unsaved changes, and closing asks whether to save.
   Work is also autosaved, so nothing is lost if the PC crashes.
-- Builds go to `Documents\DayZ Mod Maker\<YourMod>` (change it on **Build & export**):
+- Builds go to `Documents\DayZ AIO\<YourMod>` (change it on **Build & export**):
 
 ```
 YourMod\
@@ -239,9 +245,9 @@ YourMod\
   YourMod.dzmod                 copy of the project
 ```
 
-- Your private signing key is kept in `%AppData%\DayZModMaker\keys`, never in the mod folder. Back it up:
+- Your private signing key is kept in `%AppData%\DayZAIO\keys`, never in the mod folder. Back it up:
   you need the same key to sign updates for servers that already have your `.bikey`.
-- Settings (your DayZ folders, recent projects) are in `%AppData%\DayZModMaker\settings.json`.
+- Settings (your DayZ folders, recent projects) are in `%AppData%\DayZAIO\settings.json`.
 
 ## What the program changes on your PC
 
@@ -271,12 +277,12 @@ Only when you click the button for it:
 - **Add to my mod** (also part of Build mod and Quick test): reads `profiles\YourMod_Test\changes.json` in the
   server folder, which the Test menu writes; then deletes it (server stopped) or writes `imported.json` next to it
   so the running server knows those changes are in the mod now. **Discard** does the same without adding them.
-- **Open .dzmod files with DayZ Mod Maker**: adds the file type for your Windows user only
+- **Open .dzmod files with DayZ AIO**: adds the file type for your Windows user only
   (`HKEY_CURRENT_USER\Software\Classes`).
 - **Real-world map**: maps are made in `Real maps\<Name>` in your output folder, downloads are kept in
-  `%AppData%\DayZModMaker\map downloads`. **Measure DayZ's buildings** writes a scan mission
+  `%AppData%\DayZAIO\map downloads`. **Measure DayZ's buildings** writes a scan mission
   (`mpmissions\dzmm_scan.chernarusplus`) and `dzmm_scan.cfg` into the server folder, starts the server with them,
-  and removes both when it's done (the results are kept in `%AppData%\DayZModMaker\dayz_buildings.json`, the
+  and removes both when it's done (the results are kept in `%AppData%\DayZAIO\dayz_buildings.json`, the
   server's logs of the run in `dzmm_scan_profiles`). **Pack and install** copies the map's files to `P:\<Name>`
   (a folder of that name that this app didn't make is never replaced), puts `@Name` and its key on the server and
   in the game folder, replaces `mpmissions\dayzOffline.<name>` (so a new map starts with a fresh world), and writes
@@ -286,7 +292,7 @@ Only when you click the button for it:
   `DayZDiag_x64.exe` with them (profile in `dzmm_navmesh_profile`) and NavMeshGenerator, saves the navmesh to
   `P:\<Name>\navmesh`, and removes the mission, config and profile when it's done.
 - **Mod settings**: only changes the files you save. Before each save the old version goes to
-  `%AppData%\DayZModMaker\settings backups` (the last 20 of each file are kept).
+  `%AppData%\DayZAIO\settings backups` (the last 20 of each file are kept).
 
 ## Settings in game
 
@@ -305,7 +311,7 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
 - **Who can**: the Steam64 IDs on Admin tools and on the card, plus any in `profiles\<ModName>\admins.txt`
   (one per line, read when the server starts). **Add my Steam ID** adds yours.
 - **Where they're kept**: `profiles\<ModName>\settings.json`, written every time a setting changes. You can edit it
-  on **Mod settings** while the server is stopped. When you change a value in DayZ Mod Maker and build again, the new
+  on **Mod settings** while the server is stopped. When you change a value in DayZ AIO and build again, the new
   value replaces the one in the file (the file remembers which value it started from).
 - Changes are checked (numbers are kept in their range, choices must be one of the options) and each one is logged in
   the server's script log with the admin's Steam ID.

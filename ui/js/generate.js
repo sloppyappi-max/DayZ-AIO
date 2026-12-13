@@ -1,4 +1,4 @@
-// Turns a DayZ Mod Maker project into mod files: config.cpp, Enforce Script, types.xml, mod.cpp, docs.
+// Turns a DayZ AIO project into mod files: config.cpp, Enforce Script, types.xml, mod.cpp, docs.
 (function (root) {
   'use strict';
   const T = '\t';
@@ -220,7 +220,7 @@
   function buildGlobals(p) {
     const vals = globalValues(p);
     if (!vals.length) return null;
-    return '<!-- DayZ Mod Maker: in mpmissions\\<your mission>\\db\\globals.xml, change these lines to the values below.\n' +
+    return '<!-- DayZ AIO: in mpmissions\\<your mission>\\db\\globals.xml, change these lines to the values below.\n' +
       '     (The desktop app does it for you: Server settings > Save to my server.) -->\n<variables>\n' +
       vals.map((x) => `\t<var name="${x.name}" type="${x.type}" value="${x.value}"/>`).join('\n') + '\n</variables>\n';
   }
@@ -322,7 +322,7 @@ class ${mod}_Vehicles
       S.change(['airdrop.minutes'], `GetGame().GetCallQueue(CALL_CATEGORY_GAMEPLAY).Remove(${mod}_AirdropTimer);\n\t\t\t${timer}`);
       run.push({ key: 'airdrop', label: 'Drop a supply crate now', code: `${mod}_Airdrop();` });
       methods.push(`	void ${mod}_AirdropTimer()\n\t{\n\t\tif (${mod}_Live.On("airdrop"))\n\t\t\t${mod}_Airdrop();\n\t}`);
-      let body = `	// Airdrops: a crate with random items lands at one of your drop points (every ${mins} minutes with ${count} items in DayZ Mod Maker).\n\tvoid ${mod}_Airdrop()\n\t{\n`;
+      let body = `	// Airdrops: a crate with random items lands at one of your drop points (every ${mins} minutes with ${count} items in DayZ AIO).\n\tvoid ${mod}_Airdrop()\n\t{\n`;
       body += '\t\tarray<vector> points = new array<vector>;\n\t\tarray<string> names = new array<string>;\n';
       drops.forEach((d) => {
         body += `\t\tpoints.Insert(Vector(${d.x}, 0, ${d.z}));\n\t\tnames.Insert(${es(d.name || `${Math.round(d.x)} / ${Math.round(d.z)}`)});\n`;
@@ -639,9 +639,9 @@ ${tellAll('Server', 'text', 12).replace(/^/gm, '\t')}
       s += `\nSETTINGS IN GAME\n  Admins (Steam64 IDs): ${st.ids.join(', ') || '(none yet)'}, plus any in profiles\\${mod}\\admins.txt on the server.\n`;
       s += st.menu ? `  Press ${SM.keyName(st.key)} in game (or type /settings in chat) for the settings window. Players need ${mod} in their -mod list for it.\n` : '';
       s += '  In chat:  /get                the groups of settings\n            /get welcome        every welcome setting and its value\n';
-      s += '            /set name value     change one, for example /set welcome.seconds 20\n            /set name default   back to the value from DayZ Mod Maker\n';
+      s += '            /set name value     change one, for example /set welcome.seconds 20\n            /set name default   back to the value from DayZ AIO\n';
       s += `  Changes work at once and are saved in profiles\\${mod}\\settings.json (edit Value there while the server is stopped).\n`;
-      s += '  When you change a value in DayZ Mod Maker and rebuild, the new value replaces the one changed in game.\n';
+      s += '  When you change a value in DayZ AIO and rebuild, the new value replaces the one changed in game.\n';
     }
     if (buildEvents(p)) s += `\nEVENTS\n  server\\events.xml changes ${Object.keys(p.events || {}).length} events (vehicles, crash sites, infected...). It is installed like types.xml:\n  into the mission's ${mod.toLowerCase()}_ce folder, listed in cfgeconomycore.xml with type="events".\n`;
     if (globalValues(p).length) s += `\nECONOMY SETTINGS\n  server\\globals_changes.xml lists ${globalValues(p).length} values to change in mpmissions\\<mission>\\db\\globals.xml.\n  "Install to my server" in the desktop app changes them for you (with a backup).\n`;
@@ -652,7 +652,7 @@ ${tellAll('Server', 'text', 12).replace(/^/gm, '\t')}
   function objectsInitC(list) {
     const objs = (list || []).filter((o) => validCls(trim(o.type)) && xz(o.pos));
     if (!objs.length) return '';
-    return '// Placed objects from DayZ Mod Maker. DayZ Editor can import these lines (File > Import).\n' +
+    return '// Placed objects from DayZ AIO. DayZ Editor can import these lines (File > Import).\n' +
       '// Objects placed on the map have height 0: the mod puts them on the ground, other tools may not.\n' +
       objs.map((o) => { const k = scaleOf(o); return `SpawnObject(${es(trim(o.type))}, "${vec(o.pos)}", "${vec(o.ori)}", ${Number.isInteger(k) ? k.toFixed(1) : k});`; }).join('\n') + '\n';
   }
@@ -1002,7 +1002,7 @@ modded class MissionGameplay
       run.push({ key: 'time', label: 'Set the fixed time now', code: `${mod}_SetTime();` });
       onInit.push(`		GetGame().GetCallQueue(CALL_CATEGORY_GAMEPLAY).CallLater(${mod}_SetTime, 600000, true);`);
       methods.push(
-`	// Time of day stays around the hour in the setting time.hour (${String(hour).padStart(2, '0')}:00 in DayZ Mod Maker), set again every 10 minutes.
+`	// Time of day stays around the hour in the setting time.hour (${String(hour).padStart(2, '0')}:00 in DayZ AIO), set again every 10 minutes.
 	void ${mod}_SetTime()
 	{
 		if (!${mod}_Live.On("time"))
@@ -1028,7 +1028,7 @@ modded class MissionGameplay
       fields.push(`	protected int m_${mod}_Warned = 100000;`);
       onInit.push(`		GetGame().GetCallQueue(CALL_CATEGORY_GAMEPLAY).CallLater(${mod}_RestartTick, 20000, true);`);
       methods.push(
-`	// Restart warnings, counted from server start (${num(rs.hours)} h in DayZ Mod Maker). Your host or restart tool does the restart itself.
+`	// Restart warnings, counted from server start (${num(rs.hours)} h in DayZ AIO). Your host or restart tool does the restart itself.
 	// Every 20 seconds: the next warning in restart.warnings that is due, once each.
 	void ${mod}_RestartTick()
 	{
@@ -1192,7 +1192,7 @@ ${tellAll('Restart', 'text', 12)}
       run.push({ key: 'broadcast', label: 'Show the next server message now', code: `${mod}_Broadcast();` });
       methods.push(`	void ${mod}_BroadcastTimer()\n\t{\n\t\tif (${mod}_Live.On("broadcast"))\n\t\t\t${mod}_Broadcast();\n\t}`);
       methods.push(
-`	// Rotating server messages for everyone (every ${mins} min in DayZ Mod Maker: setting broadcast.minutes).
+`	// Rotating server messages for everyone (every ${mins} min in DayZ AIO: setting broadcast.minutes).
 	void ${mod}_Broadcast()
 	{
 		array<string> msgs = ${mod}_Config.List("broadcast.messages");
@@ -1217,7 +1217,7 @@ ${tellAll('Restart', 'text', 12)}
       onInit.push(`		${mod}_LockWeather();`);
       run.push({ key: 'weather', label: 'Lock the weather again', code: `${mod}_LockWeather();` });
       methods.push(
-`	// Weather locked to the setting weather.kind ("${f.weather}" in DayZ Mod Maker).
+`	// Weather locked to the setting weather.kind ("${f.weather}" in DayZ AIO).
 	void ${mod}_LockWeather()
 	{
 		string kind = ${S.get('weather.kind')};
@@ -1441,7 +1441,7 @@ ${chat.map((c) => c.code).join('\n')}
 
   // On/off switches for the features above. All on, always, unless the Test menu switches one off.
   function liveClass(mod) {
-    return `// Live switches for ${mod}'s features. Everything is on. The DayZ Mod Maker Test menu (a separate test-only mod)
+    return `// Live switches for ${mod}'s features. Everything is on. The DayZ AIO Test menu (a separate test-only mod)
 // can switch features off and on while the server runs; without it nothing here ever changes.
 class ${mod}_Live
 {
@@ -1521,7 +1521,7 @@ class ${mod}_Live
     const items = (p.items || []).filter((i) => trim(i.cls));
     const overrides = (p.overrides || []).filter((o) => trim(o.cls) && trim(o.props));
     const L = [];
-    L.push(`// ${mod} - made with DayZ Mod Maker`);
+    L.push(`// ${mod} - made with DayZ AIO`);
     L.push('');
     L.push('class CfgPatches', '{', `\tclass ${mod}`, '\t{');
     L.push(`\t\tunits[] = {${items.filter((i) => i.section === 'CfgVehicles').map((i) => cstr(i.cls)).join(', ')}};`);
@@ -1845,7 +1845,7 @@ class ${mod}_Live
     const flag = client ? `-mod=@${mod}` : `-servermod=@${mod}`;
     return `${p.meta.name || mod}  v${p.meta.version || '1.0'}${p.meta.author ? '  by ' + p.meta.author : ''}
 ${p.meta.description ? '\n' + p.meta.description + '\n' : ''}
-Made with DayZ Mod Maker.
+Made with DayZ AIO.
 
 WHAT'S IN THIS FOLDER
   @${mod}\\                 The finished mod. Copy this whole folder.
@@ -1855,7 +1855,7 @@ WHAT'S IN THIS FOLDER
   source\\${mod}\\          The unpacked files, if you want to edit them by hand.
 ${hasTypes ? '  server\\                 Loot settings (types.xml, cfgspawnabletypes.xml) for your server.\n' : ''}  build_pbo.bat           Re-packs source\\${mod} with DayZ Tools after hand edits.
   sign_mod.bat            Makes a key and signs the PBO (needed for public servers).
-  ${mod}.dzmod             Your project. Open it in DayZ Mod Maker to keep editing.
+  ${mod}.dzmod             Your project. Open it in DayZ AIO to keep editing.
 
 PLAY IT ON YOUR OWN PC (quickest test)
   1. Copy @${mod} into your DayZ Server folder
@@ -1900,7 +1900,7 @@ IF SOMETHING GOES WRONG
     const args = `-config=serverDZ.cfg -port=${port} -profiles=profiles${cpu} -dologs -adminlog -netlog -freezecheck ${launchLine(p, mod, client)}`;
     let bat = `@echo off
 rem Starts your modded DayZ server. Put this file in your DayZ Server folder and double-click it.
-rem Made with DayZ Mod Maker for ${mod}.
+rem Made with DayZ AIO for ${mod}.
 rem Map: ${trim(w.mission) || 'set "template" in serverDZ.cfg'}  (serverDZ.cfg: template = "${trim(w.mission)}";)
 rem Players need: ${l.client.join(', ') || 'nothing'}${l.server.length ? `
 rem Server only: ${l.server.join(', ')}` : ''}
@@ -1941,7 +1941,7 @@ MODDED SERVER
   Map: ${trim((p.world || {}).mission) || '(not set)'}. In serverDZ.cfg set:  template = "${trim((p.world || {}).mission)}";
   1. Subscribe to the Workshop mods in Steam, then copy (or link) each one into the DayZ Server folder
      with the folder names below, and copy each mod's .bikey into the server's keys folder.
-     (DayZ Mod Maker's "Modded server" page does all of this for you on your own PC.)
+     (DayZ AIO's "Modded server" page does all of this for you on your own PC.)
   2. Copy @${mod} and start_server.bat into the server folder, then double-click start_server.bat.
   Players load:      ${l.client.join(';') || '(nothing)'}
   Server only:       ${l.server.join(';') || '(nothing)'}
@@ -2028,7 +2028,7 @@ ${types ? '\t<file name="types.xml" type="types" />\n' : ''}${spawnable ? '\t<fi
     const cfg = serverCfgLines(p);
     if (cfg.length) {
       files.push({ path: 'server/serverDZ_settings.cfg', data:
-        '// Settings for serverDZ.cfg (in your DayZ Server folder).\n// Replace the matching lines there, or use "Save to my server" in DayZ Mod Maker.\n' + cfg.join('\n') + '\n' });
+        '// Settings for serverDZ.cfg (in your DayZ Server folder).\n// Replace the matching lines there, or use "Save to my server" in DayZ AIO.\n' + cfg.join('\n') + '\n' });
     }
     if (p.modded && p.modded.enabled) files.push({ path: 'server/start_server.bat', data: startBat(p, mod, client).replace(/\n/g, '\r\n') });
     files.push({ path: 'README.txt', data: readme(p, mod, client, !!(types || spawnable)) });

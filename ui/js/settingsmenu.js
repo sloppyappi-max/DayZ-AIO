@@ -26,8 +26,8 @@
   // o: { name, enabled, menu, key, live (bool: the mod has <mod>_Live) }
   function registry(mod, defs, o) {
     const live = o.live;
-    let s = `// ${mod}'s settings, with the values from your project in DayZ Mod Maker.
-// ${o.enabled ? `Admins can change them while the server runs (${o.menu ? keyName(o.key) + ' or ' : ''}/settings in chat). Changes are saved in profiles\\${mod}\\settings.json.` : 'They don\'t change while the server runs (turn on "Settings in game" in DayZ Mod Maker for that).'}
+    let s = `// ${mod}'s settings, with the values from your project in DayZ AIO.
+// ${o.enabled ? `Admins can change them while the server runs (${o.menu ? keyName(o.key) + ' or ' : ''}/settings in chat). Changes are saved in profiles\\${mod}\\settings.json.` : 'They don\'t change while the server runs (turn on "Settings in game" in DayZ AIO for that).'}
 class ${mod}_Setting
 {
 	string Group;
@@ -97,7 +97,7 @@ ${o.enabled ? `	static const string FOLDER = "$profile:${mod}";
 		s_All.Insert(new ${mod}_Setting(group, key, name, kind, def, min, max, help, options));
 	}
 
-	// the values from DayZ Mod Maker
+	// the values from DayZ AIO
 	static void Defaults()
 	{
 		s_All = new array<ref ${mod}_Setting>;
@@ -344,7 +344,7 @@ ${o.enabled ? `
 		Changed().Invoke("*");
 	}
 
-	// Server start: the values saved in game. One whose value from DayZ Mod Maker has changed since is
+	// Server start: the values saved in game. One whose value from DayZ AIO has changed since is
 	// dropped, so a new value from your project (after a rebuild) always wins.
 	static void Load()
 	{
@@ -360,7 +360,7 @@ ${o.enabled ? `
 		if (!JsonFileLoader<${mod}_SettingsFile>.LoadFile(FILE, data, error) || !data || !data.Settings)
 		{
 			// the file is kept as it is (it's saved again only when a setting changes)
-			Print("[${mod}] Settings: could not read " + FILE + " (" + error + "). Using the values from DayZ Mod Maker.");
+			Print("[${mod}] Settings: could not read " + FILE + " (" + error + "). Using the values from DayZ AIO.");
 			ApplyAll();
 			return;
 		}
@@ -374,7 +374,7 @@ ${o.enabled ? `
 				continue;
 			if (e.Default != s.Default)
 			{
-				Print("[${mod}] Settings: " + e.Key + " changed in DayZ Mod Maker, so the value saved in game is not used.");
+				Print("[${mod}] Settings: " + e.Key + " changed in DayZ AIO, so the value saved in game is not used.");
 				continue;
 			}
 			string problem;
@@ -408,7 +408,7 @@ ${o.enabled ? `
 			return;
 		MakeDirectory(FOLDER);
 		${mod}_SettingsFile data = new ${mod}_SettingsFile();
-		data.About = ${es(`Settings for ${o.name || mod}, made with DayZ Mod Maker. Admins change them in game (${o.menu ? keyName(o.key) + ', or ' : ''}/settings in chat). You can change Value here while the server is stopped. Default is the value from DayZ Mod Maker: when you change it there and rebuild the mod, the new value is used instead of the one here.`)};
+		data.About = ${es(`Settings for ${o.name || mod}, made with DayZ AIO. Admins change them in game (${o.menu ? keyName(o.key) + ', or ' : ''}/settings in chat). You can change Value here while the server is stopped. Default is the value from DayZ AIO: when you change it there and rebuild the mod, the new value is used instead of the one here.`)};
 		foreach (${mod}_Setting s : All())
 		{
 			${mod}_SettingsEntry e = new ${mod}_SettingsEntry();
@@ -464,7 +464,7 @@ ${ids.map((id) => `\t\ts_Admins.Insert(${es(id)});\n`).join('')}		if (!FileExist
 			if (fw != 0)
 			{
 				FPrintln(fw, "Steam64 IDs of more admins who can change ${mod}'s settings in game, one per line. Anything after the number is a note.");
-				FPrintln(fw, "The admins from DayZ Mod Maker can always. Restart the server after changing this file.");
+				FPrintln(fw, "The admins from DayZ AIO can always. Restart the server after changing this file.");
 				CloseFile(fw);
 			}
 			return;
@@ -590,16 +590,16 @@ ${sync ? `		array<Man> players = new array<Man>;
 		}
 ` : ''}	}
 
-	// set, reset (one back to the value from DayZ Mod Maker) or resetall. Returns what happened.
+	// set, reset (one back to the value from DayZ AIO) or resetall. Returns what happened.
 	static string Change(PlayerBase player, string cmd, string key, string value)
 	{
 		string who = player.GetIdentity().GetName() + " (" + player.GetIdentity().GetPlainId() + ")";
 		if (cmd == "resetall")
 		{
 			${mod}_Config.ResetAll();
-			Print("[${mod}] Settings: " + who + " put every setting back to the value from DayZ Mod Maker.");
+			Print("[${mod}] Settings: " + who + " put every setting back to the value from DayZ AIO.");
 			Sync("*");
-			return "Every setting is back to the value from DayZ Mod Maker.";
+			return "Every setting is back to the value from DayZ AIO.";
 		}
 		${mod}_Setting s = ${mod}_Config.Find(key);
 		if (!s)
@@ -1015,7 +1015,7 @@ class ${mod}_SettingsMenu extends UIScriptedMenu
 		}
 		string text = s.Group + ": " + s.Name + "\\n\\n" + s.Help;
 		text = text + "\\n\\nNow: " + ${mod}_Config.Show(s);
-		text = text + "\\nFrom DayZ Mod Maker: " + ${mod}_Config.ShowValue(s, s.Default);
+		text = text + "\\nFrom DayZ AIO: " + ${mod}_Config.ShowValue(s, s.Default);
 		text = text + "\\nAllowed: " + ${mod}_Config.Allowed(s);
 		text = text + "\\n\\nIn chat: /set " + s.Key + " ...";
 		m_Info.SetText(text);
@@ -1070,7 +1070,7 @@ class ${mod}_SettingsMenu extends UIScriptedMenu
 			if (m_AllTime == 0 || GetGame().GetTime() - m_AllTime > 4000)
 			{
 				m_AllTime = GetGame().GetTime();
-				SetStatus("Press again to put every setting back to the value from DayZ Mod Maker.");
+				SetStatus("Press again to put every setting back to the value from DayZ AIO.");
 				return true;
 			}
 			m_AllTime = 0;

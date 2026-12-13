@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Automation;
-using DayZModMaker.Core;
-using DayZModMaker.Core.RealMap;
+using DayZAIO.Core;
+using DayZAIO.Core.RealMap;
 
-namespace DayZModMaker.Desktop;
+namespace DayZAIO.Desktop;
 
 /// <summary>
 /// realmap.navmesh: makes a map's navigation mesh by itself. Starts DayZDiag as a server on the map with an empty

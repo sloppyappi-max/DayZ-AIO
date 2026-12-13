@@ -2,7 +2,7 @@
 // Build: place bunkers, buildings, walls, wrecks, rocks and trees with a see-through copy you steer with keys
 // (turn, raise, sink into the ground, tilt, resize); move or delete them; move, copy or remove map objects; clear an area.
 // Edit item: recolour or retexture what you hold or look at, change its condition, and change its config values.
-// Every change is saved on the server in profiles\<mod>_Test\changes.json. DayZ Mod Maker adds it to the mod and
+// Every change is saved on the server in profiles\<mod>_Test\changes.json. DayZ AIO adds it to the mod and
 // answers with profiles\<mod>_Test\imported.json, so the server knows what's in the mod now.
 (function (root) {
   'use strict';
@@ -39,7 +39,7 @@
   function buildC(T, mod, info) {
     const objs = info.objects || [];
     return `// ${T}: building and item editing in game. The server places what you build, removes map objects, applies
-// item changes, and saves everything to profiles\\${T}\\changes.json for DayZ Mod Maker to add to ${mod}.
+// item changes, and saves everything to profiles\\${T}\\changes.json for DayZ AIO to add to ${mod}.
 
 // Used by the server and the game: models, map objects, positions as text.
 class ${T}_World
@@ -233,7 +233,7 @@ class ${T}_Built
 	Object m_Obj;
 }
 
-// The save file DayZ Mod Maker reads: profiles\\${T}\\changes.json
+// The save file DayZ AIO reads: profiles\\${T}\\changes.json
 class ${T}_SaveObject
 {
 	int id;
@@ -280,7 +280,7 @@ class ${T}_SaveFile
 	ref array<ref ${T}_SaveEdit> edits;
 }
 
-// DayZ Mod Maker's answer after adding the changes up to "seq" to the mod: profiles\\${T}\\imported.json
+// DayZ AIO's answer after adding the changes up to "seq" to the mod: profiles\\${T}\\imported.json
 class ${T}_Imported
 {
 	string session;
@@ -525,7 +525,7 @@ ${objs.map((o) => `\t\tAdd(${o.src}, ${es(o.type)}, "${v3(o.pos)}", "${v3(o.ori)
 		{
 			Save();
 			int saved = Pending();
-			srv.Tell(player, "Saved " + saved.ToString() + " changes to profiles\\\\${T}\\\\changes.json. DayZ Mod Maker adds them to ${mod}.");
+			srv.Tell(player, "Saved " + saved.ToString() + " changes to profiles\\\\${T}\\\\changes.json. DayZ AIO adds them to ${mod}.");
 		}
 	}
 
@@ -1082,7 +1082,7 @@ ${objs.map((o) => `\t\tAdd(${o.src}, ${es(o.type)}, "${v3(o.pos)}", "${v3(o.ori)
 			Print("[${T}] Couldn't save " + FILE + ": " + err);
 	}
 
-	// changes from earlier that DayZ Mod Maker hasn't added yet: build them again
+	// changes from earlier that DayZ AIO hasn't added yet: build them again
 	void Load()
 	{
 		if (!FileExist(FILE))
@@ -1119,7 +1119,7 @@ ${objs.map((o) => `\t\tAdd(${o.src}, ${es(o.type)}, "${v3(o.pos)}", "${v3(o.ori)
 				vector soPos = ${T}_World.ToVec(so.pos);
 				if (so.src >= 0)
 					b = BySrc(so.src);
-				// already part of the mod (added by DayZ Mod Maker before the server got its answer)
+				// already part of the mod (added by DayZ AIO before the server got its answer)
 				if (!b)
 					b = Same(so.type, soPos);
 				if (!b)
@@ -1181,7 +1181,7 @@ ${objs.map((o) => `\t\tAdd(${o.src}, ${es(o.type)}, "${v3(o.pos)}", "${v3(o.ori)
 		Save();
 	}
 
-	// DayZ Mod Maker added the changes up to imp.seq to the mod: they're part of it now
+	// DayZ AIO added the changes up to imp.seq to the mod: they're part of it now
 	void ApplyImported()
 	{
 		if (!FileExist(DONE))
@@ -2315,7 +2315,7 @@ ${BUILD_CATS.map((c) => `\t\tcats.AddItem(${es(c)}, null, 0);\n`).join('')}	}
 					continue;
 				m.AddRow(f[1] + "   (" + f[2] + " m away)", "entry|" + f[0]);
 			}
-			m.Info("What you built or moved, newest first, and what ${mod} places at start.\\n\\nPick one and press Build it to move it again. Delete what I look at removes it.\\n\\nEverything is saved for your mod as you go: DayZ Mod Maker adds it to the project (Test in DayZ page).");
+			m.Info("What you built or moved, newest first, and what ${mod} places at start.\\n\\nPick one and press Build it to move it again. Delete what I look at removes it.\\n\\nEverything is saved for your mod as you go: DayZ AIO adds it to the project (Test in DayZ page).");
 			return;
 		}
 		if (cat >= 1 && cat <= 5)
@@ -2752,7 +2752,7 @@ ${COLOURS.map(([name, rgb]) => `\t\t\tm.AddRow(${es('Colour: ' + name)}, ${es('t
 ${SETTINGS.map(([key, label, kind, ownOnly]) => `\t\t${ownOnly ? 'if (own)\n\t\t\t' : ''}Setting(m, ${es(key)}, ${es(label)}, ${es(kind)}, own);\n`).join('')}		m.AddRow("Another config value: type  name = value  in Value", "setany");
 		string note = "These are saved for your mod and change when the mod is built and the server restarts (Quick test does both).";
 		if (!own)
-			note = note + "\\n\\n" + s_Cls + " is a vanilla item: the change goes to Change vanilla in DayZ Mod Maker.";
+			note = note + "\\n\\n" + s_Cls + " is a vanilla item: the change goes to Change vanilla in DayZ AIO.";
 		m.Info(head + "\\n\\nPick a value, type the new one in Value, and press Change it.\\n\\n" + note);
 	}
 

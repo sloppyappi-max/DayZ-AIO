@@ -440,7 +440,7 @@
         <h3>4. Make it</h3>
         ${d ? `<div class="row"><button class="primary big" data-rm="build" ${p && validName(S.name) && !busy() ? '' : 'disabled'}>Make the map</button>${busy() ? '<button data-rm="cancel">Stop</button>' : ''}</div>
           <p class="hint" style="margin-top:8px">Downloads the real heights (AWS Terrain Tiles) and the roads, buildings, water and woods (OpenStreetMap), then builds the DayZ map from them. Downloads are kept, so making it again is faster.</p>`
-        : '<p class="hint">Making maps needs the Windows app (DayZModMaker.exe): it downloads the real heights and map data and writes the map files on your PC. You can still look around the globe here.</p>'}
+        : '<p class="hint">Making maps needs the Windows app (DayZAIO.exe): it downloads the real heights and map data and writes the map files on your PC. You can still look around the globe here.</p>'}
       </div>`;
   }
   function resultsHtml() {

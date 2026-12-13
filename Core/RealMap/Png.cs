@@ -1,6 +1,6 @@
 using System.IO.Compression;
 
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>An 8-bit image, rows top to bottom, Channels bytes per pixel (1 gray, 2 gray+alpha, 3 RGB, 4 RGBA).</summary>
 public sealed class Image8

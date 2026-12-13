@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>One object placed on the map: a model and its 4×3 matrix (aside, up, dir, position).</summary>
 public sealed class WrpObject

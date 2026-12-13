@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace DayZModMaker.Core;
+namespace DayZAIO.Core;
 
 /// <summary>A DayZ mod downloaded from the Steam Workshop.</summary>
 public sealed record WorkshopMod(string Id, string Name, string Path, string FolderName, int Keys);

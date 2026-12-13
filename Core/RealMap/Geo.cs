@@ -1,4 +1,4 @@
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>A point on the map in metres: X east, Z north, (0,0) is the south-west corner (DayZ's own axes).</summary>
 public readonly record struct P2(double X, double Z)

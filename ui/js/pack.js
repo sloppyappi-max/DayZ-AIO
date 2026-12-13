@@ -1,4 +1,4 @@
-// Binary packers used by DayZ Mod Maker: SHA-1, CRC-32, PBO (Bohemia archive) and ZIP.
+// Binary packers used by DayZ AIO: SHA-1, CRC-32, PBO (Bohemia archive) and ZIP.
 // No dependencies, works offline from file:// and in Node (for tests).
 (function (root) {
   'use strict';

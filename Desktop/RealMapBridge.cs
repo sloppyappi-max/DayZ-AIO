@@ -2,10 +2,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
-using DayZModMaker.Core;
-using DayZModMaker.Core.RealMap;
+using DayZAIO.Core;
+using DayZAIO.Core.RealMap;
 
-namespace DayZModMaker.Desktop;
+namespace DayZAIO.Desktop;
 
 /// <summary>
 /// The real-world map maker (realmap.*): find a place, make the map from real heights and OpenStreetMap, measure DayZ's

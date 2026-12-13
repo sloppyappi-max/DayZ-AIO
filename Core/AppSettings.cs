@@ -1,9 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace DayZModMaker.Core;
+namespace DayZAIO.Core;
 
-/// <summary>User settings, stored as JSON in %AppData%\DayZModMaker\settings.json.</summary>
+/// <summary>User settings, stored as JSON in %AppData%\DayZAIO\settings.json (moved from %AppData%\DayZModMaker).</summary>
 public sealed class AppSettings
 {
     public string? DayZDir { get; set; }
@@ -14,7 +14,7 @@ public sealed class AppSettings
     public List<string> Recent { get; set; } = new();
 
     public static string DefaultFolder { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DayZModMaker");
+        AppFolders.Pick(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DayZAIO", AppFolders.OldName);
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -57,9 +57,9 @@ public sealed class AppSettings
         if (Recent.Count > max) Recent.RemoveRange(max, Recent.Count - max);
     }
 
-    /// <summary>Where builds go when the user hasn't picked a folder: Documents\DayZ Mod Maker.</summary>
+    /// <summary>Where builds go when the user hasn't picked a folder: Documents\DayZ AIO (Documents\DayZ Mod Maker if that's where they already are).</summary>
     public string EffectiveOutputDir =>
         string.IsNullOrWhiteSpace(OutputDir)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DayZ Mod Maker")
+            ? AppFolders.Keep(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DayZ AIO", AppFolders.OldDocuments)
             : OutputDir!;
 }

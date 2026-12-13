@@ -1,4 +1,4 @@
-// Reference data for DayZ Mod Maker: vanilla base classes, loot tags, code snippets and starter templates.
+// Reference data for DayZ AIO: vanilla base classes, loot tags, code snippets and starter templates.
 (function (root) {
   'use strict';
 

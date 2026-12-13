@@ -1,4 +1,4 @@
-// Map view for DayZ Mod Maker: a top-down map on a canvas that you can zoom (wheel), move (drag) and click.
+// Map view for DayZ AIO: a top-down map on a canvas that you can zoom (wheel), move (drag) and click.
 // x runs west to east and z south to north, the same as in-game positions, iZurvive and admin tools.
 (function (root) {
   'use strict';

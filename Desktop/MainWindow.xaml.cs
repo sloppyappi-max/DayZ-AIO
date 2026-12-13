@@ -4,7 +4,7 @@ using System.IO;
 using System.Windows;
 using Microsoft.Web.WebView2.Core;
 
-namespace DayZModMaker.Desktop;
+namespace DayZAIO.Desktop;
 
 public partial class MainWindow : Window
 {
@@ -59,9 +59,9 @@ public partial class MainWindow : Window
         }
         catch (WebView2RuntimeNotFoundException)
         {
-            Status.Text = "DayZ Mod Maker needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.\n\n" +
+            Status.Text = "DayZ AIO needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.\n\n" +
                           "It comes with Windows 10 and 11. Install it from Microsoft (search \"WebView2 Runtime\"), " +
-                          "then open DayZ Mod Maker again.";
+                          "then open DayZ AIO again.";
         }
     }
 
@@ -76,7 +76,7 @@ public partial class MainWindow : Window
     {
         _docTitle = string.IsNullOrWhiteSpace(title) ? "Untitled" : title;
         _dirty = dirty;
-        Title = $"{(dirty ? "● " : "")}{_docTitle} – DayZ Mod Maker";
+        Title = $"{(dirty ? "● " : "")}{_docTitle} – DayZ AIO";
     }
 
     public void CloseWithoutAsking()
@@ -88,7 +88,7 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (_allowClose || !_dirty || _bridge == null) return;
-        var r = MessageBox.Show(this, $"Save changes to {_docTitle} before closing?", "DayZ Mod Maker",
+        var r = MessageBox.Show(this, $"Save changes to {_docTitle} before closing?", "DayZ AIO",
             MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
         if (r == MessageBoxResult.No) return;
         e.Cancel = true;

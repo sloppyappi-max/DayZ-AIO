@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 public sealed record Progress(string Step, double Fraction, string Text);
 
@@ -15,7 +15,7 @@ public sealed record PlaceResult(string Name, string Detail, double Lat, double 
 /// </summary>
 public sealed class GeoClient : IDisposable
 {
-    public const string UserAgent = "DayZModMaker/2.5 (DayZ map maker desktop app)";
+    public const string UserAgent = "DayZAIO/2.8 (DayZ map maker desktop app)";
     public const string TerrainUrl = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{0}/{1}/{2}.png";
     public static readonly string[] OverpassUrls = { "https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter" };
     public const string NominatimUrl = "https://nominatim.openstreetmap.org/search";

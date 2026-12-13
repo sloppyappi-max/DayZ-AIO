@@ -1,4 +1,4 @@
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 public static partial class WorldGen
 {

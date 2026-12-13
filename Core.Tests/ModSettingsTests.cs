@@ -1,7 +1,7 @@
-using DayZModMaker.Core;
+using DayZAIO.Core;
 using Xunit;
 
-namespace DayZModMaker.Core.Tests;
+namespace DayZAIO.Core.Tests;
 
 public class ModSettingsTests
 {

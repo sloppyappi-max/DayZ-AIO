@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 
-namespace DayZModMaker.Core;
+namespace DayZAIO.Core;
 
 /// <summary>Runs Bohemia's DayZ Tools (free on Steam): key creation, signing and image conversion.</summary>
 public sealed class DayZTools

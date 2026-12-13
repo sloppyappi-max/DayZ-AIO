@@ -1,4 +1,4 @@
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>
 /// A square grid laid over the map. Image grids (<see cref="NorthUp"/>) have pixel centres at (c+0.5)·Cell with

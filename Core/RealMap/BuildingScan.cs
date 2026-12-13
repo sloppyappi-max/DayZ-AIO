@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>A building measured in game: its class, model and box (model space, metres).</summary>
 public sealed record ScannedModel(string Class, string Model, double MinX, double MinY, double MinZ, double MaxX, double MaxY, double MaxZ);
@@ -21,7 +21,7 @@ public static class BuildingScan
 
     /// <summary>The mission script (init.c). It writes $profile:dzmm_buildings.txt and ends with a line "END".</summary>
     public static string InitC() => """
-        // DayZ Mod Maker: measures DayZ's buildings for the real-world map maker, then stops the server.
+        // DayZ AIO: measures DayZ's buildings for the real-world map maker, then stops the server.
         class DZMM_Scan
         {
         	static ref DZMM_Scan s_Scan;
@@ -217,7 +217,7 @@ public static class BuildingScan
         var text = File.ReadAllText(cfg);
         if (ConfigPatcher.GetCfgValue(text, "template") == null) throw new InvalidDataException("serverDZ.cfg has no template line (class Missions → class DayZ).");
         text = ConfigPatcher.SetCfgValue(text, "template", $"\"{Mission}\"");
-        text = ConfigPatcher.SetCfgValue(text, "hostname", "\"DayZ Mod Maker building scan\"");
+        text = ConfigPatcher.SetCfgValue(text, "hostname", "\"DayZ AIO building scan\"");
         text = ConfigPatcher.SetCfgValue(text, "password", "\"dzmm-scan\"");
         File.WriteAllText(Path.Combine(serverDir, ConfigFile), text);
         var profiles = Path.Combine(serverDir, ProfilesFolder);

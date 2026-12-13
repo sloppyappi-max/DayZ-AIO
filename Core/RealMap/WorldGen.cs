@@ -1,4 +1,4 @@
-namespace DayZModMaker.Core.RealMap;
+namespace DayZAIO.Core.RealMap;
 
 /// <summary>What the user picked on the Real-world map page.</summary>
 public sealed class RealMapOptions

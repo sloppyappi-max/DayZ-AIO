@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-namespace DayZModMaker.Core;
+namespace DayZAIO.Core;
 
 /// <summary>
 /// The settings files of the server's mods: most mods keep them in the server's profile folder (profiles\ModName\…),
