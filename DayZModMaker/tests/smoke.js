@@ -444,7 +444,7 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
   const html = fs.readFileSync(path.join(__dirname, '..', 'ui', 'index.html'), 'utf8');
   const order = ['js/testmenu.js', 'js/settingsmenu.js', 'js/app.js'].map((f) => html.indexOf(`<script src="${f}">`));
   assert(order.every((i) => i > 0) && order[0] < order[1] && order[1] < order[2], 'index.html loads settingsmenu.js after testmenu.js and before app.js');
-  const make = (st) => {
+  const make = (st, tweak) => {
     const p = C.TEMPLATES['Vehicles, airdrops & admin']();
     p.meta.name = 'SetMod';
     p.admin.enabled = true; p.admin.ids = ['76561198000000099'];
@@ -452,6 +452,7 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
     p.features.broadcast = { enabled: true, minutes: 15, title: 'Server', messages: ['One', 'Two'] };
     p.features.time = { mode: 'fixed', hour: 6 };
     p.features.zones = { enabled: true, god: true, message: false, clearAI: false, list: [{ name: 'Hub', pos: '100 100', radius: 50 }] };
+    if (tweak) tweak(p);
     p.settings = st;
     return G.generate(p, new Map());
   };
@@ -474,6 +475,20 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
   assert(win.pboFiles.some((f) => f.path === 'gui/SetMod_settings.layout') && file(win, 'SettingsMenu.c').includes('KeyCode.KC_HOME'), 'the window: layout and the chosen key');
   assert(!file(win, 'SettingsClient.c').includes('modded class EmoteManager'), 'Home is not a gesture key');
   assert(file(make({ enabled: true, menu: true, key: 'F9', ids: '' }), 'SettingsClient.c').includes('modded class EmoteManager'), 'F9 is a gesture key: the gesture is stopped');
+  // fixes from the 2.7.1 review
+  const winS = file(win, 'SettingsServer.c'), winC = file(win, 'SettingsClient.c'), winM = file(win, 'SettingsMenu.c');
+  assert(winS.includes('Send(player, "admin", "", "1")') && winC.includes('if (!s_Admin)\n\t\t\treturn false;') && winM.includes('!SetMod_SettingsClient.s_Admin'), 'only admins\' games treat the key as the window\'s (players keep their gesture)');
+  assert(winM.includes('bool Typing()') && winM.includes('!(mine && m_SetMod_SettingsMenu.Typing())'), 'the key doesn\'t close the window while a value is typed (Home, End...)');
+  assert(winC.includes('override void OnSelectPlayer()') && winC.includes('"hello"') && winS.includes('if (cmd == "hello")'), 'a game asks for the values when it gets its character (join, respawn, reconnect)');
+  const load = file(win, 'Settings.c').split('static void Load()')[1].split('static void Save()')[0];
+  assert((load.match(/ApplyAll\(\);/g) || []).length === 3, 'the switches follow the settings however the file loads (new, unreadable, read)');
+  const stam = make({ enabled: true, menu: false, key: 'F9', ids: '' }, (p) => { p.features.noStamina = true; });
+  const stamC = file(stam, 'SettingsClient.c');
+  assert(stam.client && stamC.includes('static void Receive') && stamC.includes('static void Hello') && !stamC.includes('KeyDown') && !file(stam, 'SettingsMenu.c'), 'chat only, but players have the mod (stamina): their games still learn the values');
+  assert(!file(stam, 'SettingsServer.c').includes('Only admins can change') && file(stam, 'MissionServer.c').includes('SetMod_SettingsServer.OnConnect(player)'), 'without the window, games only receive values');
+  const ms = file(win, 'MissionServer.c');
+  assert(ms.includes('pb.SetAllowDamage(inside < 0 && !(pb.GetIdentity() && m_SetMod_God.Find(pb.GetIdentity().GetPlainId()) >= 0));'), 'an admin with /god stays unhurt when leaving a safe zone');
+  assert(ms.includes('m_SetMod_God.RemoveItem(identity.GetPlainId());') && ms.includes('admin.m_SetMod_Zone = -1;'), '/god is cleared for a new character, and a zone protects again after /god off');
   assert(S.rpcBase('SetMod') >= 48400000 && S.rpcBase('SetMod') < 48500000 && S.rpcBase('SetMod') % 2 === 0, 'RPC ids apart from the Test menu\'s');
   const p = C.TEMPLATES['Blank mod']();
   p.settings = { enabled: true, menu: true, key: 'F9', ids: '' };

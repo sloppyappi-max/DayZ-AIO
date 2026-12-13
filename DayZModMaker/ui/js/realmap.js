@@ -628,6 +628,8 @@
       const u16 = (b64) => { if (!b64) return null; const b = fromB64(b64); return new Uint16Array(b.buffer, b.byteOffset, b.length >> 1); };
       const settings = Object.assign({}, BOUND_DEFAULTS, r.settings || {});
       settings.regions = (settings.regions || []).filter((g) => g && Array.isArray(g.points)).map((g) => ({ name: String(g.name || ''), tier: g.tier || 4, on: g.on !== false, points: g.points.slice() }));
+      // a map file without distances (made again by an older version) can only use shares: Save would refuse the rest
+      if (!(r.coast && r.spawn)) settings.mode = 'share';
       loot = { name: opened.name, n: r.n, size: r.size, score: fromB64(r.score), usage: fromB64(r.usage), paint: fromB64(r.paint), coast: u16(r.coast), spawn: u16(r.spawn), buildings: Array.isArray(r.buildings) ? r.buildings : [], settings, mission: r.mission, dirty: false, error: '' };
       lootUndo = []; lootSel = -1; lootNew = null;
     } catch (e) { loot = { name: opened.name, error: e.message }; }
@@ -651,7 +653,7 @@
       <p class="hint">DayZ only spawns an item that has a tier (in types.xml, like <code>&lt;value name="Tier3"/&gt;</code>) in buildings that stand on land with that tier. So the tiers decide where the good loot is. The app worked them out from your map: the land nearest the coast (or the map edge) and the player spawns is Tier 1, then Tier 2 and Tier 3 further in, and military areas are Tier 4. Change how it draws the boundaries, draw tier zones of your own or paint over them wherever you like, then click <b>Save loot tiers</b>.</p>
       <div class="rm-loot">
         <div class="lt-map"><canvas id="rmLootCv" width="${loot.n}" height="${loot.n}" role="img" aria-label="Loot tier map of ${esc(opened.name)}. Paint on it with the mouse."></canvas>
-          <div class="mapxy" id="rmLootXY">${S.lootView === 'areas' ? 'What is where (the app works these out; they can\'t be painted)' : 'Paint with the mouse · hold Shift to rub out'}</div></div>
+          <div class="mapxy" id="rmLootXY">${S.lootView === 'areas' ? 'What is where (the app works these out; they can\'t be painted)' : lootHint()}</div></div>
         <div class="lt-side">
           <div class="lt-group"><b>Paint</b><div class="lt-brush">${brush}</div></div>
           <div class="lt-group"><b>Tool</b><div class="row">
@@ -718,7 +720,7 @@
     const list = loot.settings.regions || [];
     const opts = (v) => TIERS.slice(0, 5).map(([t, label]) => `<option value="${t}" ${t === v ? 'selected' : ''}>${label}</option>`).join('');
     return `<div class="lt-group"><b>Tier zones <span class="n">${list.length}</span></b>
-      <small class="hint">${lootNew ? `Drawing: click to add corners (${lootNew.length / 2} so far). Click the first corner, double-click or press Finish to close it. Esc cancels.`
+      <small class="hint">${lootNew ? `Drawing: click to add corners (${lootNew.length / 2} so far; right-click takes the last one back). Click the first corner, double-click or press Finish to close it. Esc cancels.`
         : 'Click on the map to start a zone and add its corners one by one. Click a zone to pick it, drag its corners to move them, right-click a corner to remove it. Zones go over the worked-out tiers; painting goes over zones.'}</small>
       <div class="row">${lootNew ? `<button class="small primary" data-rm="lzfinish" ${lootNew.length >= 6 ? '' : 'disabled'}>Finish zone</button><button class="small" data-rm="lzcancel">Cancel</button>`
         : '<button class="small" data-rm="lznew">+ New zone</button>'}</div>
@@ -868,10 +870,16 @@
         for (let x = Math.max(0, Math.ceil(xs[k] - 0.5)); x <= Math.min(n - 1, Math.floor(xs[k + 1] - 0.5)); x++) loot.paint[y * n + x] = v;
     }
   }
+  // what the mouse does now
+  function lootHint() {
+    if (S.lootMode !== 'zones') return 'Paint with the mouse · hold Shift to rub out';
+    if (lootNew) return 'Click to add corners (right-click takes the last back) · click the first one, double-click or Enter to finish · Esc cancels';
+    return 'Click a zone to pick it, or click elsewhere to start a new one';
+  }
   function lootSay(c, r) {
     const el = $('#rmLootXY');
     if (!el || !loot) return;
-    if (c < 0 || r < 0 || c >= loot.n || r >= loot.n) { el.textContent = 'Paint with the mouse · hold Shift to rub out'; return; }
+    if (c < 0 || r < 0 || c >= loot.n || r >= loot.n) { el.textContent = lootHint(); return; }
     const i = r * loot.n + c, u = loot.usage[i], t = (lootLast || lootTiers())[i];
     if (u & SEA) { el.textContent = 'Sea'; return; }
     const areas = AREAS.filter(([bit]) => u & bit).map(([, l]) => l);
@@ -928,6 +936,8 @@
       if (S.lootMode === 'zones') {
         const q = pos(e), list = loot.settings.regions, sel = list[lootSel];
         if (lootNew) {
+          // right-click takes the last corner away again
+          if (e.button === 2) { if (lootNew.length > 2) { lootNew.splice(-2, 2); lootOverlay(); lootSide(); } return; }
           if (e.button !== 0) return;
           const cm = loot.size / loot.n, L = lootNew.length;
           const near = (j) => Math.hypot(lootNew[j] / cm - q.px, (loot.size - lootNew[j + 1]) / cm - q.py) <= q.near;
@@ -1205,7 +1215,7 @@
     },
     lclear: async () => {
       if (!loot || !loot.paint || !loot.paint.some((v) => v)) { ctx.toast('Nothing is painted'); return; }
-      if (!(await ctx.ask('Rub out all your painting, so every tier is the one the app worked out (and your tier zones)?'))) return;
+      if (!(await ctx.ask('Rub out all your painting? Every place gets the tier the app worked out again (or its tier zone\'s). Your tier zones stay.'))) return;
       lootPush();
       loot.paint.fill(0);
       lootChanged(); lootSide();
@@ -1303,12 +1313,15 @@
     root.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.target.id === 'rmQuery') { e.preventDefault(); ACT.search(); }
     });
-    // Esc stops drawing a tier zone, Enter finishes it
-    document.addEventListener('keydown', (e) => {
-      if (!lootNew || !root || !root.isConnected || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-      if (e.key === 'Escape') { e.preventDefault(); ACT.lzcancel(); }
-      if (e.key === 'Enter') { e.preventDefault(); ACT.lzfinish(); }
-    });
+    // Esc stops drawing a tier zone, Enter finishes it (one listener, however often the page is shown)
+    if (!bindPage.keys) {
+      bindPage.keys = true;
+      document.addEventListener('keydown', (e) => {
+        if (!lootNew || !root || !root.isConnected || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+        if (e.key === 'Escape') { e.preventDefault(); ACT.lzcancel(); }
+        if (e.key === 'Enter') { e.preventDefault(); ACT.lzfinish(); }
+      });
+    }
   }
 
   function mount(el, c) {

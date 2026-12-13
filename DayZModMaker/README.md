@@ -86,7 +86,8 @@ Farm, Industrial, Military, Hunting) from the real land use. Under the map's pre
     6 km inland is Tier 4). Maps made before version 2.7 need making again to get the distances.
   - Turn **Military areas are Tier 4** and **soft edges** (where two tiers meet, both spawn) on or off.
 - Draw **tier zones**: click the corners of an area to make a zone with a name and a tier (Tier 1–4 or No loot).
-  Click the first corner again, double-click or press Enter to close it. Pick a zone to drag its corners
+  Click the first corner again, double-click or press Enter to close it; while drawing, right-click takes back the
+  last corner and Esc stops. Pick a zone to drag its corners
   (right-click removes one), rename it, change its tier, switch it off or delete it. Zones go over the worked-out
   tiers and are kept when you change the boundaries or make the map again.
 - **Paint** Tier 1–4 or **No loot** with a brush, or **draw around an area** to fill it; Shift rubs out back to the
@@ -296,8 +297,9 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
 
 - **The settings window** (optional): admins press **F9** (or F10, F11, Home, End, Insert, Page Up/Down, Pause) for a
   window with the groups on the left and the settings on the right. Changed settings are shown in amber; type a value
-  and press Enter (or **Set**), use **On / Off** for switches, **Reset** for one setting or **Reset all**. The window
-  makes the mod one that players load too. Without it, the mod stays server only.
+  and press Enter (or **Set**), use **On / Off** for switches, **Reset** for one setting or **Reset all**. Only admins'
+  games use the key (everyone else keeps their F-key gesture). The window makes the mod one that players load too.
+  Without it, the settings add nothing for players to download.
 - **Chat** (always): `/settings` lists the groups, `/get group` shows a group's settings, `/set name value` changes
   one, `/set name default` puts it back.
 - **Who can**: the Steam64 IDs on Admin tools and on the card, plus any in `profiles\<ModName>\admins.txt`

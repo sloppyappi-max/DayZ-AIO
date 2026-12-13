@@ -466,7 +466,9 @@ ${[
 			if (m_${mod}_God.Find(id) >= 0)
 			{
 				m_${mod}_God.RemoveItem(id);
-				admin.SetAllowDamage(true);
+				admin.SetAllowDamage(true);${activeZones(p).length ? `
+				// in a safe zone: the zone check puts its own protection back
+				admin.m_${mod}_Zone = -1;` : ''}
 				${mod}_Tell(admin, "God mode off: you can be hurt again.");
 			}
 			else
@@ -1066,6 +1068,9 @@ ${tellAll('Restart', 'text', 12)}
       S.add('Safe zones', 'zones.message', 'Tell players when they enter or leave', 'bool', z.message ? '1' : '0', 0, 1, 'A message when a player walks in or out.');
       S.add('Safe zones', 'zones.clearai', 'Remove infected and animals inside', 'bool', z.clearAI ? '1' : '0', 0, 1, 'Checked every 10 seconds.');
       S.change(['zones.on', 'zones.god'], `${mod}_ZonesReset();`);
+      // an admin with /god on stays unhurt when they walk out of a zone
+      const godOn = p.admin && p.admin.enabled && adminIds(p).length && adminOn(p, 'god');
+      const notGod = godOn ? ` && !(pb.GetIdentity() && m_${mod}_God.Find(pb.GetIdentity().GetPlainId()) >= 0)` : '';
       onInit.push(`		GetGame().GetCallQueue(CALL_CATEGORY_GAMEPLAY).CallLater(${mod}_CheckZones, 2000, true);`);
       onInit.push(`		GetGame().GetCallQueue(CALL_CATEGORY_GAMEPLAY).CallLater(${mod}_ClearZones, 10000, true);`);
       let body = `	// Safe zones: ${zones.map((x) => x.name).join(', ').replace(/[\r\n]+/g, ' ')}\n`;
@@ -1110,7 +1115,7 @@ ${tellAll('Restart', 'text', 12)}
 			if (inside == pb.m_${mod}_Zone)
 				continue;
 			if (god)
-				pb.SetAllowDamage(inside < 0);
+				pb.SetAllowDamage(inside < 0${notGod});
 			if (tell && inside >= 0)
 			{
 				string entered = "You entered " + names[inside] + ".";
@@ -1139,7 +1144,7 @@ ${tellAll('Restart', 'text', 12)}
 			PlayerBase pb = PlayerBase.Cast(m);
 			if (!pb || pb.m_${mod}_Zone < 0)
 				continue;
-			pb.SetAllowDamage(true);
+			pb.SetAllowDamage(${godOn ? notGod.slice(4) : 'true'});
 			pb.m_${mod}_Zone = -1;
 		}
 		${mod}_CheckZones();
@@ -1338,13 +1343,20 @@ ${tellAll('Restart', 'text', 12)}
       methods.push(body);
     }
     serverExtras(p, mod, tellAll, onInit, fields, methods, live, run, S, chat);
+    // /god belongs to one character: a new one (or the same after a reconnect) starts without it
+    if (p.admin && p.admin.enabled && adminIds(p).length && adminOn(p, 'god')) {
+      onConnect.push(`		if (identity)\n\t\t\tm_${mod}_God.RemoveItem(identity.GetPlainId());`);
+    }
     const st = settingsOpts(p);
     const SM = root.DZSettings;
     const useSettings = st.enabled && defs.length > 0 && !!SM;
+    // players' games learn the values too when they load the mod: for the window, or because other features need it
+    // (unlimited stamina also runs in their games)
+    const sync = useSettings && (st.menu || needsClient(p, out));
     if (useSettings) {
       // first: the saved values are in before any timer reads them
       onInit.unshift(`		${mod}_SettingsServer.Start();`, `		${mod}_Config.Changed().Insert(${mod}_SettingChanged);`);
-      if (st.menu) onConnect.push(`		if (player)\n\t\t\t${mod}_SettingsServer.OnConnect(player);`);
+      if (sync) onConnect.push(`		if (player)\n\t\t\t${mod}_SettingsServer.OnConnect(player);`);
       chat.unshift({ code: `		if (${mod}_SettingsServer.ChatCommand(sender, line))\n\t\t\treturn;` });
       methods.push(
 `	// A setting changed in game ("*" = all of them): timers and the world follow at once.
@@ -1400,14 +1412,12 @@ ${chat.map((c) => c.code).join('\n')}
       out.game.push({ name: 'Settings.c', code: SM.registry(mod, defs, { name: p.meta.name || mod, enabled: useSettings, menu: useSettings && st.menu, key: st.key, live: live.length > 0 }) });
     }
     if (useSettings) {
-      const o = { name: p.meta.name || mod, enabled: true, menu: st.menu, key: st.key, ids: st.ids };
+      const o = { name: p.meta.name || mod, enabled: true, menu: st.menu, sync, key: st.key, ids: st.ids };
       out.world.push({ name: 'SettingsServer.c', code: SM.serverC(mod, o, SM.rpcBase(mod)) });
-      if (st.menu) {
-        out.world.push({ name: 'SettingsClient.c', code: SM.clientC(mod, o) });
-        out.mission.push({ name: 'SettingsMenu.c', code: SM.menuC(mod, o) });
-      }
+      if (sync) out.world.push({ name: 'SettingsClient.c', code: SM.clientC(mod, o) });
+      if (st.menu) out.mission.push({ name: 'SettingsMenu.c', code: SM.menuC(mod, o) });
     }
-    out.settings = { defs, enabled: useSettings, menu: useSettings && st.menu, key: st.key, ids: st.ids };
+    out.settings = { defs, enabled: useSettings, menu: useSettings && st.menu, sync, key: st.key, ids: st.ids };
     if (fields.length || onInit.length || onConnect.length || onDisconnect.length || methods.length) {
       const parts = [];
       if (fields.length) parts.push(fields.join('\n'));

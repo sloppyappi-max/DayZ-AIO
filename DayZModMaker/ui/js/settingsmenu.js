@@ -351,6 +351,7 @@ ${o.enabled ? `
 		All();
 		if (!FileExist(FILE))
 		{
+			ApplyAll();
 			Save();
 			return;
 		}
@@ -358,7 +359,9 @@ ${o.enabled ? `
 		string error;
 		if (!JsonFileLoader<${mod}_SettingsFile>.LoadFile(FILE, data, error) || !data || !data.Settings)
 		{
+			// the file is kept as it is (it's saved again only when a setting changes)
 			Print("[${mod}] Settings: could not read " + FILE + " (" + error + "). Using the values from DayZ Mod Maker.");
+			ApplyAll();
 			return;
 		}
 		int used = 0;
@@ -385,13 +388,18 @@ ${o.enabled ? `
 				used++;
 			s.Value = clean;
 		}
-		foreach (${mod}_Setting each : All())
-		{
-			Apply(each);
-		}
+		ApplyAll();
 		s_Version++;
 		Print("[${mod}] Settings: " + used.ToString() + " changed in game.");
 		Save();
+	}
+
+	static void ApplyAll()
+	{
+		foreach (${mod}_Setting s : All())
+		{
+			Apply(s);
+		}
 	}
 
 	static void Save()
@@ -421,22 +429,24 @@ ${o.enabled ? `
   }
 
   // ---------------------------------------------------------------- 4_World: who may change them, chat commands
+  // o.sync: players have the mod (for the window, or for other features), so their games learn the values too
   function serverC(mod, o, rpc) {
     const ids = o.ids || [];
     const menu = o.menu;
+    const sync = menu || o.sync;
     return `// ${mod}: settings in game. Admins (Steam64 IDs) change them with ${menu ? keyName(o.key) + ' or ' : ''}chat commands:
 //   /settings            ${menu ? 'opens the settings window' : 'how it works'}
 //   /get                 the groups;  /get welcome  every welcome setting and its value
 //   /set name value      changes one, for example /set welcome.seconds 20;  /set name default  puts it back
 // More admins: profiles\\${mod}\\admins.txt on the server, one Steam64 ID per line (read at server start).
-${menu ? `const int ${mod}_RPC_SET = ${rpc};
+${sync ? `const int ${mod}_RPC_SET = ${rpc};
 const int ${mod}_RPC_GOT = ${rpc + 1};
 ` : ''}
 class ${mod}_SettingsServer
 {
 	static const string ADMINS = "$profile:${mod}/admins.txt";
 	protected static ref array<string> s_Admins;
-
+${sync ? '\tprotected static ref map<string, int> s_Hello;\n' : ''}
 	static void Start()
 	{
 		${mod}_Config.Load();
@@ -506,7 +516,7 @@ ${ids.map((id) => `\t\ts_Admins.Insert(${es(id)});\n`).join('')}		if (!FileExist
 		if (player)
 			NotificationSystem.SendNotificationToPlayerExtended(player, 8, "Settings", text);
 	}
-${menu ? `
+${sync ? `
 	static void Send(PlayerBase player, string kind, string key, string value)
 	{
 		if (player && player.GetIdentity())
@@ -522,18 +532,33 @@ ${menu ? `
 		}
 	}
 
-	// a new player: their game learns the values changed in game
+	// a new player: their game learns the values changed in game${menu ? ', and an admin\'s game that the window key is theirs' : ''}
 	static void OnConnect(PlayerBase player)
 	{
 		SendAll(player, true);
-	}
+${menu ? `		if (Allowed(player.GetIdentity()))
+			Send(player, "admin", "", "1");
+` : ''}	}
 
-	// from the settings window in an admin's game
+	// from a player's game: "hello" when it gets its character${menu ? ' (anyone), or the settings window\'s commands (admins)' : ''}
 	static void Command(PlayerBase player, PlayerIdentity sender, string cmd, string key, string value)
 	{
 		if (!player || !sender || !player.GetIdentity() || player.GetIdentity().GetId() != sender.GetId())
 			return;
-		if (!Allowed(sender))
+		if (cmd == "hello")
+		{
+			// once every few seconds per player is plenty
+			if (!s_Hello)
+				s_Hello = new map<string, int>;
+			int now = GetGame().GetTime();
+			string id = sender.GetId();
+			if (s_Hello.Contains(id) && now - s_Hello.Get(id) < 3000)
+				return;
+			s_Hello.Set(id, now);
+			OnConnect(player);
+			return;
+		}
+${menu ? `		if (!Allowed(sender))
 		{
 			Tell(player, "Only admins can change these settings.");
 			return;
@@ -545,12 +570,12 @@ ${menu ? `
 			return;
 		}
 		Send(player, "msg", "", Change(player, cmd, key, value));
-	}
+` : ''}	}
 ` : ''}
 	// every game learns a new value (key "*": all of them)
 	static void Sync(string key)
 	{
-${menu ? `		array<Man> players = new array<Man>;
+${sync ? `		array<Man> players = new array<Man>;
 		GetGame().GetPlayers(players);
 		${mod}_Setting one = ${mod}_Config.Find(key);
 		foreach (Man m : players)
@@ -686,17 +711,30 @@ ${menu ? `			SendAll(player, false);
 `;
   }
 
-  // ---------------------------------------------------------------- 4_World: the game side (menu only)
+  // Hello: this game got its character (joined, respawned or reconnected). Values from an earlier visit can be
+  // stale (scripts stay loaded between servers), so they go back to the mod's own, and the server sends its changes.
+  function selectC(mod, menu) {
+    return `
+	static void Hello(PlayerBase player)
+	{
+		${mod}_Config.Defaults();
+		${mod}_Config.ApplyAll();
+${menu ? '\t\ts_Admin = false;\n' : ''}		s_Version++;
+		GetGame().RPCSingleParam(player, ${mod}_RPC_SET, new Param3<string, string, string>("hello", "", ""), true);
+	}
+`;
+  }
+
+  // ---------------------------------------------------------------- 4_World: the game side
+  // With the window: the values, the key and what the server says. Without (o.menu false): only the values, for
+  // features that run in the players' games too (unlimited stamina).
   function clientC(mod, o) {
     const K = keyCode(o.key);
-    return `// ${mod}: what this game knows about the settings window. ${keyName(o.key)} opens it (admins only: the server checks).
+    if (!o.menu) {
+      return `// ${mod}: the settings changed in game, as this game learns them from the server.
 class ${mod}_SettingsClient
 {
 	static int s_Version;
-	static string s_Status = "";
-	static bool s_Open;
-	static int s_OpenTime;
-	static int s_KeyTime;
 
 	static void Receive(string kind, string key, string value)
 	{
@@ -705,8 +743,56 @@ class ${mod}_SettingsClient
 			${mod}_Config.Store(key, value);
 			s_Version++;
 		}
+	}
+
+${selectC(mod, false)}}
+
+modded class PlayerBase
+{
+	override void OnSelectPlayer()
+	{
+		super.OnSelectPlayer();
+		if (GetInstanceType() == DayZPlayerInstanceType.INSTANCETYPE_CLIENT)
+			${mod}_SettingsClient.Hello(this);
+	}
+
+	override void OnRPC(PlayerIdentity sender, int rpc_type, ParamsReadContext ctx)
+	{
+		super.OnRPC(sender, rpc_type, ctx);
+		if (rpc_type != ${mod}_RPC_GOT || GetGame().IsServer())
+			return;
+		Param3<string, string, string> data = new Param3<string, string, string>("", "", "");
+		if (ctx.Read(data))
+			${mod}_SettingsClient.Receive(data.param1, data.param2, data.param3);
+	}
+}
+`;
+    }
+    return `// ${mod}: what this game knows about the settings window. ${keyName(o.key)} opens it for admins (the server checks again).
+class ${mod}_SettingsClient
+{
+	static int s_Version;
+	static string s_Status = "";
+	static bool s_Open;
+	static int s_OpenTime;
+	static int s_KeyTime;
+	// the server said this player is an admin: only then is ${keyName(o.key)} the window's key${gestureKey(o.key) ? ' (everyone else keeps the gesture)' : ''}
+	static bool s_Admin;
+
+	static void Receive(string kind, string key, string value)
+	{
+		if (kind == "val")
+		{
+			${mod}_Config.Store(key, value);
+			s_Version++;
+		}
+		else if (kind == "admin")
+		{
+			s_Admin = true;
+		}
 		else if (kind == "open")
 		{
+			s_Admin = true;
 			s_Open = true;
 			s_OpenTime = GetGame().GetTime();
 		}
@@ -723,10 +809,12 @@ class ${mod}_SettingsClient
 		if (player)
 			GetGame().RPCSingleParam(player, ${mod}_RPC_SET, new Param3<string, string, string>(cmd, key, value), true);
 	}
-
-	// the menu key is down or was just pressed
+${selectC(mod, true)}
+	// an admin's menu key is down or was just pressed
 	static bool KeyDown()
 	{
+		if (!s_Admin)
+			return false;
 		if (KeyState(KeyCode.KC_${K}))
 			return true;
 		return GetGame().GetTime() - s_KeyTime < 600;
@@ -735,6 +823,13 @@ class ${mod}_SettingsClient
 
 modded class PlayerBase
 {
+	override void OnSelectPlayer()
+	{
+		super.OnSelectPlayer();
+		if (GetInstanceType() == DayZPlayerInstanceType.INSTANCETYPE_CLIENT)
+			${mod}_SettingsClient.Hello(this);
+	}
+
 	override void OnRPC(PlayerIdentity sender, int rpc_type, ParamsReadContext ctx)
 	{
 		super.OnRPC(sender, rpc_type, ctx);
@@ -783,14 +878,15 @@ modded class MissionGameplay
 
 	void ${mod}_SettingsUpdate()
 	{
-		if (!GetGame().GetPlayer())
+		if (!GetGame().GetPlayer() || !${mod}_SettingsClient.s_Admin)
 			return;
 		UIScriptedMenu top = GetGame().GetUIManager().GetMenu();
-		if (KeyState(KeyCode.KC_${K}))
+		bool mine = top && m_${mod}_SettingsMenu && top == m_${mod}_SettingsMenu;
+		if (KeyState(KeyCode.KC_${K}) && !(mine && m_${mod}_SettingsMenu.Typing()))
 		{
 			ClearKey(KeyCode.KC_${K});
 			${mod}_SettingsClient.s_KeyTime = GetGame().GetTime();
-			if (top && m_${mod}_SettingsMenu && top == m_${mod}_SettingsMenu)
+			if (mine)
 				m_${mod}_SettingsMenu.Close();
 			else if (!top)
 				${mod}_SettingsClient.Send("open", "", "");
@@ -865,6 +961,12 @@ class ${mod}_SettingsMenu extends UIScriptedMenu
 	{
 		if (m_Status)
 			m_Status.SetText(text);
+	}
+
+	// the value box has the keyboard
+	bool Typing()
+	{
+		return m_Value && GetFocus() == m_Value;
 	}
 
 	void Fill()

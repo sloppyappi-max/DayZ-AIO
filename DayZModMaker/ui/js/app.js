@@ -821,8 +821,8 @@
     return `<div class="card"><h3>Settings in game <small class="hint">${st.enabled ? (menu ? esc(key) + ' or ' : '') + '/settings' : 'for your admins'}</small></h3>
       ${chk('settings.enabled', st.enabled, 'Let admins change your mod\'s settings while the server runs', 'Welcome message, server messages, airdrops, safe zones, restart warnings, time of day, weather and the on/off switch of each feature. Changes work at once and are still there after a restart.', true)}
       ${st.enabled ? `
-        ${chk('settings.menu', menu, `A settings window in game (press ${esc(key)})`, 'Players then need your mod in their mod list (the launcher downloads it). Off: chat commands only, and players don\'t need to download anything for it.', true)}
-        ${menu ? `<div class="grid two">${sel('Key that opens the window', 'settings.key', st.key || 'F9', SM.KEYS, { rr: 1, hint: SM.gestureKey(st.key) ? 'An F key also plays a gesture in DayZ: your mod stops that for this key.' : '' })}</div>` : ''}
+        ${chk('settings.menu', menu, `A settings window in game (press ${esc(key)})`, 'Players then need your mod in their mod list (the launcher downloads it). Off: chat commands only, which adds nothing for players to download.', true)}
+        ${menu ? `<div class="grid two">${sel('Key that opens the window', 'settings.key', st.key || 'F9', SM.KEYS, { rr: 1, hint: SM.gestureKey(st.key) ? 'An F key also plays a gesture in DayZ: for admins your mod opens the window instead. Everyone else keeps the gesture.' : '' })}</div>` : ''}
         ${defs.length ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th>Setting group</th><th>What admins can change</th><th>In chat</th></tr></thead><tbody>
           ${groups.map((g) => `<tr><td><b>${esc(g.name)}</b></td><td>${esc(g.list.join(', '))}</td><td style="white-space:nowrap"><code>/get ${esc(g.prefix)}</code></td></tr>`).join('')}
         </tbody></table></div>

@@ -315,6 +315,10 @@
     },
     revert: () => { const p = cur.kind === 'json' ? parse(cur.orig) : {}; cur.text = cur.orig; cur.data = p.data; cur.dirty = false; cur.problem = ''; paintEdit(); },
     save: async () => {
+      if (cur.mode === 'form' && isOurs(cur.data)) {
+        const wrong = cur.data.Settings.find((e) => kindOf(e).t === 'num' && /number/.test(oursProblem(kindOf(e), e.Value)));
+        if (wrong) { ctx.notify(`${String(wrong.Name || wrong.Key).replace(/^[^:]*: /, '')}: type a number first.`, 'e'); return; }
+      }
       const text = currentText(), bad = problemOf(text);
       if (bad) { cur.problem = bad; paintEdit(); ctx.notify(bad, 'e'); return; }
       busy = true; paintState();
