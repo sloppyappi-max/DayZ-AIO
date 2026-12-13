@@ -78,10 +78,16 @@ internal sealed partial class Bridge
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
                 return MapState();
             }
+            case "realmap.loot":
+                return LootData(MapNameArg(a));
+            case "realmap.lootSave":
+                return await SaveLoot(MapNameArg(a), a);
             case "realmap.scan":
                 return await ScanBuildings();
             case "realmap.pack":
                 return await PackMap(MapNameArg(a));
+            case "realmap.navmesh":
+                return await MakeNavmesh(MapNameArg(a));
             case "realmap.server":
             {
                 var name = MapNameArg(a);
@@ -150,7 +156,15 @@ internal sealed partial class Bridge
                 if (hs.MissingTiles > 0) w.Notes.Add($"{hs.MissingTiles} height tiles couldn't be downloaded, so parts of the map are flat. Make the map again to retry them.");
                 progress.Report(new Progress("mission", 0.98, "Server mission"));
                 var missionDir = Path.Combine(dir, "mission", MissionWriter.MissionName(o.Name));
-                if (baseMission != null && Directory.Exists(baseMission)) log.AddRange(MissionWriter.Write(w, baseMission, missionDir));
+                // loot tiers: worked out again; what was painted stays if the map is the same place and size
+                var old = ReadInfo(dir);
+                var zones = LootTiers.Make(w);
+                var oldZones = LootTiers.Load(Path.Combine(dir, LootTiers.DataFile));
+                bool samePlace = old?.Options is { } oo && oo.Lat == o.Lat && oo.Lon == o.Lon && oo.Size == o.Size;
+                if (samePlace && oldZones != null) zones.Paint = oldZones.Paint;
+                var lootSettings = samePlace && old?.Loot != null ? old.Loot : new LootTiers.Settings();
+                LootTiers.Save(Path.Combine(dir, LootTiers.DataFile), zones);
+                if (baseMission != null && Directory.Exists(baseMission)) log.AddRange(MissionWriter.Write(w, baseMission, missionDir, zones, lootSettings));
                 else
                 {
                     if (Directory.Exists(missionDir)) Directory.Delete(missionDir, true);
@@ -162,6 +176,7 @@ internal sealed partial class Bridge
                     Options = o, Made = DateTime.Now, Seconds = Math.Round(sw.Elapsed.TotalSeconds),
                     Stats = stats, Notes = w.Notes.ToList(), Log = log, Textures = output.Textures.Count, Materials = output.Materials,
                     HeightZoom = hs.Zoom, Mission = Directory.Exists(missionDir) ? MissionWriter.MissionName(o.Name) : null,
+                    Loot = lootSettings,
                 };
                 File.WriteAllText(Path.Combine(dir, MapFile), JsonSerializer.Serialize(info, MapJson));
                 progress.Report(new Progress("done", 1, "Map made"));
@@ -188,6 +203,66 @@ internal sealed partial class Bridge
             preview = File.Exists(preview) ? "data:image/png;base64," + Convert.ToBase64String(File.ReadAllBytes(preview)) : null,
             status = MapStatus(name, dir),
         };
+    }
+
+    // ------------------------------------------------------------------ loot tiers
+    private object LootData(string name)
+    {
+        var dir = MapDir(name);
+        var info = ReadInfo(dir) ?? throw new FileNotFoundException($"There's no map called {name} yet.");
+        var z = LootTiers.Load(Path.Combine(dir, LootTiers.DataFile))
+                ?? throw new FileNotFoundException("This map was made with an older version, before loot tiers. Make it again (Make the map) to get them.");
+        var s = info.Loot ?? new LootTiers.Settings();
+        return new
+        {
+            n = LootTiers.N, size = z.Size,
+            score = Convert.ToBase64String(z.Score), usage = Convert.ToBase64String(z.Usage), paint = Convert.ToBase64String(z.Paint),
+            settings = s,
+            mission = info.Mission,
+            shares = LootTiers.Shares(z, LootTiers.Tiers(z, s)),
+        };
+    }
+
+    /// <summary>Saves what was painted and the settings, and writes areaflags.map into the map's mission (and the server's copy of it).</summary>
+    private async Task<object> SaveLoot(string name, JsonElement a)
+    {
+        var dir = MapDir(name);
+        var info = ReadInfo(dir) ?? throw new FileNotFoundException($"There's no map called {name} yet.");
+        var file = Path.Combine(dir, LootTiers.DataFile);
+        var z = LootTiers.Load(file) ?? throw new FileNotFoundException("Make the map again first: it has no loot tiers yet.");
+        byte[] paint;
+        try { paint = Convert.FromBase64String(Str(a, "paint") ?? ""); }
+        catch (FormatException) { throw new ArgumentException("The painted tiers didn't arrive whole. Try again."); }
+        if (paint.Length != LootTiers.N * LootTiers.N || paint.Any(p => p > LootTiers.NoLoot)) throw new ArgumentException("The painted tiers didn't arrive whole. Try again.");
+        var s = a.TryGetProperty("settings", out var se) && se.ValueKind == JsonValueKind.Object
+            ? new LootTiers.Settings { Tier1 = Int(se, "tier1", 30), Tier2 = Int(se, "tier2", 35), MilitaryTier4 = BoolOr(se, "militaryTier4", true), Blend = BoolOr(se, "blend", true) }.Clamped()
+            : new LootTiers.Settings();
+        z.Paint = paint;
+        var server = SteamLocator.IsServerDir(_settings.ServerDir) ? _settings.ServerDir : null;
+        var log = await Task.Run(() =>
+        {
+            var l = new List<string>();
+            LootTiers.Save(file, z);
+            info.Loot = s;
+            File.WriteAllText(Path.Combine(dir, MapFile), JsonSerializer.Serialize(info, MapJson));
+            var mission = info.Mission;
+            var missionDir = mission == null ? null : Path.Combine(dir, "mission", mission);
+            if (missionDir == null || !Directory.Exists(missionDir))
+            {
+                l.Add("Saved the tiers. The map has no server mission yet (set your DayZ Server folder and make the map again), so there is no areaflags.map to write.");
+                return l;
+            }
+            l.Add(MissionWriter.TierLine(LootTiers.WriteFlags(missionDir, z, s)));
+            var onServer = server == null ? null : Path.Combine(server, "mpmissions", mission!);
+            if (onServer != null && Directory.Exists(onServer))
+            {
+                File.Copy(Path.Combine(missionDir, LootTiers.FlagsFile), Path.Combine(onServer, LootTiers.FlagsFile), true);
+                l.Add($"Updated {Path.Combine(onServer, LootTiers.FlagsFile)}. Restart the server on this map to use them.");
+            }
+            else l.Add("Pack and install the map to put them on your server.");
+            return l;
+        });
+        return new { log, shares = LootTiers.Shares(z, LootTiers.Tiers(z, s)) };
     }
 
     // ------------------------------------------------------------------ measuring DayZ's buildings
@@ -287,7 +362,7 @@ internal sealed partial class Bridge
     private async Task<object> PackMap(string name)
     {
         var dir = MapDir(name);
-        var info = ReadInfo(dir) ?? throw new FileNotFoundException($"Make the map {name} first.");
+        if (ReadInfo(dir) == null) throw new FileNotFoundException($"Make the map {name} first.");
         var toolsDir = RequireTools();
         if (MapPacker.WorkDriveProblem() is string why) throw new InvalidOperationException(why);
         var server = SteamLocator.IsServerDir(_settings.ServerDir) ? _settings.ServerDir : null;
@@ -297,41 +372,8 @@ internal sealed partial class Bridge
         var progress = MapProgress("pack");
         try
         {
-            var log = await Task.Run(() =>
-            {
-                var l = new List<string>();
-                var tools = new DayZTools(toolsDir);
-                var textures = TerrainWriter.TexturesIn(dir, name);
-                int n = MapPacker.ConvertTextures(tools, dir, textures, progress, ct);
-                l.Add($"Converted {n} textures to .paa with ImageToPAA.");
-                l.AddRange(MapPacker.Pack(toolsDir, dir, name, progress, ct));
-                progress.Report(new Progress("pack", 0.92, "Signing the map"));
-                l.AddRange(tools.Sign(dir, name, keys));
-                progress.Report(new Progress("pack", 0.95, "Copying the map to your server and game"));
-                if (server != null)
-                {
-                    l.AddRange(ModFiles.InstallToServer(dir, name, server, null));
-                    var mission = info.Mission;
-                    var missionSrc = mission == null ? null : Path.Combine(dir, "mission", mission);
-                    if (missionSrc != null && Directory.Exists(missionSrc))
-                    {
-                        var dest = Path.Combine(server, "mpmissions", mission!);
-                        if (Directory.Exists(dest)) Directory.Delete(dest, true); // a new map: the old saved world doesn't fit it
-                        ModFiles.CopyDirectory(missionSrc, dest);
-                        l.Add($"Copied the mission to {dest}.");
-                        l.Add(WriteMapCfg(server, name, mission!));
-                    }
-                    else l.Add("The map has no server mission yet: set your DayZ Server folder, make the map again and pack it again.");
-                }
-                else l.Add("Set your DayZ Server folder to put the map on your server.");
-                if (game != null) l.Add($"Copied @{name} to {ModFiles.InstallModFolder(dir, name, game)}");
-                else l.Add("Set your DayZ game folder so the game gets the map too.");
-                var updated = ReadInfo(dir) ?? info;
-                updated.Packed = DateTime.Now;
-                File.WriteAllText(Path.Combine(dir, MapFile), JsonSerializer.Serialize(updated, MapJson));
-                progress.Report(new Progress("done", 1, "Packed"));
-                return l;
-            }, ct);
+            var log = await Task.Run(() => PackSync(name, dir, toolsDir, server, game, keys, progress, ct), ct);
+            progress.Report(new Progress("done", 1, "Packed"));
             return new { log, map = OpenMap(name) };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -339,6 +381,43 @@ internal sealed partial class Bridge
             throw new OperationCanceledException("Stopped packing.");
         }
         finally { EndJob(); }
+    }
+
+    /// <summary>Converts, packs, signs and installs a map (on any thread). Returns what it did.</summary>
+    private static List<string> PackSync(string name, string dir, string toolsDir, string? server, string? game, string keys, IProgress<Progress> progress, CancellationToken ct)
+    {
+        var info = ReadInfo(dir) ?? throw new FileNotFoundException($"Make the map {name} first.");
+        var l = new List<string>();
+        var tools = new DayZTools(toolsDir);
+        var textures = TerrainWriter.TexturesIn(dir, name);
+        int n = MapPacker.ConvertTextures(tools, dir, textures, progress, ct);
+        l.Add($"Converted {n} textures to .paa with ImageToPAA.");
+        l.AddRange(MapPacker.Pack(toolsDir, dir, name, progress, ct));
+        progress.Report(new Progress("pack", 0.92, "Signing the map"));
+        l.AddRange(tools.Sign(dir, name, keys));
+        progress.Report(new Progress("pack", 0.95, "Copying the map to your server and game"));
+        if (server != null)
+        {
+            l.AddRange(ModFiles.InstallToServer(dir, name, server, null));
+            var mission = info.Mission;
+            var missionSrc = mission == null ? null : Path.Combine(dir, "mission", mission);
+            if (missionSrc != null && Directory.Exists(missionSrc))
+            {
+                var dest = Path.Combine(server, "mpmissions", mission!);
+                if (Directory.Exists(dest)) Directory.Delete(dest, true); // a new map: the old saved world doesn't fit it
+                ModFiles.CopyDirectory(missionSrc, dest);
+                l.Add($"Copied the mission to {dest}.");
+                l.Add(WriteMapCfg(server, name, mission!));
+            }
+            else l.Add("The map has no server mission yet: set your DayZ Server folder, make the map again and pack it again.");
+        }
+        else l.Add("Set your DayZ Server folder to put the map on your server.");
+        if (game != null) l.Add($"Copied @{name} to {ModFiles.InstallModFolder(dir, name, game)}");
+        else l.Add("Set your DayZ game folder so the game gets the map too.");
+        var updated = ReadInfo(dir) ?? info;
+        updated.Packed = DateTime.Now;
+        File.WriteAllText(Path.Combine(dir, MapFile), JsonSerializer.Serialize(updated, MapJson));
+        return l;
     }
 
     /// <summary>The map's own copy of serverDZ.cfg: everything the same, but its mission. serverDZ.cfg isn't changed.</summary>
@@ -423,6 +502,10 @@ internal sealed partial class Bridge
         public int Materials { get; set; }
         public int HeightZoom { get; set; }
         public string? Mission { get; set; }
+        /// <summary>How the loot tiers are worked out (what was painted is in loot.dat).</summary>
+        public LootTiers.Settings? Loot { get; set; }
+        /// <summary>When the navigation mesh was made by the app.</summary>
+        public DateTime? Navmesh { get; set; }
     }
 
     private static readonly JsonSerializerOptions MapJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };

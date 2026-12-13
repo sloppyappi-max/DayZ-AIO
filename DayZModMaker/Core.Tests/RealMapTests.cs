@@ -157,11 +157,13 @@ public class RealMapTests
 
         var outDir = Path.Combine(t.Path, "out", MissionWriter.MissionName("TestMap"));
         Assert.EndsWith("dayzOffline.testmap", outDir);
-        var log = MissionWriter.Write(w, baseMission, outDir);
+        var log = MissionWriter.Write(w, baseMission, outDir, LootTiers.Make(w));
         Assert.NotEmpty(log);
 
         Assert.False(Directory.Exists(Path.Combine(outDir, "storage_1")));
-        Assert.False(File.Exists(Path.Combine(outDir, "areaflags.map")));
+        Assert.True(new FileInfo(Path.Combine(outDir, "areaflags.map")).Length > 1_000_000); // the map's own, not Chernarus'
+
+        Assert.Contains(log, l => l.StartsWith("Loot tiers"));
         Assert.True(File.Exists(Path.Combine(outDir, "db", "types.xml")));
         Assert.DoesNotContain("Land_Tree", File.ReadAllText(Path.Combine(outDir, "mapgroupcluster01.xml")));
         Assert.DoesNotContain("Chernarus", File.ReadAllText(Path.Combine(outDir, "cfgEffectArea.json")));
@@ -193,6 +195,123 @@ public class RealMapTests
         Assert.NotEmpty(zombies.Root!.Elements("territory"));
         var cattle = XDocument.Load(Path.Combine(outDir, "env", "cattle_territories.xml")).Root!.Elements("territory").Count();
         Assert.InRange(cattle, 0, 2); // 40 herds on Chernarus are one or two on a map this small
+    }
+
+    [Fact]
+    public void WorksOutAndWritesTheLootTiers()
+    {
+        using var t = new TempDir();
+        var w = MakeWorld();
+        var z = LootTiers.Make(w);
+        Assert.Equal(Size, z.Size);
+        int Zone(double x, double zz) => Math.Min(LootTiers.N - 1, (int)((Size - zz) / z.Cell)) * LootTiers.N + Math.Min(LootTiers.N - 1, (int)(x / z.Cell));
+        Assert.NotEqual(0, z.Usage[Zone(1900, 1950)] & LootTiers.Hunting); // the forest
+        Assert.NotEqual(0, z.Usage[Zone(1900, 600)] & LootTiers.Farm);
+        Assert.NotEqual(0, z.Usage[Zone(1000, 1280)] & LootTiers.Village); // houses, and no town nearby
+
+        // nearest the spawns is Tier 1, the farthest land Tier 3
+        var s = new LootTiers.Settings();
+        var tiers = LootTiers.Tiers(z, s);
+        var spawn = w.Spawns[0] + new P2(1.1, 1.1); // off the cell edges
+        Assert.Equal(1, tiers[Zone(spawn.X, spawn.Z)]);
+        int far = Enumerable.Range(0, z.Score.Length).Where(i => z.Score[i] < 255).MaxBy(i => z.Score[i]);
+        Assert.Equal(3, tiers[far]);
+        var shares = LootTiers.Shares(z, tiers);
+        Assert.InRange(shares[1], 25, 35);
+        Assert.InRange(shares[1] + shares[2] + shares[3] + shares[4], 99.5, 100.5);
+
+        // painting wins
+        z.Paint[Zone(1200, 1200)] = 4;
+        z.Paint[Zone(spawn.X, spawn.Z)] = LootTiers.NoLoot;
+        tiers = LootTiers.Tiers(z, s);
+        Assert.Equal(4, tiers[Zone(1200, 1200)]);
+        Assert.Equal(0, tiers[Zone(spawn.X, spawn.Z)]);
+
+        // the map's own copy
+        var dat = Path.Combine(t.Path, "map", LootTiers.DataFile);
+        LootTiers.Save(dat, z);
+        var back = LootTiers.Load(dat)!;
+        Assert.Equal(z.Score, back.Score); Assert.Equal(z.Usage, back.Usage); Assert.Equal(z.Paint, back.Paint);
+
+        // areaflags.map with DayZ's flag order: 17 usage flags in 32 bits, 5 tiers in a byte
+        var mission = Path.Combine(t.Path, "mission");
+        Directory.CreateDirectory(mission);
+        string Limits(params string[] values) => "<lists><usageflags>" + string.Concat(new[] { "Military", "Police", "Medic", "Firefighter", "Industrial", "Farm", "Coast", "Town", "Village", "Hunting", "Office", "School", "Prison", "Lunapark", "SeasonalEvent", "ContaminatedArea", "Historical" }.Select(u => $"<usage name=\"{u}\"/>")) +
+            "</usageflags><valueflags>" + string.Concat(values.Select(v => $"<value name=\"{v}\"/>")) + "</valueflags></lists>";
+        File.WriteAllText(Path.Combine(mission, "cfglimitsdefinition.xml"), Limits("Tier1", "Tier2", "Tier3", "Tier4", "Unique"));
+        LootTiers.WriteFlags(mission, z, s);
+        var file = Path.Combine(mission, LootTiers.FlagsFile);
+        const long cells = 4096L * 4096;
+        Assert.Equal(24 + cells * 4 + cells, new FileInfo(file).Length);
+        using (var br = new BinaryReader(File.OpenRead(file)))
+            Assert.Equal(new uint[] { 4096, 4096, (uint)Size, (uint)Size, 32, 0 }, Enumerable.Range(0, 6).Select(_ => br.ReadUInt32()).ToArray());
+        Assert.Equal(8u, LootTiers.ReadCell(file, 1200, 1200).Value & 8u); // Tier4 is the 4th value flag
+        Assert.Equal(0u, LootTiers.ReadCell(file, spawn.X, spawn.Z).Value);
+        Assert.Equal(1u << 9, LootTiers.ReadCell(file, 1900, 1950).Usage & (1u << 9)); // Hunting is the 10th usage flag
+        Assert.Equal(1u << 5, LootTiers.ReadCell(file, 1900, 600).Usage & (1u << 5)); // Farm
+        var farX = (far % LootTiers.N + 0.5) * z.Cell; var farZ = Size - (far / LootTiers.N + 0.5) * z.Cell;
+        Assert.Equal(4u, LootTiers.ReadCell(file, farX, farZ).Value & 4u); // Tier3
+
+        // a mission with four tiers: two cells to a byte
+        File.WriteAllText(Path.Combine(mission, "cfglimitsdefinition.xml"), Limits("Tier1", "Tier2", "Tier3", "Unique"));
+        LootTiers.WriteFlags(mission, z, s);
+        Assert.Equal(24 + cells * 4 + cells / 2, new FileInfo(file).Length);
+        Assert.Equal(4u, LootTiers.ReadCell(file, farX, farZ).Value & 4u);
+    }
+
+    [Fact]
+    public void SetsUpTheNavmeshServerAndTakesTheSavedMesh()
+    {
+        using var t = new TempDir();
+        var game = Path.Combine(t.Path, "DayZ");
+        Directory.CreateDirectory(game);
+        File.WriteAllText(Path.Combine(game, NavMesh.DiagExe), "");
+        Assert.Equal(Path.Combine(game, NavMesh.DiagExe), NavMesh.FindDiag(game));
+        Assert.Null(NavMesh.FindDiag(t.Path));
+
+        // an empty mission and a config that loads it
+        Assert.Equal(NavMesh.ConfigFile, NavMesh.Prepare(game, "TestMap"));
+        var init = File.ReadAllText(Path.Combine(game, "mpmissions", "empty.testmap", "init.c"));
+        Assert.Contains("void main()", init);
+        Assert.Single(Directory.GetFiles(Path.Combine(game, "mpmissions", "empty.testmap")));
+        var cfg = File.ReadAllText(Path.Combine(game, NavMesh.ConfigFile));
+        Assert.Equal("\"empty.testmap\"", ConfigPatcher.GetCfgValue(cfg, "template"));
+        var args = NavMesh.ServerArgs("TestMap");
+        Assert.Contains("-server", args);
+        Assert.Contains("\"-mod=@TestMap\"", args);
+        Assert.Contains($"-config={NavMesh.ConfigFile}", args);
+        Assert.Contains($"-port={NavMesh.Port}", args);
+        NavMesh.Clean(game, "TestMap");
+        Assert.False(Directory.Exists(Path.Combine(game, "mpmissions")));
+        Assert.False(File.Exists(Path.Combine(game, NavMesh.ConfigFile)));
+        Assert.True(File.Exists(Path.Combine(game, NavMesh.DiagExe)));
+
+        // DayZ Tools' NavMeshGenerator, wherever it is under Bin
+        var tools = Path.Combine(t.Path, "DayZ Tools");
+        Directory.CreateDirectory(Path.Combine(tools, "Bin", "NavMeshTool"));
+        Assert.Null(NavMesh.FindGenerator(tools));
+        File.WriteAllText(Path.Combine(tools, "Bin", "NavMeshTool", "NavMeshGenerator.exe"), "");
+        Assert.EndsWith("NavMeshGenerator.exe", NavMesh.FindGenerator(tools));
+
+        // the newest .nm saved since the job started goes into the map's source
+        var docs = Path.Combine(t.Path, "Documents");
+        Directory.CreateDirectory(docs);
+        var since = DateTime.Now.AddMinutes(-1);
+        File.WriteAllBytes(Path.Combine(docs, "old.nm"), new byte[100]);
+        File.SetLastWriteTime(Path.Combine(docs, "old.nm"), since.AddMinutes(-5));
+        Assert.Null(NavMesh.FindSaved(new[] { docs, Path.Combine(t.Path, "nowhere") }, since));
+        File.WriteAllBytes(Path.Combine(docs, "testmap.nm"), new byte[4096]);
+        var saved = NavMesh.FindSaved(new[] { docs }, since);
+        Assert.EndsWith("testmap.nm", saved);
+        var work = Path.Combine(t.Path, "work");
+        var drive = Path.Combine(t.Path, "P") + Path.DirectorySeparatorChar;
+        Directory.CreateDirectory(Path.Combine(drive, "TestMap"));
+        var log = NavMesh.Install(saved!, work, "TestMap", drive);
+        Assert.Single(log);
+        Assert.Equal(4096, new FileInfo(NavMesh.InSource(work, "TestMap")).Length);
+        Assert.Equal(4096, new FileInfo(NavMesh.OnWorkDrive("TestMap", drive)).Length);
+        File.WriteAllBytes(Path.Combine(docs, "empty.nm"), Array.Empty<byte>());
+        Assert.Throws<InvalidDataException>(() => NavMesh.Install(Path.Combine(docs, "empty.nm"), work, "TestMap", drive));
     }
 
     [Fact]

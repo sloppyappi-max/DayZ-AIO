@@ -39,6 +39,7 @@ DayZ Mod Maker finds them and DayZ itself through Steam automatically.
 | **Map editor** | A zoomable map of Chernarus, Livonia, Sakhal or any other map. **Place** buildings and props (rocks and trees by model file, with size and exact height, so they can sit
 sunk into the ground), **remove** map objects by class name or model, **clear an area** of trees, bushes, rocks and buildings, park **vehicles**, and add or drag **safe zones**, **spawn points** and **airdrop points**. **Q / E** turn the selected object or vehicle, **Ctrl+D** duplicates it, and **Measure** shows the distance between two points. Add a picture of the map once to see the terrain under the grid. Import placed and deleted objects from DayZ Editor (init.c or .json), or copy your placed objects back out as init.c. Changes are applied every time the server starts; the map's own files are never touched. |
 | **Real-world map** | Pick any place on a globe (or search for it) and get a **new DayZ map of that place**: the real hills, valleys and coast, roads and trails where they really are, DayZ buildings standing in for the real ones, and real woods, rivers, lakes, fences and power lines. Then pack it, put it on your server and play it, all from the same page. See [The real-world map maker](#the-real-world-map-maker). |
+| **Mod settings** | Change the settings of **the mods on your server**. Finds each mod's settings files in your server folder (`profiles\ModName\…`, the mission's mod folders such as `expansion`, and DayZ's own `cfggameplay.json`), says which mod each belongs to, and opens JSON files as a form: switches for on/off, boxes for numbers and words, lists you can add to, copy and reorder, and a search for any setting. Other files open as text. Every file is checked before it's saved, the old version is kept (**Undo my last save**), and it won't save while the server runs (mods rewrite their files when it stops). Also links to the pages with your own mod's settings. |
 | **Modded server** | Run a server with Workshop mods plus yours. Pick the map, add mods by Workshop link or from **the mods you've downloaded in Steam**, set the load order and which ones players need. **Set up my server** builds your mod and links each Workshop mod into the server folder (so Workshop updates reach the server), copies their keys, sets the map in `serverDZ.cfg` and writes a `start_server.bat` (port, CPU cores, restart after a crash or every few hours). Then **Start** it and **Play** on it from here. |
 | **Custom code** | Your own Enforce Script for `3_Game`, `4_World` and `5_Mission`, with example snippets. This is how you make anything the other pages don't cover. |
 | **Files & textures** | Add `.paa`, `.rvmat`, `.p3d`, `.ogg` or any file. **Convert PNG/TGA/JPG to .paa** with one click (needs DayZ Tools). |
@@ -69,7 +70,20 @@ a new one from a real place) and **Finish** (build and test).
    building replaced by the DayZ building closest to it in kind and size (turned the same way, on a levelled pad),
    woods of DayZ trees and bushes, lakes, rivers, the sea, place names, and a server mission made from
    your server's Chernarus mission (loot buildings, player spawns, vehicle and crash spots, infected and animal
-   areas placed for the new map). Downloads are kept, so making it again is faster.
+   areas placed for the new map, and its own loot tiers). Downloads are kept, so making it again is faster.
+
+**Loot tiers**: DayZ only spawns an item that has a tier (`<value name="Tier3"/>` in types.xml) in buildings standing
+on land with that tier, so the tiers decide where the good loot is. The map maker works them out by itself and writes
+the mission's `areaflags.map`: the land nearest the coast (or the map edge) and the player spawns is Tier 1, then
+Tier 2 and Tier 3 further in, and military areas are Tier 4. It also marks DayZ's loot areas (Coast, Town, Village,
+Farm, Industrial, Military, Hunting) from the real land use. Under the map's preview you can:
+
+- **Paint** Tier 1–4 or **No loot** with a brush, or **draw around an area** to fill it; Shift rubs out back to the
+  worked-out tiers. Undo, and see the tier and areas under the mouse.
+- Move the **Tier 1 / Tier 2 sliders** (how much of the land each gets), or pick **Like DayZ**, **More good loot**
+  or **Hardcore**; turn **Military areas are Tier 4** and **soft edges** (where two tiers meet, both spawn) on or off.
+- **Show areas** to see the coast, towns, villages, farms, industry, military and hunting land.
+- **Save loot tiers** writes `areaflags.map` into the map's mission and your server's copy of it.
 
 Then, under **Put it in DayZ**:
 
@@ -79,18 +93,25 @@ Then, under **Put it in DayZ**:
   DayZ Tools: Work Drive → Mount, then Extract Game Data). Converts the textures with ImageToPAA, packs `@Name` with
   Addon Builder (big maps take a long time), signs it with your key, and copies it and its mission to your DayZ
   Server and game folders.
+- **Navigation mesh** (so infected and animals can find their way), done for you: **Make navmesh** writes an empty
+  mission for the map, starts DayZ's diag build (`DayZDiag_x64.exe`, in your DayZ folder) as a server on it, opens
+  NavMeshGenerator from DayZ Tools and clicks **Generation → Connect Data Server**, **Generation → Generate** and
+  **File → Save NavMesh** in it for you, then puts the navmesh in the map and packs and installs it again. These are
+  the steps of [Bohemia's guide](https://community.bistudio.com/wiki/DayZ:Generating_navigation_mesh). Leave both
+  windows alone until it's done; big maps take a long time. If a click doesn't work on your PC, the progress line
+  says which menu to click yourself, and the app carries on as soon as the file is saved. Make it again after you
+  make the map again (the page tells you).
 - **Play it**: **Start server** runs your server on the map, **Join** starts DayZ on it.
-- **Navigation mesh**: infected and animals need one to walk. It is made with Bohemia's NavMeshGenerator (DayZ Tools)
-  on the packed map, following [Bohemia's guide](https://community.bistudio.com/wiki/DayZ:Generating_navigation_mesh);
-  save it as `P:\Name\navmesh\name.nm` and pack again.
 
 Good to know:
 
 - This is new and **has not been tried in DayZ yet**: it is built from Bohemia's documented terrain formats and
   their terrain sample, and checked by tests here, but the first maps may need fixes. Start with a small map.
 - Maps are as good as the OpenStreetMap data of the place: towns that are well mapped come out best.
-- The loot tiers painted on Chernarus (`areaflags.map`) don't fit a new map, so the new mission has none: every
-  place gets the same loot tier until you paint your own with DayZ's tools.
+- `areaflags.map` is written in the layout of DayZ's own maps (worked out from Bohemia's published missions:
+  4096 × 4096 cells from the south-west corner, one bit per flag in `cfglimitsdefinition.xml`'s order). Clicking
+  through NavMeshGenerator is done with Windows UI Automation on menus named as in Bohemia's guide; if a DayZ Tools
+  update renames them, you click them yourself and the rest still happens by itself.
 - Map data © OpenStreetMap contributors, under the [ODbL](https://opendatacommons.org/licenses/odbl/): if you share
   a map, say so in its description. Coastlines and borders on the globe are from Natural Earth (public domain).
 
@@ -248,6 +269,12 @@ Only when you click the button for it:
   (a folder of that name that this app didn't make is never replaced), puts `@Name` and its key on the server and
   in the game folder, replaces `mpmissions\dayzOffline.<name>` (so a new map starts with a fresh world), and writes
   `dzmm_<name>.cfg`, a copy of your `serverDZ.cfg` with the map's mission. `serverDZ.cfg` itself isn't changed.
+  **Save loot tiers** replaces `areaflags.map` in the map's mission and in `mpmissions\dayzOffline.<name>`.
+  **Make navmesh** writes `mpmissions\empty.<name>` and `dzmm_navmesh.cfg` into the **game** folder, runs
+  `DayZDiag_x64.exe` with them (profile in `dzmm_navmesh_profile`) and NavMeshGenerator, saves the navmesh to
+  `P:\<Name>\navmesh`, and removes the mission, config and profile when it's done.
+- **Mod settings**: only changes the files you save. Before each save the old version goes to
+  `%AppData%\DayZModMaker\settings backups` (the last 20 of each file are kept).
 
 ## Things to know
 
@@ -283,10 +310,10 @@ Only when you click the button for it:
 
 | Folder | What it is |
 | --- | --- |
-| `ui/` | The editor (HTML/CSS/JS): mod generator, PBO and ZIP packer, the map view (`js/map.js`), the real-world map page with its globe (`js/realmap.js`, coastlines in `js/earth.js`), all pages. Built into the .exe. Also opens in a browser on its own, with zip download instead of the PC features. |
-| `Desktop/` | The Windows program (WPF + WebView2). `Bridge.cs` handles the editor's requests: dialogs, files, Steam folders, DayZ Tools, launching DayZ. |
-| `Core/` | File, Steam, Workshop, server-config, signing and log logic, with no UI. |
-| `Core/RealMap/` | The real-world map maker: downloads (`GeoClient`), OpenStreetMap parsing, the world generator (`WorldGen*`), the terrain mod writer (`TerrainWriter`: world file, ground textures and materials, config), the mission (`MissionWriter`), the building scan (`BuildingScan`) and packing with DayZ Tools (`MapPacker`). |
+| `ui/` | The editor (HTML/CSS/JS): mod generator, PBO and ZIP packer, the map view (`js/map.js`), the real-world map page with its globe and loot tier painter (`js/realmap.js`, coastlines in `js/earth.js`), the Mod settings page (`js/modsettings.js`), all pages. Built into the .exe. Also opens in a browser on its own, with zip download instead of the PC features. |
+| `Desktop/` | The Windows program (WPF + WebView2). `Bridge.cs` handles the editor's requests: dialogs, files, Steam folders, DayZ Tools, launching DayZ; `RealMapBridge.cs` the real-world map, `NavMeshBridge.cs` the navmesh run (UI Automation for NavMeshGenerator), `ModSettingsBridge.cs` the Mod settings page. |
+| `Core/` | File, Steam, Workshop, server-config, mod settings files (`ModSettings`), signing and log logic, with no UI. |
+| `Core/RealMap/` | The real-world map maker: downloads (`GeoClient`), OpenStreetMap parsing, the world generator (`WorldGen*`), the terrain mod writer (`TerrainWriter`: world file, ground textures and materials, config), the mission (`MissionWriter`), loot tiers and `areaflags.map` (`LootTiers`), the building scan (`BuildingScan`), the navmesh server setup (`NavMesh`) and packing with DayZ Tools (`MapPacker`). |
 | `Core.Tests/` | Tests for `Core` (`dotnet test DayZModMaker/Core.Tests`). |
 | `tests/smoke.js` | Builds every template and checks the PBOs, the generated scripts and files, and the Test menu's messages (`node DayZModMaker/tests/smoke.js`). |
 

@@ -19,7 +19,7 @@ public static class MissionWriter
     private static string F1(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
 
     /// <summary>Copies the base mission into outDir (old files removed) and rewrites the map-bound files. Returns what it did.</summary>
-    public static List<string> Write(World w, string baseMission, string outDir)
+    public static List<string> Write(World w, string baseMission, string outDir, LootTiers.Zones? zones = null, LootTiers.Settings? loot = null)
     {
         var log = new List<string>();
         CopyMission(baseMission, outDir);
@@ -42,12 +42,21 @@ public static class MissionWriter
         if (File.Exists(events)) log.Add(WriteEventSpawns(w, events));
         var env = Path.Combine(outDir, "env");
         if (Directory.Exists(env)) log.Add(WriteTerritories(w, env));
+        if (zones != null) log.Add(TierLine(LootTiers.WriteFlags(outDir, zones, loot ?? new LootTiers.Settings())));
         return log;
+    }
+
+    /// <summary>"Loot tiers: Tier 1 on 30% of the land, …" for the log.</summary>
+    public static string TierLine(double[] shares)
+    {
+        var parts = Enumerable.Range(1, 4).Where(t => shares[t] > 0).Select(t => $"Tier {t} on {shares[t]:0.#}%").ToList();
+        if (shares[0] > 0) parts.Add($"no tiered loot on {shares[0]:0.#}%");
+        return "Loot tiers (areaflags.map): " + (parts.Count > 0 ? string.Join(", ", parts) : "none") + " of the land.";
     }
 
     /// <summary>
     /// Copies a mission folder into outDir (old files removed), without its saved world (storage_*) and without
-    /// areaflags.map, the loot tiers painted on Chernarus.
+    /// areaflags.map, the loot tiers painted on Chernarus (the map gets its own, see <see cref="LootTiers"/>).
     /// </summary>
     public static void CopyMission(string baseMission, string outDir)
     {

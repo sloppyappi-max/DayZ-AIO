@@ -406,5 +406,29 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
   const page = R.html({ DESKTOP: false, call: () => Promise.reject(new Error('no')), notify() {}, toast() {}, ask: async () => true });
   assert(page.includes('id="rmGlobe"') && page.includes('id="rmSide"'), 'the page has the globe and the options');
 }
+// ---- mod settings page: labels, switches and saving keep the file's own style
+{
+  const fs = require('fs'), path = require('path'), vm = require('vm');
+  const ui = path.join(__dirname, '..', 'ui');
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
+  const order = ['js/modsettings.js', 'js/app.js'].map((f) => html.indexOf(`<script src="${f}">`));
+  assert(order.every((i) => i > 0) && order[0] < order[1], 'index.html loads modsettings.js before app.js');
+  const sandbox = { window: {}, console };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(ui, 'js', 'modsettings.js'), 'utf8'), sandbox);
+  const M = sandbox.window.DZModSettings;
+  assert(M && typeof M.html === 'function' && typeof M.mount === 'function', 'modsettings.js sets up window.DZModSettings');
+  for (const [k, want] of [['m_MaxPlayerCount', 'Max player count'], ['enableAI', 'Enable AI'], ['loot_tier', 'Loot tier'], ['HTTPPort', 'HTTP port'], ['x', 'X'], [3, '#4']])
+    assert(M.label(k) === want, `label of ${k}: ${M.label(k)} (want ${want})`);
+  assert(M.isSwitch('EnableTraders', 1) && M.isSwitch('UseCooldown', 0) && M.isSwitch('anything', true), '0/1 switches are switches');
+  assert(!M.isSwitch('MaxPlayers', 1) && !M.isSwitch('EnableTraders', 2) && !M.isSwitch('Enabled', 'yes'), 'counts are not switches');
+  const orig = '{\r\n\t"a": 1,\r\n\t"b": [1, 2]\r\n}\r\n';
+  assert(M.serialize({ a: 2, b: [1, 2] }, orig) === '{\r\n\t"a": 2,\r\n\t"b": [\r\n\t\t1,\r\n\t\t2\r\n\t]\r\n}\r\n', 'saving keeps tabs, CRLF and the last new line');
+  assert(M.serialize({ a: 1 }, '{\n  "a": 0\n}') === '{\n  "a": 1\n}', 'saving keeps two-space indents');
+  assert(M.parse('{"id": 76561198000000099}').data === undefined && M.parse('{"id": "76561198000000099"}').data, '64-bit numbers open as text');
+  assert(M.parse('\uFEFF{"a": 1}').data.a === 1 && M.parse('{a:1}').why, 'a byte order mark is fine, broken JSON opens as text');
+  const page = M.html({ DESKTOP: false, own: () => ({ name: 'MyMod', pages: [['gameplay', 'Gameplay', 2]] }) });
+  assert(page.includes('id="msRoot"') && page.includes('data-v="gameplay"'), 'the page links to your own mod\'s pages');
+}
 console.log(failed ? `${failed} check(s) failed` : 'All checks passed');
 process.exit(failed ? 1 : 0);

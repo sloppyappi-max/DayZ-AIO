@@ -342,7 +342,7 @@
   // the menu, in groups; each page: [id, label, count or '!' shown next to it]
   const NAV_GROUPS = [
     ['Mod', ['mod', 'items', 'tweaks', 'crafting', 'scripts', 'assets']],
-    ['Server', ['gameplay', 'loadout', 'vehicles', 'admin', 'loot', 'events', 'server', 'modded']],
+    ['Server', ['gameplay', 'loadout', 'vehicles', 'admin', 'loot', 'events', 'server', 'modded', 'modsettings']],
     ['Map', ['world', 'realmap']],
     ['Finish', ['build', 'test']],
   ];
@@ -364,6 +364,7 @@
     ['server', 'Server settings', () => (G.SERVER_SETTINGS.filter(([k, t]) => G.cfgValue(t, P.server[k]) != null).length +
       G.GLOBALS.filter((g) => String(P.globals[g.name] ?? '').trim() !== '').length) || ''],
     ['modded', 'Modded server', () => (P.modded.enabled ? P.modded.mods.filter((m) => m.on !== false && String(m.name).trim()).length || 'on' : '')],
+    ['modsettings', 'Mod settings', () => ''],
     ['world', 'Map editor', () => P.objects.length + P.removals.length || ''],
     ['realmap', 'Real-world map', () => ''],
     ['scripts', 'Custom code', () => ['game', 'world', 'mission'].filter((k) => P.scripts[k].trim()).length || ''],
@@ -1148,6 +1149,15 @@
     call: (cmd, args) => (DESKTOP ? call(cmd, args) : Promise.reject(new Error('This needs the Windows app (DayZModMaker.exe).'))),
     notify: (t, k) => notify(t, k), toast: (t) => toast(t), ask: (t) => ask(t),
   };
+  // the settings of the server's mods: its own page script (js/modsettings.js)
+  const MS_PAGES = ['gameplay', 'loadout', 'admin', 'loot', 'events', 'vehicles', 'server', 'items', 'tweaks', 'crafting'];
+  const msCtx = Object.assign({}, rmCtx, {
+    mods: () => P.modded.mods.map((m) => String(m.name || '').trim()).filter(Boolean).concat('@' + P.meta.name),
+    own: () => ({ name: P.meta.name, pages: MS_PAGES.map((id) => SECTIONS.find((x) => x[0] === id)).filter(Boolean).map(([id, name, n]) => [id, name, n()]) }),
+    go: (sec) => go(sec),
+  });
+  R.modsettings = () => head('Mod settings', 'Change the settings of the mods on your server: each mod\'s settings files, found in your server folder and shown as switches, numbers and lists. Saving checks the file and keeps the old version.') +
+    (window.DZModSettings ? window.DZModSettings.html(msCtx) : '<p class="hint">The settings page didn\'t load.</p>');
   R.realmap = () => head('Real-world map', 'Pick any place on Earth and get a DayZ map of it: the real hills and coast, roads and trails where they really are, DayZ buildings standing in for the real ones, and real woods, rivers and lakes. Choose a place and a size; the app does the rest.') +
     (window.DZRealMap ? window.DZRealMap.html(rmCtx) : '<p class="hint">The map maker didn\'t load.</p>');
 
@@ -1576,12 +1586,13 @@
   function renderEditor() {
     const y = window.scrollY;
     // the loot table, the map and the mods list get the file preview's space
-    document.body.classList.toggle('wide', (['loot', 'world', 'modded', 'events', 'vehicles'].includes(ui.sec) && !ui.lootFiles) || ui.sec === 'realmap');
+    document.body.classList.toggle('wide', (['loot', 'world', 'modded', 'events', 'vehicles'].includes(ui.sec) && !ui.lootFiles) || ui.sec === 'realmap' || ui.sec === 'modsettings');
     editor.innerHTML = R[ui.sec]();
     window.scrollTo(0, y);
     bindDrop();
     mountMap();
     if (window.DZRealMap) window.DZRealMap.mount(ui.sec === 'realmap' ? $('#rmRoot') : null, rmCtx);
+    if (window.DZModSettings && ui.sec === 'modsettings') window.DZModSettings.mount($('#msRoot'), msCtx);
     if (ui.sec === 'mod' && DESKTOP) renderRecent();
     // first visit to the Loot editor on the desktop: read the server's types.xml
     if (ui.sec === 'loot' && DESKTOP && !lootDb && !lootTried && paths && paths.server.ok && paths.mission) { lootTried = true; A['loot-server'](); }

@@ -29,6 +29,7 @@
     place: null, name: 'RealMap', title: '', nameEdited: false, size: 5120, highDetail: false,
     heightScale: 1, trees: 1, seed: 1, roads: true, trails: true, buildings: true, forests: true, water: true, walls: true, power: true,
     view: { lon: 10, lat: 30, zoom: 1 },
+    lootBrush: 1, lootSize: 6, lootMode: 'brush', lootView: 'tiers',
   }, loadState());
   let ctx = null, root = null, cv = null, raf = 0, ro = null;
   let st = null;          // what the desktop app says: folders, tools, scan, maps, busy
@@ -400,6 +401,7 @@
       </div>
       <div id="rmJob"></div>
       <div id="rmResult"></div>
+      <div id="rmLoot"></div>
       <div id="rmSteps"></div>
       <div id="rmMaps"></div>
     </div>`;
@@ -450,7 +452,7 @@
   function jobHtml() {
     if (!job) return '';
     const pct = Math.round((job.fraction || 0) * 100);
-    const what = { build: 'Making the map', pack: 'Packing the map', scan: 'Measuring DayZ\'s buildings' }[job.job] || 'Working';
+    const what = { build: 'Making the map', pack: 'Packing the map', scan: 'Measuring DayZ\'s buildings', navmesh: 'Making the navigation mesh' }[job.job] || 'Working';
     return `<div class="card wide rm-job"><div class="row"><b>${what}</b><span class="hint" id="rmJobText">${esc(job.text || '')}</span><span style="flex:1"></span><button class="small" data-rm="cancel">Stop</button></div>
       <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i id="rmBar" style="width:${pct}%"></i></div></div>`;
   }
@@ -481,7 +483,9 @@
 
   function stepsHtml() {
     if (!ctx.DESKTOP) return '';
-    const s = st || {}, m = opened, name = m ? m.name : S.name, status = (m && m.status) || {};
+    const s = st || {}, m = opened, name = m ? m.name : S.name, status = (m && m.status) || {}, info = (m && m.info) || {};
+    // a navmesh made before the map was made again doesn't fit it
+    const navOld = !!(status.navmesh && info.made && (!info.navmesh || new Date(info.navmesh) < new Date(info.made)));
     const scanN = s.scan ? s.scan.buildings : 0;
     const tick = (ok, yes, no) => `<span class="status ${ok ? 'on' : ''}">${ok ? '✓ ' + yes : no}</span>`;
     return `<div class="card wide"><h3>Put it in DayZ</h3>
@@ -495,11 +499,11 @@
         <li><div><b>Pack and install</b> ${tick(status.packed, 'packed' + (status.onServer ? ', on your server' : '') + (status.onGame ? ' and game' : ''), m ? 'not packed yet' : 'make a map first')}<br>
           <small class="hint">Converts the textures, packs @${esc(name)} with Addon Builder (big maps take a long time), signs it with your key, and copies it and its mission to your DayZ Server and DayZ folders. Your serverDZ.cfg isn't changed: the map gets its own ${esc(status.cfg || 'dzmm_' + String(name).toLowerCase() + '.cfg')}.</small></div>
           <button class="primary" data-rm="pack" ${m && s.tools && !s.workDrive && !busy() ? '' : 'disabled'}>Pack and install</button></li>
+        <li><div><b>Navigation mesh</b> (so infected and animals can find their way) ${tick(status.navmesh && !navOld, 'made' + (info.navmesh ? ' ' + new Date(info.navmesh).toLocaleDateString() : ''), navOld ? 'made for the old map: make it again' : m ? 'not made yet' : 'make a map first')}<br>
+          <small class="hint">Done for you: starts DayZ's diag server with your map and an empty mission, opens NavMeshGenerator from DayZ Tools, clicks Connect Data Server, Generate and Save NavMesh in it, then packs the map again with the navmesh. Leave both windows alone until it's done (big maps take a long time). If a click doesn't work on your PC, the progress line says which menu to click yourself, and the app carries on when the file is saved. <a href="#" data-rm="navwiki">Bohemia's guide</a></small></div>
+          <button class="primary" data-rm="navmesh" ${status.onGame && s.tools && !s.workDrive && !busy() ? '' : 'disabled'}>${status.navmesh && !navOld ? 'Make it again' : 'Make navmesh'}</button></li>
         <li><div><b>Play it</b><br><small class="hint">Starts your DayZ Server on the map, then DayZ joins it. The first start of a new map takes longer than usual.</small></div>
           <div class="row"><button data-rm="server" ${status.onServer && !s.serverRunning && !busy() ? '' : 'disabled'}>Start server</button><button data-rm="join" ${status.onGame && !busy() ? '' : 'disabled'}>Join</button></div></li>
-        <li><div><b>Navigation mesh</b> (so infected and animals can walk) ${tick(status.navmesh, 'found', 'not made yet')}<br>
-          <small class="hint">Made with NavMeshGenerator from DayZ Tools, on the packed map: Bohemia's guide shows the steps. Save it as <code>P:\\${esc(name)}\\navmesh\\${esc(String(name).toLowerCase())}.nm</code>, then click Pack and install again. Make it again whenever you make the map again.</small></div>
-          <button class="small ghost" data-rm="navwiki">Open the guide</button></li>
       </ol>
       ${log.length ? `<div class="rm-log">${log.map((l) => `<div class="msg ${l.kind}">${esc(l.text)}</div>`).join('')}</div>` : ''}
     </div>`;
@@ -516,10 +520,284 @@
       <p class="hint" style="margin-top:8px">In ${esc(st.folder)}</p></div>`;
   }
 
+  // ------------------------------------------------------------ loot tiers
+  // The desktop app works the tiers out from the player spawns and the military areas; the user paints over them.
+  // Zone grid: n × n cells, north at the top. paint: 0 = worked out, 1–4 = that tier, 5 = no tiered loot.
+  const TIERS = [
+    [1, 'Tier 1', '#58b368', 'Basic loot: near the spawns'],
+    [2, 'Tier 2', '#e2c540', 'Better loot: further in'],
+    [3, 'Tier 3', '#ec8a2f', 'Good loot: far from the spawns'],
+    [4, 'Tier 4', '#d8393b', 'The best: military gear'],
+    [5, 'No loot', '#6b7280', 'Only items without a tier spawn here'],
+    [0, 'Worked out', '', 'Rubs out painting: back to what the app worked out'],
+  ];
+  const AREAS = [[2, 'Military', '#d8393b'], [64, 'Industrial', '#8a8f98'], [8, 'Town', '#9b59d0'], [16, 'Village', '#e07bb5'],
+    [32, 'Farm', '#c9a227'], [128, 'Hunting', '#2e8b57'], [4, 'Coast', '#3a8fd8']];
+  const SEA = 1, NOLOOT = 5;
+  let loot = null;        // { name, n, size, score, usage, paint, settings, shares, saved, dirty }
+  let lootUndo = [];
+  let lootBusy = false;
+  let lootBase = null;    // the preview image under the tiers
+
+  function fromB64(s) { const b = atob(s || ''); const a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+  function toB64(a) { let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); }
+
+  /** The tier of every zone cell (0 = none), like the desktop app's LootTiers.Tiers. */
+  function lootTiers() {
+    const L = loot, s = L.settings, out = new Uint8Array(L.n * L.n);
+    const t1c = Math.max(0, Math.min(100, s.tier1)), t2c = Math.max(0, Math.min(100 - t1c, s.tier2));
+    const t1 = t1c * 2.55, t2 = (t1c + t2c) * 2.55;
+    for (let i = 0; i < out.length; i++) {
+      const p = L.paint[i];
+      if (p >= 1 && p <= 4) { out[i] = p; continue; }
+      if (p === NOLOOT || (L.usage[i] & SEA)) continue;
+      let t = L.score[i] < t1 ? 1 : L.score[i] < t2 ? 2 : 3;
+      if (s.militaryTier4 && (L.usage[i] & 2)) t = t === 1 ? 3 : 4;
+      out[i] = t;
+    }
+    return out;
+  }
+  function lootShares(tiers) {
+    const n = [0, 0, 0, 0, 0]; let land = 0;
+    for (let i = 0; i < tiers.length; i++) {
+      if ((loot.usage[i] & SEA) && !tiers[i]) continue;
+      land++; n[Math.min(4, tiers[i])]++;
+    }
+    return n.map((v) => (land ? Math.round(1000 * v / land) / 10 : 0));
+  }
+
+  async function loadLoot() {
+    if (!ctx.DESKTOP || !opened || lootBusy) return;
+    if (loot && loot.name === opened.name) return;
+    lootBusy = true;
+    try {
+      const r = await ctx.call('realmap.loot', { name: opened.name });
+      loot = { name: opened.name, n: r.n, size: r.size, score: fromB64(r.score), usage: fromB64(r.usage), paint: fromB64(r.paint), settings: r.settings, mission: r.mission, dirty: false, error: '' };
+      lootUndo = [];
+    } catch (e) { loot = { name: opened.name, error: e.message }; }
+    lootBusy = false;
+    paintLoot();
+  }
+
+  function lootHtml() {
+    if (!ctx.DESKTOP || !opened) return '';
+    const head = `<h3>Loot tiers <span class="n">where the good loot spawns</span>${loot && loot.dirty ? ' <span class="status">● not saved</span>' : ''}</h3>`;
+    if (!loot || loot.name !== opened.name) return `<div class="card wide">${head}<p class="hint">Loading…</p></div>`;
+    if (loot.error) return `<div class="card wide">${head}<div class="msg w">${esc(loot.error)}</div></div>`;
+    const s = loot.settings, m = loot.size / loot.n;
+    const shares = lootShares(lootTiers());
+    const brush = TIERS.map(([v, label, col, tip]) => `<button class="small lt-b" data-rm="lbrush" data-v="${v}" aria-pressed="${S.lootBrush === v}" title="${esc(tip)}">${col ? `<i style="background:${col}"></i>` : '<i class="rub"></i>'}${label}</button>`).join('');
+    const bar = TIERS.slice(0, 5).map(([v, label, col]) => { const p = shares[v === NOLOOT ? 0 : v]; return p ? `<i style="width:${p}%;background:${col}" title="${label}: ${p}%"></i>` : ''; }).join('');
+    const legend = S.lootView === 'areas'
+      ? AREAS.map(([, label, col]) => `<span><i style="background:${col}"></i>${label}</span>`).join('')
+      : TIERS.slice(0, 5).map(([v, label, col]) => `<span><i style="background:${col}"></i>${label} <b>${shares[v === NOLOOT ? 0 : v]}%</b></span>`).join('');
+    return `<div class="card wide">${head}
+      <p class="hint">DayZ only spawns an item that has a tier (in types.xml, like <code>&lt;value name="Tier3"/&gt;</code>) in buildings that stand on land with that tier. So the tiers decide where the good loot is. The app worked them out from your map: the land nearest the coast (or the map edge) and the player spawns is Tier 1, then Tier 2 and Tier 3 further in, and military areas are Tier 4. Paint over them wherever you like, then click <b>Save loot tiers</b>.</p>
+      <div class="rm-loot">
+        <div class="lt-map"><canvas id="rmLootCv" width="${loot.n}" height="${loot.n}" role="img" aria-label="Loot tier map of ${esc(opened.name)}. Paint on it with the mouse."></canvas>
+          <div class="mapxy" id="rmLootXY">${S.lootView === 'areas' ? 'What is where (the app works these out; they can\'t be painted)' : 'Paint with the mouse · hold Shift to rub out'}</div></div>
+        <div class="lt-side">
+          <div class="lt-group"><b>Paint</b><div class="lt-brush">${brush}</div></div>
+          <div class="lt-group"><b>Tool</b><div class="row">
+            <button class="small" data-rm="lmode" data-v="brush" aria-pressed="${S.lootMode !== 'fill'}">Brush</button>
+            <button class="small" data-rm="lmode" data-v="fill" aria-pressed="${S.lootMode === 'fill'}" title="Draw around an area: everything inside gets the tier">Draw around an area</button></div>
+            <label class="lt-slider">Brush size <input type="range" min="1" max="40" step="1" value="${S.lootSize}" data-lk="size" aria-label="Brush size"><output id="rmLootSize">${Math.round(S.lootSize * 2 * m)} m</output></label></div>
+          <div class="lt-group"><b>Show</b><div class="row">
+            <button class="small" data-rm="lview" data-v="tiers" aria-pressed="${S.lootView !== 'areas'}">Tiers</button>
+            <button class="small" data-rm="lview" data-v="areas" aria-pressed="${S.lootView === 'areas'}">Areas (coast, towns, military…)</button></div></div>
+          <div class="lt-group"><b>Worked out by the app</b>
+            <label class="lt-slider">Tier 1 <input type="range" min="0" max="80" step="1" value="${s.tier1}" data-lk="tier1" aria-label="Tier 1 share of the land"><output id="rmLt1">${s.tier1}% of the land</output></label>
+            <label class="lt-slider">Tier 2 <input type="range" min="0" max="80" step="1" value="${s.tier2}" data-lk="tier2" aria-label="Tier 2 share of the land"><output id="rmLt2">${s.tier2}%</output></label>
+            <small class="hint">The rest is Tier 3. Counted from the coast and the spawns inland.</small>
+            <label class="check"><input type="checkbox" data-lk="militaryTier4" ${s.militaryTier4 ? 'checked' : ''}><span>Military areas are Tier 4</span></label>
+            <label class="check"><input type="checkbox" data-lk="blend" ${s.blend ? 'checked' : ''}><span>Soft edges (where two tiers meet, both spawn)</span></label>
+            <div class="row lt-presets"><button class="small ghost" data-rm="lpreset" data-v="30,35">Like DayZ</button><button class="small ghost" data-rm="lpreset" data-v="15,30">More good loot</button><button class="small ghost" data-rm="lpreset" data-v="50,35">Hardcore</button></div></div>
+          <div class="lt-share" aria-label="How much of the land has each tier">${bar}</div>
+          <div class="lt-legend">${legend}</div>
+          <div class="row" style="margin-top:10px"><button class="small" data-rm="lundo" ${lootUndo.length ? '' : 'disabled'}>Undo</button><button class="small ghost" data-rm="lclear">Rub out all painting</button><span style="flex:1"></span><button class="primary" data-rm="lsave" ${loot.dirty ? '' : 'disabled'}>Save loot tiers</button></div>
+          <p class="hint" style="margin-top:8px">Saving writes <code>areaflags.map</code> into the map's mission${opened.status && opened.status.onServer ? ' and your server\'s copy of it' : ''}. Restart the server on this map to use it.</p>
+        </div>
+      </div></div>`;
+  }
+
+  function lootDraw() {
+    const cv2 = $('#rmLootCv');
+    if (!cv2 || !loot || !loot.n) return;
+    const g = cv2.getContext('2d'), n = loot.n;
+    g.clearRect(0, 0, n, n);
+    if (lootBase) g.drawImage(lootBase, 0, 0, n, n);
+    else { g.fillStyle = '#6d7f5a'; g.fillRect(0, 0, n, n); }
+    const img = g.createImageData(n, n), d = img.data;
+    const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+    if (S.lootView === 'areas') {
+      const cols = AREAS.map(([bit, , col]) => [bit, rgb(col)]);
+      for (let i = 0; i < n * n; i++) {
+        const u = loot.usage[i];
+        if (u & SEA) continue;
+        const hit = cols.find(([bit]) => u & bit);
+        if (!hit) continue;
+        const [r, gg, b] = hit[1];
+        d[i * 4] = r; d[i * 4 + 1] = gg; d[i * 4 + 2] = b; d[i * 4 + 3] = 150;
+      }
+    } else {
+      const tiers = lootTiers(), cols = [null, rgb(TIERS[0][2]), rgb(TIERS[1][2]), rgb(TIERS[2][2]), rgb(TIERS[3][2])], none = rgb(TIERS[4][2]);
+      for (let i = 0; i < n * n; i++) {
+        const t = tiers[i];
+        if (!t && (loot.usage[i] & SEA)) continue;
+        const c = t ? cols[t] : none, painted = loot.paint[i] !== 0;
+        d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = painted ? 175 : 120;
+      }
+    }
+    const o = document.createElement('canvas'); o.width = n; o.height = n;
+    o.getContext('2d').putImageData(img, 0, 0);
+    g.drawImage(o, 0, 0);
+  }
+
+  function lootCell(e, cv2) {
+    const r = cv2.getBoundingClientRect(), n = loot.n;
+    return { c: Math.floor((e.clientX - r.left) / r.width * n), r: Math.floor((e.clientY - r.top) / r.height * n) };
+  }
+  function lootStamp(c, r, v) {
+    const n = loot.n, rad = S.lootSize, r2 = rad * rad;
+    for (let y = Math.max(0, r - rad); y <= Math.min(n - 1, r + rad); y++)
+      for (let x = Math.max(0, c - rad); x <= Math.min(n - 1, c + rad); x++)
+        if ((x - c) * (x - c) + (y - r) * (y - r) <= r2) loot.paint[y * n + x] = v;
+  }
+  function lootFillPoly(pts, v) {
+    const n = loot.n;
+    if (pts.length < 3) return;
+    let y0 = n, y1 = 0;
+    pts.forEach((p) => { y0 = Math.min(y0, p.r); y1 = Math.max(y1, p.r); });
+    for (let y = Math.max(0, y0); y <= Math.min(n - 1, y1); y++) {
+      const yc = y + 0.5, xs = [];
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const a = pts[i], b = pts[j];
+        if ((a.r + 0.5 > yc) !== (b.r + 0.5 > yc)) xs.push(a.c + 0.5 + (yc - a.r - 0.5) / (b.r - a.r) * (b.c - a.c));
+      }
+      xs.sort((p, q) => p - q);
+      for (let k = 0; k + 1 < xs.length; k += 2)
+        for (let x = Math.max(0, Math.ceil(xs[k] - 0.5)); x <= Math.min(n - 1, Math.floor(xs[k + 1] - 0.5)); x++) loot.paint[y * n + x] = v;
+    }
+  }
+  function lootSay(c, r) {
+    const el = $('#rmLootXY');
+    if (!el || !loot) return;
+    if (c < 0 || r < 0 || c >= loot.n || r >= loot.n) { el.textContent = 'Paint with the mouse · hold Shift to rub out'; return; }
+    const i = r * loot.n + c, u = loot.usage[i], t = lootTiers()[i];
+    if (u & SEA) { el.textContent = 'Sea'; return; }
+    const areas = AREAS.filter(([bit]) => u & bit).map(([, l]) => l);
+    const m = loot.size / loot.n;
+    el.textContent = `${t ? 'Tier ' + t : 'No tiered loot'}${loot.paint[i] ? ' (painted)' : ''}${areas.length ? ' · ' + areas.join(', ') : ''} · further in than ${Math.min(99, Math.round(loot.score[i] / 2.55))}% of the land · ${Math.round((c + 0.5) * m)} / ${Math.round(loot.size - (r + 0.5) * m)}`;
+  }
+  function lootChanged() {
+    loot.dirty = true;
+    lootDraw();
+    lootRefresh();
+  }
+  /** Updates the numbers, the bar and the buttons, leaving the controls alone (a slider keeps its drag and focus). */
+  function lootRefresh() {
+    const card = $('#rmLoot');
+    if (!card) return;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = lootHtml();
+    ['h3', '.lt-share', '.lt-legend'].forEach((q) => { const a = card.querySelector(q), b = tmp.querySelector(q); if (a && b) a.replaceWith(b); });
+    ['lsave', 'lundo'].forEach((v) => { const a = card.querySelector(`[data-rm="${v}"]`), b = tmp.querySelector(`[data-rm="${v}"]`); if (a && b) a.disabled = b.disabled; });
+  }
+  /** Updates the side panel without touching the canvas (so a drag isn't broken). */
+  function lootSide() {
+    const card = $('#rmLoot');
+    if (!card) return;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = lootHtml();
+    const side = card.querySelector('.lt-side'), fresh = tmp.querySelector('.lt-side');
+    if (side && fresh) side.replaceWith(fresh);
+    const h = card.querySelector('h3'), fh = tmp.querySelector('h3');
+    if (h && fh) h.replaceWith(fh);
+  }
+  function bindLoot() {
+    const cv2 = $('#rmLootCv');
+    if (!cv2) return;
+    let down = null, path = null;
+    const brushOf = (e) => (e.shiftKey ? 0 : S.lootBrush);
+    cv2.addEventListener('pointerdown', (e) => {
+      if (S.lootView === 'areas') { ctx.toast('Switch Show to Tiers to paint'); return; }
+      e.preventDefault();
+      cv2.setPointerCapture(e.pointerId);
+      lootUndo.push(loot.paint.slice());
+      if (lootUndo.length > 25) lootUndo.shift();
+      const p = lootCell(e, cv2);
+      down = { p, v: brushOf(e) };
+      if (S.lootMode === 'fill') path = [p];
+      else { lootStamp(p.c, p.r, down.v); lootDraw(); }
+    });
+    cv2.addEventListener('pointermove', (e) => {
+      const p = lootCell(e, cv2);
+      lootSay(p.c, p.r);
+      if (!down) return;
+      if (path) {
+        const last = path[path.length - 1];
+        if (Math.abs(last.c - p.c) + Math.abs(last.r - p.r) < 2) return;
+        path.push(p);
+        lootDraw();
+        const g = cv2.getContext('2d');
+        g.strokeStyle = '#fff'; g.lineWidth = Math.max(1, loot.n / 256); g.setLineDash([4, 3]);
+        g.beginPath(); path.forEach((q, k) => (k ? g.lineTo(q.c + 0.5, q.r + 0.5) : g.moveTo(q.c + 0.5, q.r + 0.5))); g.stroke();
+        return;
+      }
+      // stamp along the way so fast strokes have no gaps
+      const a = down.p, steps = Math.max(1, Math.ceil(Math.hypot(p.c - a.c, p.r - a.r) / Math.max(1, S.lootSize / 2)));
+      for (let k = 1; k <= steps; k++) lootStamp(Math.round(a.c + (p.c - a.c) * k / steps), Math.round(a.r + (p.r - a.r) * k / steps), down.v);
+      down.p = p;
+      lootDraw();
+    });
+    const end = () => {
+      if (!down) return;
+      if (path) { lootFillPoly(path, down.v); path = null; }
+      down = null;
+      lootChanged();
+    };
+    cv2.addEventListener('pointerup', end);
+    cv2.addEventListener('pointercancel', end);
+    cv2.addEventListener('pointerleave', () => { if (!down) lootSay(-1, -1); });
+  }
+  function paintLoot() {
+    const el = $('#rmLoot');
+    if (!el) return;
+    el.innerHTML = lootHtml();
+    if (opened && opened.preview && (!lootBase || lootBase.dataset.src !== opened.name)) {
+      const img = new Image();
+      img.onload = () => { lootBase = img; lootDraw(); };
+      img.dataset.src = opened.name;
+      img.src = opened.preview;
+    }
+    lootDraw();
+    bindLoot();
+    if (opened && (!loot || loot.name !== opened.name)) loadLoot();
+  }
+  function lootInput(el) {
+    const k = el.dataset.lk;
+    if (k === 'size') { S.lootSize = +el.value; const o = $('#rmLootSize'); if (o && loot) o.textContent = Math.round(S.lootSize * 2 * loot.size / loot.n) + ' m'; save(); return; }
+    if (!loot || !loot.settings) return;
+    if (el.type === 'checkbox') loot.settings[k] = el.checked;
+    else {
+      loot.settings[k] = +el.value;
+      if (loot.settings.tier1 + loot.settings.tier2 > 100) loot.settings[k === 'tier1' ? 'tier2' : 'tier1'] = 100 - loot.settings[k];
+    }
+    const o1 = $('#rmLt1'), o2 = $('#rmLt2');
+    if (o1) o1.textContent = loot.settings.tier1 + '% of the land';
+    if (o2) o2.textContent = loot.settings.tier2 + '%';
+    // the other slider moves when the two add up to more than all the land
+    const s1 = $('[data-lk="tier1"]'), s2 = $('[data-lk="tier2"]');
+    if (s1 && s1 !== el) s1.value = loot.settings.tier1;
+    if (s2 && s2 !== el) s2.value = loot.settings.tier2;
+    lootChanged();
+  }
+
   function paintSide() { const el = $('#rmSide'); if (el) el.innerHTML = sideHtml(); }
   function paintJob() { const el = $('#rmJob'); if (el) el.innerHTML = jobHtml(); }
   function paintRest() {
     const r = $('#rmResult'); if (r) r.innerHTML = resultHtml();
+    paintLoot();
     const s = $('#rmSteps'); if (s) s.innerHTML = stepsHtml();
     const m = $('#rmMaps'); if (m) m.innerHTML = mapsHtml();
   }
@@ -602,6 +880,7 @@
         const existing = st && st.maps && st.maps.find((m) => m.name.toLowerCase() === S.name.toLowerCase());
         if (existing && !(await ctx.ask(`There's already a map called ${existing.name}. Make it again from scratch (its files are replaced)?`))) return;
         opened = await ctx.call('realmap.build', options());
+        loot = null; lootBase = null;
         say(`Made ${opened.info.options.title || opened.name}: ${(opened.info.stats['buildings placed'] || 0)} buildings, ${(opened.info.stats.trees || 0).toLocaleString()} trees. Next: pack and install it below.`);
         setTimeout(() => { const r = $('#rmResult'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
       });
@@ -625,8 +904,50 @@
     server: async () => { if (!opened) return; try { (await ctx.call('realmap.server', { name: opened.name })).forEach((t) => say(t)); } catch (e) { say(e.message, 'e'); } refresh(); },
     join: async () => { if (!opened) return; try { (await ctx.call('realmap.join', { name: opened.name })).forEach((t) => say(t)); } catch (e) { say(e.message, 'e'); } },
     navwiki: () => ctx.call('shell.url', { url: NAVMESH_WIKI }).catch(() => {}),
+    navmesh: () => {
+      if (!opened) return;
+      return run('navmesh', async () => {
+        if (!(await ctx.ask('Make the navigation mesh now? DayZ\'s diag server and NavMeshGenerator open by themselves; leave them alone until it says it\'s done. Then the map is packed again.'))) return;
+        const r = await ctx.call('realmap.navmesh', { name: opened.name });
+        r.log.forEach((t) => say(t));
+        opened = r.map;
+        say(`The navigation mesh of @${opened.name} is in the map. Start the server and join to try it.`);
+      });
+    },
     folder: () => { if (opened) ctx.call('shell.open', { path: opened.dir }).catch((e) => say(e.message, 'e')); },
-    open: async (v) => { try { opened = await ctx.call('realmap.open', { name: v }); paintRest(); } catch (e) { say(e.message, 'e'); } },
+    open: async (v) => {
+      if (loot && loot.dirty && loot.name !== v && !(await ctx.ask(`The loot tiers of ${loot.name} aren't saved. Show ${v} anyway (the painting is lost)?`))) return;
+      try { opened = await ctx.call('realmap.open', { name: v }); paintRest(); } catch (e) { say(e.message, 'e'); }
+    },
+    lbrush: (v) => { S.lootBrush = +v; save(); lootSide(); },
+    lmode: (v) => { S.lootMode = v; save(); lootSide(); },
+    lview: (v) => { S.lootView = v; save(); paintLoot(); },
+    lundo: () => { if (loot && lootUndo.length) { loot.paint = lootUndo.pop(); lootChanged(); lootSide(); } },
+    lclear: async () => {
+      if (!loot || !loot.paint || !loot.paint.some((v) => v)) { ctx.toast('Nothing is painted'); return; }
+      if (!(await ctx.ask('Rub out all your painting, so every tier is the one the app worked out?'))) return;
+      lootUndo.push(loot.paint.slice());
+      loot.paint.fill(0);
+      lootChanged(); lootSide();
+    },
+    lpreset: (v) => {
+      if (!loot || !loot.settings) return;
+      const [a, b] = String(v).split(',').map(Number);
+      loot.settings.tier1 = a; loot.settings.tier2 = b;
+      loot.dirty = true; lootDraw(); lootSide();
+    },
+    lsave: async () => {
+      if (!loot || !loot.paint || lootBusy) return;
+      lootBusy = true;
+      const btn = $('[data-rm="lsave"]'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      try {
+        const r = await ctx.call('realmap.lootSave', { name: loot.name, paint: toB64(loot.paint), settings: loot.settings });
+        r.log.forEach((t) => say(t));
+        loot.dirty = false;
+      } catch (e) { say(e.message, 'e'); }
+      lootBusy = false;
+      lootSide();
+    },
     again: () => {
       const o = opened && opened.info && opened.info.options;
       if (!o) return;
@@ -645,11 +966,13 @@
     root.addEventListener('click', (e) => {
       const b = e.target.closest('[data-rm]');
       if (!b || b.disabled) return;
+      if (b.tagName === 'A') e.preventDefault();
       const f = ACT[b.dataset.rm];
       if (f) f(b.dataset.v);
     });
     root.addEventListener('input', (e) => {
       const el = e.target, k = el.dataset.rmk;
+      if (el.dataset.lk) { lootInput(el); return; }
       if (!k) return;
       if (el.type === 'checkbox') S[k] = el.checked;
       else if (k === 'name') {

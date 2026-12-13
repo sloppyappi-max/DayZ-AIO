@@ -520,6 +520,8 @@ internal sealed partial class Bridge
                     server = SteamLocator.IsServerDir(server) ? ReadLog(Logs.ServerProfileDir(server!), mod) : null,
                 });
             }
+            case var ms when ms.StartsWith("modsettings.", StringComparison.Ordinal):
+                return await HandleModSettings(cmd, a);
             case var map when map.StartsWith("realmap.", StringComparison.Ordinal):
                 return await HandleRealMap(cmd, a);
             default:
