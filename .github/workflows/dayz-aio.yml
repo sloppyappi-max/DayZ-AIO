@@ -3,6 +3,8 @@ name: DayZ AIO
 on:
   push:
   workflow_dispatch:
+  release:
+    types: [published]
 
 jobs:
   test:
@@ -35,9 +37,9 @@ jobs:
           name: DayZAIO-windows-x64
           path: publish/DayZAIO
 
-  # a version tag (v2.9.0) publishes a GitHub release with the program attached
+  # a published release (or a pushed version tag such as v2.9.0) gets the program attached
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
     needs: windows
     runs-on: ubuntu-latest
     permissions:
@@ -48,12 +50,17 @@ jobs:
         with:
           name: DayZAIO-windows-x64
           path: DayZAIO
-      - name: Publish the release
+      - name: Attach DayZAIO.exe to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
-          zip_name="DayZAIO-${GITHUB_REF_NAME}-windows-x64.zip"
+          zip_name="DayZAIO-${TAG}-windows-x64.zip"
           (cd DayZAIO && zip -r "../$zip_name" .)
-          notes="release-notes/${GITHUB_REF_NAME}.md"
-          if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
-          gh release create "$GITHUB_REF_NAME" "$zip_name" --repo "$GITHUB_REPOSITORY" --title "DayZ AIO ${GITHUB_REF_NAME#v}" "$@"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$zip_name" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            notes="release-notes/${TAG}.md"
+            if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
+            gh release create "$TAG" "$zip_name" --repo "$GITHUB_REPOSITORY" --title "DayZ AIO ${TAG#v}" "$@"
+          fi
