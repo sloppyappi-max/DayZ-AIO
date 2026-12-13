@@ -215,6 +215,15 @@ public static class MissionWriter
             foreach (var p in Around(w, w.Spawns[i], 4, 90, i)) g.Add(new XElement("pos", new XAttribute("x", F(p.X)), new XAttribute("z", F(p.Z))));
             if (g.HasElements) groups.Add(g);
         }
+        // never no spawn spots at all (an empty list crashes DayZ Server): a few on dry land near the middle of the map
+        if (groups.Count == 0)
+        {
+            var mid = new P2(w.L.Size / 2.0, w.L.Size / 2.0);
+            var at = Nearest(w, mid, w.L.Size / 2.0, c => c is not (Cover.Water or Cover.Sea), 7) ?? mid;
+            var g = new XElement("group", new XAttribute("name", "Spawn1"));
+            for (int k = 0; k < 4; k++) g.Add(new XElement("pos", new XAttribute("x", F(at.X + 20 * k)), new XAttribute("z", F(at.Z))));
+            groups.Add(g);
+        }
         foreach (var section in root.Elements())
         {
             var bubbles = section.Element("generator_posbubbles");
@@ -315,9 +324,38 @@ public static class MissionWriter
     {
         var off = FixEvents(missionDir);
         off.AddRange(FixClusters(missionDir).Where(n => !off.Contains(n)));
+        if (FixSpawns(missionDir)) off.Add("an empty player spawn list (spots added by the infected areas)");
         int areas = FixTerritories(missionDir, baseMissionDir);
         if (areas > 0) off.Add($"{areas} animal areas missing a kind of zone (now added)");
         return off;
+    }
+
+    /// <summary>
+    /// A cfgplayerspawnpoints.xml section with no spawn spot at all gets a few, by the first infected area (a town):
+    /// an empty list crashes DayZ Server. Returns whether it changed.
+    /// </summary>
+    public static bool FixSpawns(string missionDir)
+    {
+        var file = Path.Combine(missionDir, "cfgplayerspawnpoints.xml");
+        var zfile = Path.Combine(missionDir, "env", "zombie_territories.xml");
+        if (!File.Exists(file) || !File.Exists(zfile)) return false;
+        XDocument doc, zd;
+        try { doc = XDocument.Load(file); zd = XDocument.Load(zfile); } catch (System.Xml.XmlException) { return false; }
+        var z = zd.Descendants("zone").FirstOrDefault();
+        if (z == null || !double.TryParse((string?)z.Attribute("x"), NumberStyles.Float, CultureInfo.InvariantCulture, out var x)
+            || !double.TryParse((string?)z.Attribute("z"), NumberStyles.Float, CultureInfo.InvariantCulture, out var zz)) return false;
+        bool changed = false;
+        foreach (var bubbles in doc.Descendants("generator_posbubbles"))
+        {
+            if (bubbles.Descendants("pos").Any()) continue;
+            bubbles.RemoveNodes();
+            var g = new XElement("group", new XAttribute("name", "Spawn1"));
+            for (int k = 0; k < 4; k++) g.Add(new XElement("pos", new XAttribute("x", F(x + 30 + 20 * k)), new XAttribute("z", F(zz + 30))));
+            bubbles.Add(g);
+            changed = true;
+        }
+        if (changed) Save(doc, file);
+        return changed;
     }
 
     /// <summary>

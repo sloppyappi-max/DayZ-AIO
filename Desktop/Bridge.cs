@@ -337,11 +337,12 @@ internal sealed partial class Bridge
                     if (test && !Directory.Exists(Path.Combine(server, "@" + Launcher.TestMod(mod)))) throw new InvalidOperationException("Install the mod on the server again: the Test menu isn't there yet.");
                     args = Launcher.ServerArgs(mod, Bool(a, "client"), test);
                 }
+                var repaired = RepairMapMissions(server);
                 _server = Process.Start(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"), args)
                 {
                     WorkingDirectory = server, UseShellExecute = true,
                 });
-                return new[] { "Started DayZ Server. It takes a minute or two to load; its window shows when it's ready." };
+                return repaired.Append("Started DayZ Server. It takes a minute or two to load; its window shows when it's ready.").ToArray();
             }
             case "workshop.list":
             {
@@ -362,6 +363,7 @@ internal sealed partial class Bridge
                     var l = Workshop.InstallOnServer(libs, server, mods);
                     if (!string.IsNullOrWhiteSpace(bat)) l.Add(ModFiles.WriteServerFile(server, "start_server.bat", bat.Replace("\r\n", "\n").Replace("\n", "\r\n")));
                     if (!string.IsNullOrWhiteSpace(mission)) l.Add(Launcher.SetMission(server, mission));
+                    l.AddRange(RepairMapMissions(server)); // start_server.bat starts it without the app
                     return l;
                 });
                 if (!string.IsNullOrWhiteSpace(mission) && Directory.Exists(Path.Combine(server, "mpmissions", mission)))
@@ -671,6 +673,34 @@ internal sealed partial class Bridge
         {
             return new object[] { new { text = "Couldn't check the signing keys in the app's other keys folder (DayZ Mod Maker's): " + ex.Message, kind = "w" } };
         }
+    }
+
+    /// <summary>
+    /// Repairs every map mission DayZ AIO made on the server (made by an older version, they crash DayZ Server with
+    /// "Integer division by zero"). Returns a line for each one changed. Never stops the server from starting.
+    /// </summary>
+    private static List<string> RepairMapMissions(string server)
+    {
+        var notes = new List<string>();
+        try
+        {
+            var root = Path.Combine(server, "mpmissions");
+            if (!Directory.Exists(root)) return notes;
+            var vanilla = Path.Combine(root, DayZAIO.Core.RealMap.MissionWriter.BaseMission);
+            foreach (var dir in Directory.GetDirectories(root))
+            {
+                if (!File.Exists(Path.Combine(dir, DayZAIO.Core.RealMap.MapPacker.Marker))) continue;
+                try
+                {
+                    var fixedOnes = DayZAIO.Core.RealMap.MissionWriter.Repair(dir, vanilla);
+                    if (fixedOnes.Count > 0)
+                        notes.Add($"Repaired {Path.GetFileName(dir)} so DayZ Server doesn't crash with \"Integer division by zero\": switched off or fixed {string.Join(", ", fixedOnes)}.");
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return notes;
     }
 
     private object PathsInfo()
