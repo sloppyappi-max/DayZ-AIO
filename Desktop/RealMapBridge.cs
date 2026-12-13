@@ -588,10 +588,10 @@ internal sealed partial class Bridge
         catch (IOException) { return null; }
     }
 
-    /// <summary>Maps live in the output folder under "Real maps" (a space, so no mod can have the same folder).</summary>
+    /// <summary>Maps live in the output folder under Maps (or the old "Real maps" while it couldn't be moved).</summary>
     private string MapsDir()
     {
-        var dir = Path.Combine(_settings.EffectiveOutputDir, "Real maps");
+        var dir = OutputFolders.MapsDir(_settings.EffectiveOutputDir);
         Directory.CreateDirectory(dir);
         return dir;
     }

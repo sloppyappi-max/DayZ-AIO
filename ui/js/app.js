@@ -1499,7 +1499,7 @@
     return head('Build & export', 'Builds a ready @mod folder (packed .pbo) on your PC, with the editable source, server loot files and instructions.') +
       checksHtml(r) +
       `<div class="card"><h3>Build</h3>${summary}
-        <p class="hint">Builds go to <code>${esc(out)}\\${esc(r.mod)}</code> <button class="small" data-act="choose-output">Change folder…</button></p>
+        <p class="hint">Builds go to <code>${esc(out)}\\Mods\\${esc(r.mod)}</code> <button class="small" data-act="choose-output">Change folder…</button></p>
         <div class="row"><button class="primary big" data-act="build" ${r.errors.length ? 'disabled' : ''}>Build mod</button><button data-act="save">Save project</button></div>
       </div>
       ${isBuilt ? `<div class="card"><h3>Built at ${esc(built.at)}</h3>

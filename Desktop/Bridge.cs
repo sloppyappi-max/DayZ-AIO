@@ -76,7 +76,12 @@ internal sealed partial class Bridge
                     { openError = $"Couldn't open {Path.GetFileName(_startupFile)}: {ex.Message}"; }
                     _startupFile = null;
                 }
-                return new { version = typeof(Bridge).Assembly.GetName().Version?.ToString(3), paths = PathsInfo(), open, openError, associated = IsAssociated(), steamId = SteamLocator.CurrentUserId(SteamPath()), keyNotes = MergeKeys() };
+                // the output folder in order (Mods, Maps, Projects), with what older versions put elsewhere moved in
+                var moved = await Task.Run(OrganizeOutput);
+                var notes = MergeKeys().ToList();
+                if (moved.Count > 0)
+                    notes.Add(new { text = $"Tidied your DayZ AIO folder ({_settings.EffectiveOutputDir}): builds are in Mods, maps in Maps, projects in Projects. {string.Join(" ", moved)}", kind = "ok" });
+                return new { version = typeof(Bridge).Assembly.GetName().Version?.ToString(3), paths = PathsInfo(), open, openError, associated = IsAssociated(), steamId = SteamLocator.CurrentUserId(SteamPath()), keyNotes = notes };
             }
             case "app.state":
                 _win.SetDocState(Str(a, "title") ?? "Untitled", a.TryGetProperty("dirty", out var d) && d.ValueKind == JsonValueKind.True, Str(a, "other") ?? "");
@@ -147,8 +152,8 @@ internal sealed partial class Bridge
                 var files = a.GetProperty("files").EnumerateArray().Select(f =>
                     (Path: f.GetProperty("path").GetString()!,
                      Data: f.TryGetProperty("b64", out var b) ? Convert.FromBase64String(b.GetString()!) : Encoding.UTF8.GetBytes(f.GetProperty("text").GetString() ?? ""))).ToList();
-                var outRoot = _settings.EffectiveOutputDir;
-                var dir = await Task.Run(() => ModFiles.WriteBuild(outRoot, mod, files));
+                var modsRoot = Path.GetDirectoryName(OutputFolders.ModDir(_settings.EffectiveOutputDir, mod))!;
+                var dir = await Task.Run(() => ModFiles.WriteBuild(modsRoot, mod, files));
                 return new { dir, files = files.Count, built = DateTime.Now.ToString("HH:mm:ss") };
             }
             case "build.chooseOutput":
@@ -157,6 +162,7 @@ internal sealed partial class Bridge
                 if (dlg.ShowDialog(_win) != true) return null;
                 _settings.OutputDir = dlg.FolderName;
                 TrySaveSettings();
+                OrganizeOutput();
                 return PathsInfo();
             }
             case "build.exportZip":
@@ -470,7 +476,7 @@ internal sealed partial class Bridge
                 var tools = new DayZTools(RequireTools());
                 if (!File.Exists(tools.Publisher)) throw new FileNotFoundException("Publisher.exe was not found in DayZ Tools\\Bin\\Publisher.", tools.Publisher);
                 var mod = ModArg(a);
-                var folder = Path.Combine(_settings.EffectiveOutputDir, mod, "@" + mod);
+                var folder = Path.Combine(OutputFolders.ModDir(_settings.EffectiveOutputDir, mod), "@" + mod);
                 Process.Start(new ProcessStartInfo(tools.Publisher) { WorkingDirectory = Path.GetDirectoryName(tools.Publisher), UseShellExecute = true });
                 return new[]
                 {
@@ -612,7 +618,7 @@ internal sealed partial class Bridge
 
     private string BuildDir(string mod)
     {
-        var dir = Path.Combine(_settings.EffectiveOutputDir, mod);
+        var dir = OutputFolders.ModDir(_settings.EffectiveOutputDir, mod);
         if (!Directory.Exists(Path.Combine(dir, "@" + mod))) throw new InvalidOperationException("Build the mod first.");
         return dir;
     }
@@ -627,7 +633,7 @@ internal sealed partial class Bridge
 
     private string ProjectsDir()
     {
-        var dir = Path.Combine(_settings.EffectiveOutputDir, "Projects");
+        var dir = OutputFolders.ProjectsDir(_settings.EffectiveOutputDir);
         Directory.CreateDirectory(dir);
         return dir;
     }
@@ -701,6 +707,13 @@ internal sealed partial class Bridge
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return notes;
+    }
+
+    /// <summary>Lays out the output folder (Mods, Maps, Projects, Read me.txt), moving what older versions put elsewhere.</summary>
+    private List<string> OrganizeOutput()
+    {
+        try { return OutputFolders.Organize(_settings.EffectiveOutputDir, AppSettings.DefaultFolder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new List<string>(); }
     }
 
     private object PathsInfo()

@@ -361,7 +361,11 @@ Only when you click the button for it:
   so the running server knows those changes are in the mod now. **Discard** does the same without adding them.
 - **Open .dzmod files with DayZ AIO**: adds the file type for your Windows user only
   (`HKEY_CURRENT_USER\Software\Classes`).
-- **Real-world map**: maps are made in `Real maps\<Name>` in your output folder, downloads are kept in
+- **Your folder** (Documents\DayZ AIO, or the one you picked): `Mods\<Mod>` for each build, `Maps\<Name>` for each
+  real-world map, `Projects` for saved projects and `Read me.txt` explaining them. Older versions put builds at the top
+  and maps in `Real maps`; the app moves them in when it starts (a folder with a file open stays where it is and is
+  still used).
+- **Real-world map**: maps are made in `Maps\<Name>` in your output folder, downloads are kept in
   `%AppData%\DayZAIO\map downloads`. **Measure DayZ's buildings** writes a scan mission
   (`mpmissions\dzaio_scan_<run>.chernarusplus`), `dzaio_scan_<run>.cfg` and a profile folder `dzaio_scan_<run>` into
   the server folder (a new name for each run, so nothing already there is ever written over or deleted), starts the
