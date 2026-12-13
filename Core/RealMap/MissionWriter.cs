@@ -311,11 +311,81 @@ public static class MissionWriter
     /// Repairs a map's mission made by an older version, so DayZ Server doesn't crash with "Integer division by zero":
     /// events with no spots and fruit, mushroom and stone events with no trees or stones are switched off. Returns them.
     /// </summary>
-    public static List<string> Repair(string missionDir)
+    public static List<string> Repair(string missionDir, string? baseMissionDir = null)
     {
         var off = FixEvents(missionDir);
         off.AddRange(FixClusters(missionDir).Where(n => !off.Contains(n)));
+        int areas = FixTerritories(missionDir, baseMissionDir);
+        if (areas > 0) off.Add($"{areas} animal areas missing a kind of zone (now added)");
         return off;
+    }
+
+    /// <summary>
+    /// Every animal area (env\*_territories.xml) gets every kind of zone its herd uses (Graze, Rest, Water…), and a file
+    /// with no areas gets one: DayZ's own files always have them, and DayZ Server divides by zero on a missing kind. The
+    /// kinds and their sizes come from the same file in <paramref name="baseMissionDir"/> (the server's Chernarus mission)
+    /// when it's there, else from the file itself. Infected areas are left as they are. Returns how many areas changed.
+    /// </summary>
+    public static int FixTerritories(string missionDir, string? baseMissionDir = null)
+    {
+        var env = Path.Combine(missionDir, "env");
+        if (!Directory.Exists(env)) return 0;
+        int changed = 0;
+        P2? anywhere = null; // a place on the map for a file with no areas: the first zone of any file
+        var docs = new List<(string File, XDocument Doc)>();
+        foreach (var file in Directory.GetFiles(env, "*.xml"))
+        {
+            try { docs.Add((file, XDocument.Load(file))); } catch (System.Xml.XmlException) { }
+        }
+        foreach (var (_, doc) in docs)
+            foreach (var z in doc.Descendants("zone"))
+                if (anywhere == null && double.TryParse((string?)z.Attribute("x"), NumberStyles.Float, CultureInfo.InvariantCulture, out var zx)
+                    && double.TryParse((string?)z.Attribute("z"), NumberStyles.Float, CultureInfo.InvariantCulture, out var zz)) anywhere = new P2(zx, zz);
+        foreach (var (file, doc) in docs)
+        {
+            var root = doc.Root;
+            if (root == null || root.Name.LocalName != "territory-type") continue;
+            XDocument? template = null;
+            var baseFile = baseMissionDir == null ? null : Path.Combine(baseMissionDir, "env", Path.GetFileName(file));
+            if (baseFile != null && File.Exists(baseFile)) { try { template = XDocument.Load(baseFile); } catch (System.Xml.XmlException) { } }
+            var kinds = new Dictionary<string, XElement>(StringComparer.Ordinal);
+            foreach (var z in (template ?? doc).Descendants("zone"))
+                if ((string?)z.Attribute("name") is { Length: > 0 } nm && !kinds.ContainsKey(nm)) kinds[nm] = z;
+            if (kinds.Count == 0 || kinds.Keys.Any(k => k.StartsWith("Infected", StringComparison.OrdinalIgnoreCase))) continue;
+            var color = (string?)root.Elements("territory").FirstOrDefault()?.Attribute("color")
+                ?? (string?)template?.Root?.Elements("territory").FirstOrDefault()?.Attribute("color") ?? "0";
+            bool dirty = false;
+            if (!root.Elements("territory").Any() && anywhere is P2 at)
+            {
+                root.Add(new XElement("territory", new XAttribute("color", color)));
+                var first = kinds.Values.First();
+                root.Elements("territory").First().Add(ZoneLike(first, at));
+                dirty = true;
+            }
+            foreach (var t in root.Elements("territory"))
+            {
+                var zones = t.Elements("zone").ToList();
+                var have = zones.Select(z => (string?)z.Attribute("name") ?? "").ToHashSet(StringComparer.Ordinal);
+                var near = zones.Select(z => (double.TryParse((string?)z.Attribute("x"), NumberStyles.Float, CultureInfo.InvariantCulture, out var x)
+                    && double.TryParse((string?)z.Attribute("z"), NumberStyles.Float, CultureInfo.InvariantCulture, out var zz)) ? new P2(x, zz) : (P2?)null)
+                    .FirstOrDefault(p => p != null) ?? anywhere;
+                if (near is not P2 n) continue;
+                int k = 0;
+                bool added = false;
+                foreach (var (name, z) in kinds)
+                    if (!have.Contains(name)) { t.Add(ZoneLike(z, n + new P2(40 * ++k, 0))); added = true; }
+                if (added) { changed++; dirty = true; }
+            }
+            if (dirty) Save(doc, file);
+        }
+        return changed;
+
+        static XElement ZoneLike(XElement z, P2 p)
+        {
+            double r = double.TryParse((string?)z.Attribute("r"), NumberStyles.Float, CultureInfo.InvariantCulture, out var rv) ? rv : 80;
+            return ZoneEl((string?)z.Attribute("name") ?? "", (string?)z.Attribute("smin") ?? "0", (string?)z.Attribute("smax") ?? "0",
+                (string?)z.Attribute("dmin") ?? "0", (string?)z.Attribute("dmax") ?? "0", p, r);
+        }
     }
 
     private const string ClusterHead = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<map>\r\n";
@@ -513,21 +583,30 @@ public static class MissionWriter
                     var res = new List<List<(Zone, P2)>>();
                     int seed = seedName.Aggregate(17, (h, ch) => h * 31 + ch);
                     var homes = Habitat(w2, seedName, count * 4, seed);
+                    // never a file with no areas: one on dry land near the middle of the map
+                    if (homes.Count == 0)
+                    {
+                        var mid = new P2(w2.L.Size / 2.0, w2.L.Size / 2.0);
+                        homes.Add(Nearest(w2, mid, w2.L.Size / 2.0, c => c is not (Cover.Water or Cover.Sea), seed) ?? mid);
+                    }
                     foreach (var home in homes)
                     {
                         if (res.Count >= count) break;
                         if (res.Any(r => (r[0].Item2 - home).Length < 500)) continue;
+                        // every kind of zone in every area, like DayZ's own files: a herd sent to a kind its area doesn't
+                        // have crashes DayZ Server ("Integer division by zero"). No water near: its water zone is by the herd.
                         var zones = new List<(Zone, P2)>();
                         foreach (var nm in names)
                         {
                             var z = kinds[nm];
-                            P2? at = nm switch
+                            P2 at = nm switch
                             {
-                                "Water" => Nearest(w2, home, 900, c => c is Cover.Water || c == Cover.Sea, seed),
-                                "Rest" => Nearest(w2, home, 700, c => c is Cover.Forest or Cover.Scrub, seed) ?? home,
+                                "Water" => Nearest(w2, home, 900, c => c is Cover.Water || c == Cover.Sea, seed)
+                                    ?? Nearest(w2, home, 2500, c => c is Cover.Water || c == Cover.Sea, seed) ?? home + new P2(60, 0),
+                                "Rest" => Nearest(w2, home, 700, c => c is Cover.Forest or Cover.Scrub, seed) ?? home + new P2(0, 60),
                                 _ => home,
                             };
-                            if (at is P2 p) zones.Add((z, p));
+                            zones.Add((z, at));
                         }
                         if (zones.Count > 0) res.Add(zones);
                     }

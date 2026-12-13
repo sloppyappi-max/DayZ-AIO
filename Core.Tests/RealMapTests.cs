@@ -186,6 +186,31 @@ public class RealMapTests
     }
 
     [Fact]
+    public void GivesEveryAnimalAreaEveryKindOfZone()
+    {
+        using var t = new TempDir();
+        var m = Path.Combine(t.Path, "dayzOffline.tuzla");
+        var b = Path.Combine(t.Path, "dayzOffline.chernarusplus");
+        Directory.CreateDirectory(Path.Combine(m, "env"));
+        Directory.CreateDirectory(Path.Combine(b, "env"));
+        string Z(string n, double x) => $"<zone name=\"{n}\" smin=\"0\" smax=\"0\" dmin=\"2\" dmax=\"4\" x=\"{x}\" z=\"100\" r=\"50\"/>";
+        File.WriteAllText(Path.Combine(b, "env", "cattle_territories.xml"), $"<territory-type><territory color=\"5\">{Z("Graze", 1)}{Z("Rest", 1)}{Z("Water", 1)}</territory></territory-type>");
+        File.WriteAllText(Path.Combine(m, "env", "cattle_territories.xml"), $"<territory-type><territory color=\"5\">{Z("Graze", 500)}{Z("Rest", 500)}</territory></territory-type>");
+        File.WriteAllText(Path.Combine(m, "env", "wolf_territories.xml"), "<territory-type></territory-type>");
+        File.WriteAllText(Path.Combine(b, "env", "wolf_territories.xml"), $"<territory-type><territory color=\"7\">{Z("HuntingGround", 1)}{Z("Rest", 1)}{Z("Water", 1)}</territory></territory-type>");
+        File.WriteAllText(Path.Combine(m, "env", "zombie_territories.xml"), $"<territory-type><territory color=\"1\">{Z("InfectedCity", 900)}</territory></territory-type>");
+
+        Assert.Equal(2, MissionWriter.FixTerritories(m, b));
+        var cattle = XDocument.Load(Path.Combine(m, "env", "cattle_territories.xml")).Root!.Elements("territory").Single();
+        Assert.Equal(new[] { "Graze", "Rest", "Water" }, cattle.Elements("zone").Select(z => (string)z.Attribute("name")!).OrderBy(n => n));
+        Assert.InRange(double.Parse((string)cattle.Elements("zone").Last().Attribute("x")!, Inv), 500, 700); // next to the herd's own
+        var wolf = XDocument.Load(Path.Combine(m, "env", "wolf_territories.xml")).Root!.Elements("territory").Single();
+        Assert.Equal(3, wolf.Elements("zone").Count()); // an empty file gets an area
+        Assert.Single(XDocument.Load(Path.Combine(m, "env", "zombie_territories.xml")).Root!.Descendants("zone")); // infected left alone
+        Assert.Equal(0, MissionWriter.FixTerritories(m, b));
+    }
+
+    [Fact]
     public void SwitchesOffEventsWithNoSpotsInOldMissions()
     {
         using var t = new TempDir();
