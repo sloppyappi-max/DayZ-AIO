@@ -2,7 +2,6 @@ name: DayZ Mod Maker
 
 on:
   push:
-    paths: ['DayZModMaker/**', '.github/workflows/dayz-mod-maker.yml']
   workflow_dispatch:
 
 jobs:
@@ -14,12 +13,12 @@ jobs:
         with:
           node-version: 20
       - name: Mod generator and PBO packer
-        run: node DayZModMaker/tests/smoke.js
+        run: node tests/smoke.js
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
       - name: File, Steam, server and log logic
-        run: dotnet test DayZModMaker/Core.Tests
+        run: dotnet test Core.Tests
 
   windows:
     needs: test
@@ -30,7 +29,7 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - name: Publish DayZModMaker.exe (one file, no .NET install needed)
-        run: dotnet publish DayZModMaker/Desktop -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish/DayZModMaker
+        run: dotnet publish Desktop -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish/DayZModMaker
       - uses: actions/upload-artifact@v4
         with:
           name: DayZModMaker-windows-x64

@@ -1,4 +1,4 @@
-// Run: node DayZModMaker/tests/smoke.js
+// Run: node tests/smoke.js
 // Builds every template, packs the PBO and ZIP, then reads them back and checks the structure.
 const fs = require('fs');
 const path = require('path');
