@@ -33,13 +33,13 @@ DayZ Mod Maker finds them and DayZ itself through Steam automatically.
 | **Spawn loadout** | What fresh spawns get, including items inside items and a weapon with attachments in hands, custom **spawn points**, and starting fed and hydrated. |
 | **Gameplay** | **Safe zones** (no damage, enter/leave messages, clear infected and animals), **airdrops** (a crate of loot lands at one of your drop points on a timer, with red smoke and an announcement; loot presets for military, medical, food, base building and car repair), kill feed with the weapon, join/leave messages, indestructible base walls and tents, restart warnings, unlimited stamina, no hunger/thirst, always the same time of day, locked weather, welcome message, rotating server messages. |
 | **Vehicles** | **Ready-to-drive** cars and trucks at spots you choose (Ada 4x4, Olga 24, Gunter 2, Sarka 120, M1025, M3S truck, or any modded vehicle with your own parts list): every wheel, door and part fitted and every fluid full. Each spot gets a new one at server start when it's empty. |
-| **Admin tools** | Chat commands for the Steam IDs you list: `/heal`, `/god`, `/tp x z`, `/goto`, `/bring`, `/spawn`, `/car`, `/time`, `/day`, `/night`, `/clear`, `/rain`, `/msg`, `/players`, `/pos`, `/kick`. Switch any of them off. Server only; every use is logged with the admin's Steam ID. |
+| **Admin tools** | Chat commands for the Steam IDs you list: `/heal`, `/god`, `/tp x z`, `/goto`, `/bring`, `/spawn`, `/car`, `/time`, `/day`, `/night`, `/clear`, `/rain`, `/msg`, `/players`, `/pos`, `/kick`. Switch any of them off. Server only; every use is logged with the admin's Steam ID. **Settings in game**: let admins change your mod's settings while the server runs, in a settings window (F9 or another key) or by chat. See [Settings in game](#settings-in-game). |
 | **Events** | Load your server's `events.xml` and change how many vehicles, helicopter crashes, wrecks, infected and animals spawn, their lifetime, or turn events off. Search, filter by kind, and change everything listed at once. Only the events you change go into your mod. |
 | **Server settings** | `serverDZ.cfg` settings: server name, passwords, slots, first person only, crosshair, day and night speed, voice chat, respawn time. **Economy** settings from the mission's `globals.xml`: most infected and animals, login/logout timers, how long bodies and ruined items stay, flag timers, wear on new loot. **Load from** and **Save to** your local server. |
 | **Map editor** | A zoomable map of Chernarus, Livonia, Sakhal or any other map. **Place** buildings and props (rocks and trees by model file, with size and exact height, so they can sit
 sunk into the ground), **remove** map objects by class name or model, **clear an area** of trees, bushes, rocks and buildings, park **vehicles**, and add or drag **safe zones**, **spawn points** and **airdrop points**. **Q / E** turn the selected object or vehicle, **Ctrl+D** duplicates it, and **Measure** shows the distance between two points. Add a picture of the map once to see the terrain under the grid. Import placed and deleted objects from DayZ Editor (init.c or .json), or copy your placed objects back out as init.c. Changes are applied every time the server starts; the map's own files are never touched. |
 | **Real-world map** | Pick any place on a globe (or search for it) and get a **new DayZ map of that place**: the real hills, valleys and coast, roads and trails where they really are, DayZ buildings standing in for the real ones, and real woods, rivers, lakes, fences and power lines. Then pack it, put it on your server and play it, all from the same page. See [The real-world map maker](#the-real-world-map-maker). |
-| **Mod settings** | Change the settings of **the mods on your server**. Finds each mod's settings files in your server folder (`profiles\ModName\…`, the mission's mod folders such as `expansion`, and DayZ's own `cfggameplay.json`), says which mod each belongs to, and opens JSON files as a form: switches for on/off, boxes for numbers and words, lists you can add to, copy and reorder, and a search for any setting. Other files open as text. Every file is checked before it's saved, the old version is kept (**Undo my last save**), and it won't save while the server runs (mods rewrite their files when it stops). Also links to the pages with your own mod's settings. |
+| **Mod settings** | Change the settings of **the mods on your server**. Finds each mod's settings files in your server folder (`profiles\ModName\…`, the mission's mod folders such as `expansion`, and DayZ's own `cfggameplay.json`), says which mod each belongs to, and opens JSON files as a form: switches for on/off, boxes for numbers and words, lists you can add to, copy and reorder, and a search for any setting. The `settings.json` of a mod made here (with settings in game on) gets its own form: each setting with its name, a switch, number box (with its range), choice or list, the value the mod was made with, and **Reset** / **Reset all**. Other files open as text. Every file is checked before it's saved, the old version is kept (**Undo my last save**), and it won't save while the server runs (mods rewrite their files when it stops). Also links to the pages with your own mod's settings. |
 | **Modded server** | Run a server with Workshop mods plus yours. Pick the map, add mods by Workshop link or from **the mods you've downloaded in Steam**, set the load order and which ones players need. **Set up my server** builds your mod and links each Workshop mod into the server folder (so Workshop updates reach the server), copies their keys, sets the map in `serverDZ.cfg` and writes a `start_server.bat` (port, CPU cores, restart after a crash or every few hours). Then **Start** it and **Play** on it from here. |
 | **Custom code** | Your own Enforce Script for `3_Game`, `4_World` and `5_Mission`, with example snippets. This is how you make anything the other pages don't cover. |
 | **Files & textures** | Add `.paa`, `.rvmat`, `.p3d`, `.ogg` or any file. **Convert PNG/TGA/JPG to .paa** with one click (needs DayZ Tools). |
@@ -78,10 +78,21 @@ the mission's `areaflags.map`: the land nearest the coast (or the map edge) and 
 Tier 2 and Tier 3 further in, and military areas are Tier 4. It also marks DayZ's loot areas (Coast, Town, Village,
 Farm, Industrial, Military, Hunting) from the real land use. Under the map's preview you can:
 
+- Pick how the app draws the **boundaries**:
+  - **Share of the land**: the **Tier 1 / Tier 2 sliders** set how much of the land each gets (counted from the
+    coast and the spawns inland), or pick **Like DayZ**, **More good loot** or **Hardcore**.
+  - **Distance from the coast** or **Distance from the spawns**: Tier 1 up to the first distance, Tier 2 up to
+    the second, Tier 3 beyond, and Tier 4 from a third distance if you want (for example: everything more than
+    6 km inland is Tier 4). Maps made before version 2.7 need making again to get the distances.
+  - Turn **Military areas are Tier 4** and **soft edges** (where two tiers meet, both spawn) on or off.
+- Draw **tier zones**: click the corners of an area to make a zone with a name and a tier (Tier 1–4 or No loot).
+  Click the first corner again, double-click or press Enter to close it. Pick a zone to drag its corners
+  (right-click removes one), rename it, change its tier, switch it off or delete it. Zones go over the worked-out
+  tiers and are kept when you change the boundaries or make the map again.
 - **Paint** Tier 1–4 or **No loot** with a brush, or **draw around an area** to fill it; Shift rubs out back to the
-  worked-out tiers. Undo, and see the tier and areas under the mouse.
-- Move the **Tier 1 / Tier 2 sliders** (how much of the land each gets), or pick **Like DayZ**, **More good loot**
-  or **Hardcore**; turn **Military areas are Tier 4** and **soft edges** (where two tiers meet, both spawn) on or off.
+  worked-out tiers. Painting goes over everything. Undo, and see the tier, distances and areas under the mouse.
+- See **lines where the tiers meet**, the **loot buildings** as dots, and how many loot buildings each tier has.
+  A tier without buildings has nowhere to spawn its loot, and the page says so.
 - **Show areas** to see the coast, towns, villages, farms, industry, military and hunting land.
 - **Save loot tiers** writes `areaflags.map` into the map's mission and your server's copy of it.
 
@@ -275,6 +286,27 @@ Only when you click the button for it:
   `P:\<Name>\navmesh`, and removes the mission, config and profile when it's done.
 - **Mod settings**: only changes the files you save. Before each save the old version goes to
   `%AppData%\DayZModMaker\settings backups` (the last 20 of each file are kept).
+
+## Settings in game
+
+On **Admin tools**, turn on **Settings in game** to put your mod's settings in the mod itself, so admins can change
+them while the server runs, with no rebuild or restart. Every feature that has something to set takes part:
+unlimited stamina, no hunger, kill feed, welcome message, join/leave messages, time of day, restart warnings, safe
+zones, rotating messages, weather, spawn loadout, airdrops and the admin commands themselves. The card lists them all.
+
+- **The settings window** (optional): admins press **F9** (or F10, F11, Home, End, Insert, Page Up/Down, Pause) for a
+  window with the groups on the left and the settings on the right. Changed settings are shown in amber; type a value
+  and press Enter (or **Set**), use **On / Off** for switches, **Reset** for one setting or **Reset all**. The window
+  makes the mod one that players load too. Without it, the mod stays server only.
+- **Chat** (always): `/settings` lists the groups, `/get group` shows a group's settings, `/set name value` changes
+  one, `/set name default` puts it back.
+- **Who can**: the Steam64 IDs on Admin tools and on the card, plus any in `profiles\<ModName>\admins.txt`
+  (one per line, read when the server starts). **Add my Steam ID** adds yours.
+- **Where they're kept**: `profiles\<ModName>\settings.json`, written every time a setting changes. You can edit it
+  on **Mod settings** while the server is stopped. When you change a value in DayZ Mod Maker and build again, the new
+  value replaces the one in the file (the file remembers which value it started from).
+- Changes are checked (numbers are kept in their range, choices must be one of the options) and each one is logged in
+  the server's script log with the admin's Steam ID.
 
 ## Things to know
 

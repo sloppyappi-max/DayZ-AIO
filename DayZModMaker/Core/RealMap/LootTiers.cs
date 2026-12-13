@@ -40,7 +40,16 @@ public static class LootTiers
     public const byte Auto = 0, NoLoot = 5;
     public static readonly string[] TierFlags = { "Tier1", "Tier2", "Tier3", "Tier4" };
 
-    /// <summary>How the app works out the tiers. Tier1 and Tier2 are percentages of the land, from the coast and the spawns inland.</summary>
+    // how the app draws the boundaries between Tier 1, 2 and 3
+    public const string ByShare = "share", ByCoast = "coast", BySpawns = "spawns";
+    public const int MaxRegions = 200, MaxRegionPoints = 400;
+
+    /// <summary>
+    /// How the app works out the tiers. Mode "share": Tier1 and Tier2 are percentages of the land, from the coast and the
+    /// spawns inland. Mode "coast" or "spawns": Tier 1 up to Dist1 metres from the coast (or from the nearest player
+    /// spawn), Tier 2 up to Dist2, Tier 3 beyond, and Tier 4 from Dist4 on (0: only military areas). Regions are tier
+    /// zones the user drew, laid over that in order; what was painted goes on top of everything.
+    /// </summary>
     public sealed class Settings
     {
         public int Tier1 { get; set; } = 30;
@@ -49,11 +58,40 @@ public static class LootTiers
         public bool MilitaryTier4 { get; set; } = true;
         /// <summary>Where two tiers meet, a thin band gets both, so the change isn't a hard line (DayZ's maps do this too).</summary>
         public bool Blend { get; set; } = true;
+        public string Mode { get; set; } = ByShare;
+        public int Dist1 { get; set; } = 1500;
+        public int Dist2 { get; set; } = 4000;
+        public int Dist4 { get; set; }
+        public List<Region> Regions { get; set; } = new();
 
         public Settings Clamped()
         {
             int t1 = Math.Clamp(Tier1, 0, 100);
-            return new Settings { Tier1 = t1, Tier2 = Math.Clamp(Tier2, 0, 100 - t1), MilitaryTier4 = MilitaryTier4, Blend = Blend };
+            int d1 = Math.Clamp(Dist1, 0, 100_000);
+            return new Settings
+            {
+                Tier1 = t1, Tier2 = Math.Clamp(Tier2, 0, 100 - t1), MilitaryTier4 = MilitaryTier4, Blend = Blend,
+                Mode = Mode is ByCoast or BySpawns ? Mode : ByShare,
+                Dist1 = d1, Dist2 = Math.Clamp(Dist2, d1, 100_000), Dist4 = Math.Clamp(Dist4, 0, 100_000),
+                Regions = (Regions ?? new()).Where(r => r != null).Take(MaxRegions).Select(r => r.Clamped()).Where(r => r.Points.Count >= 6).ToList(),
+            };
+        }
+    }
+
+    /// <summary>A tier zone the user drew: everything inside gets Tier (1–4, or NoLoot). Points: x, z, x, z… in metres.</summary>
+    public sealed class Region
+    {
+        public string Name { get; set; } = "";
+        public int Tier { get; set; } = 4;
+        public bool On { get; set; } = true;
+        public List<double> Points { get; set; } = new();
+
+        public Region Clamped()
+        {
+            var pts = (Points ?? new()).Take(MaxRegionPoints * 2).Select(v => double.IsFinite(v) ? Math.Clamp(v, -1e6, 1e6) : 0).ToList();
+            if (pts.Count % 2 == 1) pts.RemoveAt(pts.Count - 1);
+            var name = (Name ?? "").Trim();
+            return new Region { Name = name.Length > 60 ? name[..60] : name, Tier = Math.Clamp(Tier, 1, NoLoot), On = On, Points = pts };
         }
     }
 
@@ -65,6 +103,9 @@ public static class LootTiers
         public byte[] Score { get; init; } = new byte[N * N];
         public byte[] Usage { get; init; } = new byte[N * N];
         public byte[] Paint { get; set; } = new byte[N * N];
+        /// <summary>Metres from the coast (from the spawn band when the map has no sea), and from the nearest player spawn. Null in maps made before v2.7.</summary>
+        public ushort[]? Coast { get; init; }
+        public ushort[]? Spawn { get; init; }
         public double Cell => Size / (double)N;
     }
 
@@ -124,6 +165,8 @@ public static class LootTiers
         // Both together make bands that follow the coast, a bit further in where nobody starts.
         var spawns = w.Spawns.Count > 0 ? w.Spawns.ToList() : new List<P2> { new(size / 2.0, size / 2.0) };
         var far = new float[N * N];
+        var coastM = new ushort[N * N];
+        var spawnM = new ushort[N * N];
         Parallel.For(0, N, r =>
         {
             for (int c = 0; c < N; c++)
@@ -134,12 +177,14 @@ public static class LootTiers
                 // with no sea, players start in a band about 450 m in from the edge (WorldGen.Spawns): that band is the "coast"
                 double inland = seaDist != null ? seaDist[r * N + c] : Math.Max(0, Math.Min(Math.Min(p.X, p.Z), Math.Min(size - p.X, size - p.Z)) - 450);
                 far[r * N + c] = (float)(0.6 * inland + 0.4 * best);
+                coastM[r * N + c] = (ushort)Math.Clamp(Math.Round(inland), 0, ushort.MaxValue);
+                spawnM[r * N + c] = (ushort)Math.Clamp(Math.Round(best), 0, ushort.MaxValue);
             }
         });
         // rounder bands: soften the bumps around each spawn (about 250 m)
         far = FloatGrid.Blur(far, N, Math.Max(1, (int)Math.Round(250 / cell)), 2);
         Rank(far, z.Usage, z.Score);
-        return z;
+        return new Zones { Size = size, Score = z.Score, Usage = z.Usage, Paint = z.Paint, Coast = coastM, Spawn = spawnM };
     }
 
     /// <summary>Metres from every zone cell to the nearest sea cell (a two-pass chamfer distance, close to straight-line).</summary>
@@ -186,22 +231,66 @@ public static class LootTiers
         for (int k = 0; k < land.Length; k++) score[land[k]] = (byte)Math.Min(254, 255L * k / Math.Max(1, land.Length));
     }
 
-    /// <summary>The tier of every zone cell (0 = no tiered loot, 1–4): worked out, then what the user painted on top.</summary>
+    /// <summary>
+    /// The tier of every zone cell (0 = no tiered loot, 1–4): worked out (by share of the land or by distance), then the
+    /// tier zones in order, then what the user painted on top.
+    /// </summary>
     public static byte[] Tiers(Zones z, Settings s)
     {
         s = s.Clamped();
         double t1 = s.Tier1 * 2.55, t2 = (s.Tier1 + s.Tier2) * 2.55;
+        var dist = s.Mode == ByCoast ? z.Coast : s.Mode == BySpawns ? z.Spawn : null;
+        var regions = RegionTiers(z, s.Regions);
         var t = new byte[N * N];
         for (int i = 0; i < t.Length; i++)
         {
             byte p = z.Paint[i];
             if (p is >= 1 and <= 4) { t[i] = p; continue; }
             if (p == NoLoot || (z.Usage[i] & Sea) != 0) continue;
-            byte tier = z.Score[i] < t1 ? (byte)1 : z.Score[i] < t2 ? (byte)2 : (byte)3;
+            byte tier;
+            if (dist != null)
+            {
+                int d = dist[i];
+                tier = d < s.Dist1 ? (byte)1 : d < s.Dist2 ? (byte)2 : (byte)3;
+                if (s.Dist4 > 0 && d >= s.Dist4) tier = 4;
+            }
+            else tier = z.Score[i] < t1 ? (byte)1 : z.Score[i] < t2 ? (byte)2 : (byte)3;
             if (s.MilitaryTier4 && (z.Usage[i] & Military) != 0) tier = tier == 1 ? (byte)3 : (byte)4;
+            if (regions != null && regions[i] != 0) tier = regions[i] == NoLoot ? (byte)0 : regions[i];
             t[i] = tier;
         }
         return t;
+    }
+
+    /// <summary>The tier zones on the zone grid (0 where there is none; a later zone covers an earlier one). Null with no zones.</summary>
+    public static byte[]? RegionTiers(Zones z, IEnumerable<Region>? regions)
+    {
+        var list = (regions ?? Enumerable.Empty<Region>()).Where(r => r is { On: true } && r.Points.Count >= 6).ToList();
+        if (list.Count == 0) return null;
+        var mask = new byte[N * N];
+        double cell = z.Cell;
+        foreach (var reg in list)
+        {
+            int k = reg.Points.Count / 2;
+            // in zone cells: columns from the west, rows from the north
+            var xs = new double[k]; var ys = new double[k];
+            for (int j = 0; j < k; j++) { xs[j] = reg.Points[2 * j] / cell; ys[j] = (z.Size - reg.Points[2 * j + 1]) / cell; }
+            int r0 = Math.Max(0, (int)Math.Floor(ys.Min())), r1 = Math.Min(N - 1, (int)Math.Ceiling(ys.Max()));
+            byte tier = (byte)Math.Clamp(reg.Tier, 1, NoLoot);
+            var cross = new List<double>();
+            for (int r = r0; r <= r1; r++)
+            {
+                double yc = r + 0.5;
+                cross.Clear();
+                for (int a = 0, b = k - 1; a < k; b = a++)
+                    if ((ys[a] > yc) != (ys[b] > yc)) cross.Add(xs[a] + (yc - ys[a]) / (ys[b] - ys[a]) * (xs[b] - xs[a]));
+                cross.Sort();
+                for (int q = 0; q + 1 < cross.Count; q += 2)
+                    for (int c = Math.Max(0, (int)Math.Ceiling(cross[q] - 0.5)); c <= Math.Min(N - 1, (int)Math.Floor(cross[q + 1] - 0.5)); c++)
+                        mask[r * N + c] = tier;
+            }
+        }
+        return mask;
     }
 
     /// <summary>How much of the land has each tier: [none, Tier1 … Tier4] in percent.</summary>
@@ -218,23 +307,82 @@ public static class LootTiers
     }
 
     // ------------------------------------------------------------------ the map's own copy
+    // version 1: score, usage, paint. Version 2 adds the coast and spawn distances (ushort metres).
     public static void Save(string file, Zones z)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+        bool dist = z.Coast is { Length: N * N } && z.Spawn is { Length: N * N };
         using var bw = new BinaryWriter(File.Create(file));
         bw.Write(Encoding.ASCII.GetBytes("DZLT"));
-        bw.Write(1); bw.Write(N); bw.Write(z.Size);
+        bw.Write(dist ? 2 : 1); bw.Write(N); bw.Write(z.Size);
         bw.Write(z.Score); bw.Write(z.Usage); bw.Write(z.Paint);
+        if (!dist) return;
+        foreach (var v in z.Coast!) bw.Write(v);
+        foreach (var v in z.Spawn!) bw.Write(v);
     }
 
     public static Zones? Load(string file)
     {
         if (!File.Exists(file)) return null;
         using var br = new BinaryReader(File.OpenRead(file));
-        if (Encoding.ASCII.GetString(br.ReadBytes(4)) != "DZLT" || br.ReadInt32() != 1 || br.ReadInt32() != N) return null;
+        if (Encoding.ASCII.GetString(br.ReadBytes(4)) != "DZLT") return null;
+        int version = br.ReadInt32();
+        if (version is not (1 or 2) || br.ReadInt32() != N) return null;
         int size = br.ReadInt32();
-        var z = new Zones { Size = size, Score = br.ReadBytes(N * N), Usage = br.ReadBytes(N * N), Paint = br.ReadBytes(N * N) };
-        return z.Paint.Length == N * N ? z : null;
+        var score = br.ReadBytes(N * N); var usage = br.ReadBytes(N * N); var paint = br.ReadBytes(N * N);
+        if (paint.Length != N * N) return null;
+        ushort[]? coast = null, spawn = null;
+        if (version == 2)
+        {
+            coast = new ushort[N * N]; spawn = new ushort[N * N];
+            try
+            {
+                for (int i = 0; i < coast.Length; i++) coast[i] = br.ReadUInt16();
+                for (int i = 0; i < spawn.Length; i++) spawn[i] = br.ReadUInt16();
+            }
+            catch (EndOfStreamException) { coast = spawn = null; }
+        }
+        return new Zones { Size = size, Score = score, Usage = usage, Paint = paint, Coast = coast, Spawn = spawn };
+    }
+
+    /// <summary>A distance layer as bytes for the page (little-endian ushort), or "" when the map has none.</summary>
+    public static string DistBase64(ushort[]? d)
+    {
+        if (d == null) return "";
+        var b = new byte[d.Length * 2];
+        Buffer.BlockCopy(d, 0, b, 0, b.Length);
+        if (!BitConverter.IsLittleEndian)
+            for (int i = 0; i < b.Length; i += 2) (b[i], b[i + 1]) = (b[i + 1], b[i]);
+        return Convert.ToBase64String(b);
+    }
+
+    /// <summary>
+    /// The zone cells of the loot buildings in a mission's mapgrouppos.xml (one entry per building; the page counts them
+    /// per tier). Empty when the file is missing or unreadable.
+    /// </summary>
+    public static int[] BuildingCells(string posFile, int size)
+    {
+        if (!File.Exists(posFile) || size <= 0) return Array.Empty<int>();
+        var cells = new List<int>();
+        double cell = size / (double)N;
+        try
+        {
+            foreach (var line in File.ReadLines(posFile))
+            {
+                int at = line.IndexOf(" pos=\"", StringComparison.Ordinal);
+                if (at < 0 || !line.Contains("<group", StringComparison.Ordinal)) continue;
+                int start = at + 6, end = line.IndexOf('"', start);
+                if (end < 0) continue;
+                var p = line[start..end].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (p.Length < 3 || !double.TryParse(p[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x)
+                    || !double.TryParse(p[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var zz)) continue;
+                if (x < 0 || zz < 0 || x >= size || zz >= size) continue;
+                int c = Math.Clamp((int)(x / cell), 0, N - 1), r = Math.Clamp((int)((size - zz) / cell), 0, N - 1);
+                cells.Add(r * N + c);
+            }
+        }
+        catch (IOException) { return Array.Empty<int>(); }
+        return cells.ToArray();
     }
 
     // ------------------------------------------------------------------ areaflags.map

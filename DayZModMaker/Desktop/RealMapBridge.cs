@@ -217,8 +217,12 @@ internal sealed partial class Bridge
         {
             n = LootTiers.N, size = z.Size,
             score = Convert.ToBase64String(z.Score), usage = Convert.ToBase64String(z.Usage), paint = Convert.ToBase64String(z.Paint),
+            // metres from the coast and from the spawns ("" for maps made before v2.7: no distance boundaries for them)
+            coast = LootTiers.DistBase64(z.Coast), spawn = LootTiers.DistBase64(z.Spawn),
             settings = s,
             mission = info.Mission,
+            // where the loot buildings are (zone cells), to count them per tier
+            buildings = info.Mission == null ? Array.Empty<int>() : LootTiers.BuildingCells(Path.Combine(dir, "mission", info.Mission, "mapgrouppos.xml"), z.Size),
             shares = LootTiers.Shares(z, LootTiers.Tiers(z, s)),
         };
     }
@@ -234,9 +238,9 @@ internal sealed partial class Bridge
         try { paint = Convert.FromBase64String(Str(a, "paint") ?? ""); }
         catch (FormatException) { throw new ArgumentException("The painted tiers didn't arrive whole. Try again."); }
         if (paint.Length != LootTiers.N * LootTiers.N || paint.Any(p => p > LootTiers.NoLoot)) throw new ArgumentException("The painted tiers didn't arrive whole. Try again.");
-        var s = a.TryGetProperty("settings", out var se) && se.ValueKind == JsonValueKind.Object
-            ? new LootTiers.Settings { Tier1 = Int(se, "tier1", 30), Tier2 = Int(se, "tier2", 35), MilitaryTier4 = BoolOr(se, "militaryTier4", true), Blend = BoolOr(se, "blend", true) }.Clamped()
-            : new LootTiers.Settings();
+        var s = a.TryGetProperty("settings", out var se) && se.ValueKind == JsonValueKind.Object ? LootSettingsArg(se) : new LootTiers.Settings();
+        if (s.Mode != LootTiers.ByShare && (z.Coast == null || z.Spawn == null))
+            throw new InvalidOperationException("Tiers by distance need the map made again with this version (Make the map): it has no distances yet.");
         z.Paint = paint;
         var server = SteamLocator.IsServerDir(_settings.ServerDir) ? _settings.ServerDir : null;
         var log = await Task.Run(() =>
@@ -541,6 +545,28 @@ internal sealed partial class Bridge
 
     private static double Num(JsonElement a, string name, double fallback) =>
         a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d) && double.IsFinite(d) ? d : fallback;
+
+    /// <summary>The loot tier settings from the page, checked: boundaries, modes and the tier zones the user drew.</summary>
+    private static LootTiers.Settings LootSettingsArg(JsonElement se)
+    {
+        var regions = new List<LootTiers.Region>();
+        if (se.TryGetProperty("regions", out var rs) && rs.ValueKind == JsonValueKind.Array)
+            foreach (var r in rs.EnumerateArray().Take(LootTiers.MaxRegions))
+            {
+                if (r.ValueKind != JsonValueKind.Object) continue;
+                var pts = r.TryGetProperty("points", out var pv) && pv.ValueKind == JsonValueKind.Array
+                    ? pv.EnumerateArray().Take(LootTiers.MaxRegionPoints * 2).Select(x => x.ValueKind == JsonValueKind.Number && x.TryGetDouble(out var d) && double.IsFinite(d) ? d : double.NaN).ToList()
+                    : new List<double>();
+                if (pts.Any(double.IsNaN)) throw new ArgumentException("A tier zone didn't arrive whole. Try again.");
+                regions.Add(new LootTiers.Region { Name = Str(r, "name") ?? "", Tier = Int(r, "tier", 4), On = BoolOr(r, "on", true), Points = pts });
+            }
+        return new LootTiers.Settings
+        {
+            Tier1 = Int(se, "tier1", 30), Tier2 = Int(se, "tier2", 35), MilitaryTier4 = BoolOr(se, "militaryTier4", true), Blend = BoolOr(se, "blend", true),
+            Mode = Str(se, "mode") ?? LootTiers.ByShare, Dist1 = Int(se, "dist1", 1500), Dist2 = Int(se, "dist2", 4000), Dist4 = Int(se, "dist4", 0),
+            Regions = regions,
+        }.Clamped();
+    }
 
     private static bool BoolOr(JsonElement a, string name, bool fallback) =>
         a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : fallback;

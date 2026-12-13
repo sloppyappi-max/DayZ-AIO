@@ -795,8 +795,73 @@
       <div class="card"><h3>Safe by design</h3><ul class="hint" style="margin:0;padding-left:20px">
         <li>Commands check the Steam ID of whoever typed them, so changing your name to an admin's does nothing.</li>
         <li>Every command used is written to the server's script log with the admin's name and Steam ID.</li>
-      </ul></div>` : ''}`;
+      </ul></div>` : ''}
+      ${settingsCard()}`;
   };
+
+  // ------------------------------------------------------------ settings in game (settingsmenu.js)
+  function settingsCard() {
+    const st = P.settings || {};
+    const SM = window.DZSettings;
+    if (!SM) return '';
+    const r = gen();
+    const set = r.settings || { defs: [], ids: [] };
+    const defs = set.defs || [];
+    const menu = st.menu !== false;
+    const key = SM.keyName(st.key);
+    const groups = [];
+    for (const d of defs) {
+      let g = groups.find((x) => x.name === d.group);
+      if (!g) groups.push(g = { name: d.group, prefix: d.key.split('.')[0], list: [] });
+      g.list.push(d.name);
+    }
+    const ids = G.settingsIds(P);
+    const mine = DESKTOP && steamId && !ids.includes(steamId)
+      ? `<button class="small" data-act="settings-me">Add my Steam ID (${esc(steamId)})</button>` : '';
+    return `<div class="card"><h3>Settings in game <small class="hint">${st.enabled ? (menu ? esc(key) + ' or ' : '') + '/settings' : 'for your admins'}</small></h3>
+      ${chk('settings.enabled', st.enabled, 'Let admins change your mod\'s settings while the server runs', 'Welcome message, server messages, airdrops, safe zones, restart warnings, time of day, weather and the on/off switch of each feature. Changes work at once and are still there after a restart.', true)}
+      ${st.enabled ? `
+        ${chk('settings.menu', menu, `A settings window in game (press ${esc(key)})`, 'Players then need your mod in their mod list (the launcher downloads it). Off: chat commands only, and players don\'t need to download anything for it.', true)}
+        ${menu ? `<div class="grid two">${sel('Key that opens the window', 'settings.key', st.key || 'F9', SM.KEYS, { rr: 1, hint: SM.gestureKey(st.key) ? 'An F key also plays a gesture in DayZ: your mod stops that for this key.' : '' })}</div>` : ''}
+        ${defs.length ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th>Setting group</th><th>What admins can change</th><th>In chat</th></tr></thead><tbody>
+          ${groups.map((g) => `<tr><td><b>${esc(g.name)}</b></td><td>${esc(g.list.join(', '))}</td><td style="white-space:nowrap"><code>/get ${esc(g.prefix)}</code></td></tr>`).join('')}
+        </tbody></table></div>
+        <p class="hint" style="margin-top:6px">${defs.length} settings from your features. Their values in DayZ Mod Maker are the defaults.</p>`
+        : '<div class="msg w">None of your features has settings yet. Turn some on on the Gameplay page (welcome message, server messages, airdrops, safe zones, fixed time...).</div>'}
+        <div class="tm-ids">${fld('Who can change them: Steam64 IDs, one per line', 'settings.ids', st.ids || '', { area: true, mono: true, hint: `Admins from the commands list above can too${ids.length ? ` (${ids.length} in all)` : ''}. More can be added on the server, one per line in <code>profiles\\${esc(r.mod)}\\admins.txt</code>.` })}</div>
+        ${mine ? `<div class="row">${mine}</div>` : ''}
+        ${!ids.length ? '<div class="msg w">No admin yet: nobody can change settings until you add a Steam64 ID (here, on the commands list above, or in admins.txt on the server).</div>' : ''}
+        <details class="tm-prev"${menu ? '' : ' open'}><summary>Chat commands</summary><div class="scroll"><table><tbody>
+          <tr><td style="width:40%"><code>/settings</code></td><td>${menu ? 'Opens the settings window.' : 'How it works.'}</td></tr>
+          <tr><td><code>/get</code></td><td>The groups of settings.</td></tr>
+          <tr><td><code>/get ${esc((groups[0] || { prefix: 'welcome' }).prefix)}</code></td><td>Every setting in a group, with its value.</td></tr>
+          <tr><td><code>/set ${esc((defs[0] || { key: 'welcome.seconds' }).key)} ${esc(defs[0] ? (defs[0].kind === 'bool' ? 'off' : defs[0].def) : '20')}</code></td><td>Changes one. Numbers outside the allowed range are moved into it.</td></tr>
+          <tr><td><code>/set name default</code></td><td>Back to the value from DayZ Mod Maker.</td></tr>
+        </tbody></table></div></details>
+        ${menu && r.pboFiles.some((f) => f.path === `gui/${r.mod}_settings.layout`) ? `<details class="tm-prev"><summary>What the window looks like in game</summary>${settingsPreview(r, defs, groups)}</details>` : ''}
+        <ul class="hint" style="margin:10px 0 0;padding-left:20px">
+          <li>Saved on the server in <code>profiles\\${esc(r.mod)}\\settings.json</code>. You can also change it on the <button class="small ghost" data-act="go" data-v="modsettings">Mod settings</button> page while the server is stopped.</li>
+          <li>Change a value here and build again: the new value replaces the one changed in game.</li>
+          <li>Every change is written to the server's script log with the admin's name and Steam ID.</li>
+        </ul>` : ''}
+    </div>`;
+  }
+  function settingsPreview(r, defs, groups) {
+    const lay = (r.pboFiles.find((f) => f.path === `gui/${r.mod}_settings.layout`) || {}).data || '';
+    // the group with the most settings shows best
+    const g = groups.reduce((a, x) => (x.list.length > a.list.length ? x : a), groups[0]);
+    const rows = defs.filter((d) => d.group === g.name);
+    const show = (d) => (d.kind === 'bool' ? (d.def === '1' ? 'on' : 'off') : d.def || '(nothing)');
+    const pick = rows[Math.min(1, rows.length - 1)];
+    const allowed = pick.kind === 'bool' ? 'on or off' : pick.kind === 'int' || pick.kind === 'float' ? `a number from ${pick.min} to ${pick.max}` : pick.kind === 'choice' ? 'one of: ' + String(pick.options).split('|').join(', ') : 'any text';
+    const sample = {
+      groups: groups.map((x) => x.name), list: rows.map((d) => `${d.name}:  ${show(d)}`), sel: { groups: groups.indexOf(g), list: Math.min(1, rows.length - 1) },
+      info: `${pick.group}: ${pick.name}\n\n${pick.help}\n\nNow: ${show(pick)}\nFrom DayZ Mod Maker: ${show(pick)}\nAllowed: ${allowed}\n\nIn chat: /set ${pick.key} ...`,
+      value: pick.kind === 'bool' ? show(pick) : pick.def, status: `${pick.group}, ${pick.name}: ${show(pick)}`,
+      hide: pick.kind === 'bool' ? [] : ['togglebtn'],
+    };
+    return `<div class="tm-screen">${layoutHtml(parseLayout(lay), sample)}</div>`;
+  }
 
   // ------------------------------------------------------------ events (events.xml)
   let evDb = null; // the server's events.xml: { file, list, map }
@@ -1860,6 +1925,12 @@
       $('#loAdd').focus();
     },
     'add-zone': () => { P.features.zones.list.push({ name: '', pos: '', radius: 100 }); renderEditor(); },
+    'settings-me': () => {
+      if (!steamId) return;
+      const now = String(P.settings.ids || '').replace(/\s+$/, '');
+      P.settings.ids = (now ? now + '\n' : '') + steamId + '  me';
+      renderEditor();
+    },
     'del-zone': (v) => { P.features.zones.list.splice(+v, 1); renderEditor(); },
     // loot editor
     'loot-server': async () => {

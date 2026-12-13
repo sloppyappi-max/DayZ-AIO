@@ -6,7 +6,7 @@ const vm = require('vm');
 const ctx = { TextEncoder, TextDecoder, console };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
-for (const f of ['pack.js', 'catalog.js', 'generate.js', 'testbuild.js', 'testmenu.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ui', 'js', f), 'utf8'), ctx, { filename: f });
+for (const f of ['pack.js', 'catalog.js', 'generate.js', 'testbuild.js', 'testmenu.js', 'settingsmenu.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ui', 'js', f), 'utf8'), ctx, { filename: f });
 const { DZPack: K, DZCatalog: C, DZGen: G } = ctx;
 const out = process.argv[2];
 let failed = 0;
@@ -193,7 +193,8 @@ assert(vfile('Vehicles.c').includes('static EntityAI Spawn(') && vfile('Vehicles
 assert(ms5.includes('MyServerFun_Vehicles.Spawn("OffroadHatchback", "6620 0 2470", 90, parts0, true);') && ms5.includes('"CarRadiator"'), 'vehicles get the preset parts when none are listed');
 assert(ms5.includes('{"HatchbackWheel", "HatchbackWheel", "CarBattery"}'), 'listed parts with x2');
 assert(!ms5.includes('bad car'), 'invalid vehicle skipped');
-assert(ms5.includes('CallLater(MyServerFun_AirdropTimer, 2700000, true)') && ms5.includes('if (MyServerFun_Live.On("airdrop"))') && ms5.includes('names.Insert("Balota airstrip");') && ms5.includes('SetLifetime(2700)'), 'airdrop timer, points, lifetime');
+assert(ms5.includes('CallLater(MyServerFun_AirdropTimer, MyServerFun_Config.Int("airdrop.minutes") * 60000, true)') && ms5.includes('if (MyServerFun_Live.On("airdrop"))') && ms5.includes('names.Insert("Balota airstrip");') && ms5.includes('SetLifetime(MyServerFun_Config.Int("airdrop.lifetime") * 60)'), 'airdrop timer, points, lifetime');
+assert(vfile('Settings.c').includes('"airdrop.minutes", "Every (minutes)", "int", "45"') && vfile('Settings.c').includes('"airdrop.lifetime", "Crate stays (minutes)", "int", "45"'), 'airdrop minutes and lifetime are settings with the project\'s values');
 assert(ms5.includes('array<string> admins = {"76561198000000001"};') && ms5.includes('ChatMessageEventTypeID') && ms5.includes('cmd == "car"'), 'admin commands');
 vp.admin.commands = { car: false, kick: false };
 const ms6 = (G.generate(vp, new Map()).pboFiles.find((f) => f.path.endsWith('MissionServer.c')) || {}).data || '';
@@ -427,8 +428,59 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
   assert(M.serialize({ a: 1 }, '{\n  "a": 0\n}') === '{\n  "a": 1\n}', 'saving keeps two-space indents');
   assert(M.parse('{"id": 76561198000000099}').data === undefined && M.parse('{"id": "76561198000000099"}').data, '64-bit numbers open as text');
   assert(M.parse('\uFEFF{"a": 1}').data.a === 1 && M.parse('{a:1}').why, 'a byte order mark is fine, broken JSON opens as text');
+  // settings.json of a mod made here: a form from the Allowed words (the same words as Settings.c writes)
+  const ours = { About: 'x', Settings: [{ Key: 'a.on', Name: 'A: On', Value: '1', Default: '1', Allowed: 'on or off' }] };
+  assert(M.isOurs(ours) && !M.isOurs({ About: 'x', Settings: [] }) && !M.isOurs({ Settings: [{ Key: 'a', Value: 1, Default: '1' }], About: '' }) && !M.isOurs([1]), 'our settings.json is told apart from other files');
+  assert(M.kindOf({ Allowed: 'on or off' }).t === 'bool' && M.kindOf({ Allowed: 'any text' }).t === 'text' && M.kindOf({ Allowed: 'text, with | between the parts' }).t === 'list', 'switches, text and lists');
+  const num = M.kindOf({ Allowed: 'a number from 0.5 to 240' }), ch = M.kindOf({ Allowed: 'one of: clear, overcast, rain, fog' });
+  assert(num.t === 'num' && num.min === 0.5 && num.max === 240 && ch.t === 'choice' && ch.options.join() === 'clear,overcast,rain,fog', 'numbers keep their range, choices their options');
   const page = M.html({ DESKTOP: false, own: () => ({ name: 'MyMod', pages: [['gameplay', 'Gameplay', 2]] }) });
   assert(page.includes('id="msRoot"') && page.includes('data-v="gameplay"'), 'the page links to your own mod\'s pages');
+}
+// ---- settings in game (settingsmenu.js): values become settings, the window only when asked for
+{
+  const S = ctx.DZSettings;
+  assert(S && typeof S.registry === 'function', 'settingsmenu.js sets up DZSettings');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'ui', 'index.html'), 'utf8');
+  const order = ['js/testmenu.js', 'js/settingsmenu.js', 'js/app.js'].map((f) => html.indexOf(`<script src="${f}">`));
+  assert(order.every((i) => i > 0) && order[0] < order[1] && order[1] < order[2], 'index.html loads settingsmenu.js after testmenu.js and before app.js');
+  const make = (st) => {
+    const p = C.TEMPLATES['Vehicles, airdrops & admin']();
+    p.meta.name = 'SetMod';
+    p.admin.enabled = true; p.admin.ids = ['76561198000000099'];
+    p.features.welcome = { enabled: true, title: 'Hello', text: 'Hi {name}', seconds: 90 };
+    p.features.broadcast = { enabled: true, minutes: 15, title: 'Server', messages: ['One', 'Two'] };
+    p.features.time = { mode: 'fixed', hour: 6 };
+    p.features.zones = { enabled: true, god: true, message: false, clearAI: false, list: [{ name: 'Hub', pos: '100 100', radius: 50 }] };
+    p.settings = st;
+    return G.generate(p, new Map());
+  };
+  const file = (r, n) => (r.pboFiles.find((f) => f.path.endsWith(n)) || {}).data || '';
+  const off = make({ enabled: false, menu: true, key: 'F9', ids: '' });
+  const reg = file(off, 'scripts/3_Game/SetMod/Settings.c');
+  assert(reg.includes('class SetMod_Config') && !reg.includes('JsonFileLoader'), 'settings off: the values are in SetMod_Config, nothing is saved');
+  assert(reg.includes('"welcome.seconds", "Seconds on screen", "int", "60", 3, 60'), 'values outside the range are moved into it (90 s -> 60)');
+  assert(reg.includes('"zones.message", "Tell players when they enter or leave", "bool", "0"'), 'switches keep the project\'s choice');
+  assert(!off.pboFiles.some((f) => /Settings(Server|Client|Menu)\.c$|_settings\.layout$/.test(f.path)), 'settings off: no server, window or layout files');
+  assert(file(off, 'MissionServer.c').includes('SetMod_Config.Int("broadcast.minutes") * 60000'), 'timers read their settings');
+  const chat = make({ enabled: true, menu: false, key: 'F9', ids: '76561198000000100 friend' });
+  assert(file(chat, 'Settings.c').includes('JsonFileLoader<SetMod_SettingsFile>.SaveFile'), 'settings on: changes are saved');
+  assert(['"on or off"', '"a number from "', '" to "', '"one of: "', '"text, with | between the parts"', '"any text"'].every((w) => file(chat, 'Settings.c').includes(w)), 'Settings.c writes the Allowed words the Mod settings page reads');
+  assert(file(chat, 'SettingsServer.c').includes('s_Admins.Insert("76561198000000099")') && file(chat, 'SettingsServer.c').includes('s_Admins.Insert("76561198000000100")'), 'admins from the Admin page and the settings card');
+  assert(!chat.pboFiles.some((f) => /SettingsClient\.c$|_settings\.layout$/.test(f.path)), 'chat only: no window');
+  assert(file(chat, 'MissionServer.c').includes('SetMod_SettingsServer.ChatCommand(sender, line)') && file(chat, 'MissionServer.c').includes('SetMod_AdminChat(sender, line)'), 'one chat handler for settings and admin commands');
+  const win = make({ enabled: true, menu: true, key: 'HOME', ids: '' });
+  assert(win.client, 'the window makes it a mod players load too');
+  assert(win.pboFiles.some((f) => f.path === 'gui/SetMod_settings.layout') && file(win, 'SettingsMenu.c').includes('KeyCode.KC_HOME'), 'the window: layout and the chosen key');
+  assert(!file(win, 'SettingsClient.c').includes('modded class EmoteManager'), 'Home is not a gesture key');
+  assert(file(make({ enabled: true, menu: true, key: 'F9', ids: '' }), 'SettingsClient.c').includes('modded class EmoteManager'), 'F9 is a gesture key: the gesture is stopped');
+  assert(S.rpcBase('SetMod') >= 48400000 && S.rpcBase('SetMod') < 48500000 && S.rpcBase('SetMod') % 2 === 0, 'RPC ids apart from the Test menu\'s');
+  const p = C.TEMPLATES['Blank mod']();
+  p.settings = { enabled: true, menu: true, key: 'F9', ids: '' };
+  const blank = G.generate(p, new Map());
+  assert(blank.warnings.some((w) => /none of your features has settings/.test(w)) && !blank.client, 'nothing to set: a warning, and no window');
+  const readme = (chat.files.find((f) => f.path === 'README.txt') || {}).data || '';
+  assert(readme.includes('SETTINGS IN GAME') && readme.includes('/set name value'), 'the README explains the chat commands');
 }
 console.log(failed ? `${failed} check(s) failed` : 'All checks passed');
 process.exit(failed ? 1 : 0);

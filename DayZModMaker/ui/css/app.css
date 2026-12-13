@@ -254,13 +254,25 @@ td.rb { white-space: nowrap; }
 .lt-b i, .lt-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex: none; border: 1px solid rgba(0, 0, 0, .35); }
 .lt-b i.rub { background: repeating-linear-gradient(45deg, #ddd 0 3px, #888 3px 6px); }
 .rm-loot button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-.lt-slider { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 14px; }
+.lt-slider { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 14px; }
 .lt-slider output { color: var(--mute); min-width: 4.5em; text-align: right; }
 .lt-share { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--code); }
 .lt-share i { display: block; height: 100%; }
 .lt-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; }
 .lt-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .lt-presets { gap: 6px; }
+.lt-houses { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.lt-houses > span { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.lt-houses > span > span { display: inline-flex; align-items: center; gap: 6px; }
+.lt-houses i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; border: 1px solid rgba(0, 0, 0, .4); }
+.lt-warn { color: var(--warn, #e2c540); }
+.lt-group > .row { flex-wrap: wrap; gap: 6px; }
+.lt-zones { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; padding-right: 2px; }
+.lt-zone { display: grid; grid-template-columns: auto 12px minmax(0, 1fr) auto auto auto; gap: 6px; align-items: center; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; }
+.lt-zone.sel { border-color: #ffd84a; box-shadow: inset 3px 0 0 #ffd84a; }
+.lt-zone i { width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .35); }
+.lt-zone input:not([type]) { min-width: 0; width: 100%; padding: 3px 6px; }
+.lt-zone select { padding: 3px 4px; }
 @media (max-width: 900px) { .rm-loot { grid-template-columns: 1fr; } }
 .rm-stats b { display: block; font-family: Bahnschrift, 'Arial Narrow', sans-serif; font-size: 22px; font-weight: 600; }
 .rm-stats small { color: var(--mute); font-size: 13px; }
@@ -303,6 +315,21 @@ td.rb { white-space: nowrap; }
 .ms-li { display: flex; gap: 8px; align-items: flex-end; margin: 4px 0; }
 .ms-li .ms-f { flex: 1; }
 .ms-hit { border-bottom: 1px solid var(--line); padding: 6px 0; }
+.ms-ours-top { align-items: center; margin: 6px 0 2px; }
+.ms-ours { border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px 6px; margin: 6px 0; }
+.ms-ours h4 { margin: 6px 0 4px; font-size: 15px; }
+.ms-set { display: grid; grid-template-columns: minmax(160px, 1.1fr) minmax(180px, 1.3fr) minmax(110px, .7fr); gap: 10px; align-items: start; padding: 7px 0; border-top: 1px solid var(--line); }
+.ms-ours h4 + .ms-set { border-top: none; }
+.ms-set.changed { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; margin-left: -8px; }
+.ms-set-n { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 14px; }
+.ms-set-n code { font-size: 12px; color: var(--mute); background: none; padding: 0; overflow-wrap: anywhere; }
+.ms-set-v { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ms-set-v input:not([type]), .ms-set-v select, .ms-set-v textarea { width: 100%; }
+.ms-set-v input.bad { border-color: var(--bad); }
+.ms-set-v .ms-sw { display: inline-flex; padding: 2px 0; }
+.ms-bad { color: var(--bad); font-size: 12px; }
+.ms-set-d { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 1250px) { .ms-set { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .ms-set-d { grid-column: 2; flex-direction: row; align-items: center; } }
 .ms-text { width: 100%; min-height: 420px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 13px; line-height: 1.45; white-space: pre; tab-size: 4; }
 .ms-foot { margin-top: 12px; position: sticky; bottom: 0; background: var(--panel); padding: 10px 0 4px; border-top: 1px solid var(--line); }
 @media (max-width: 1000px) { .ms-top { grid-template-columns: 1fr; } .ms-files { position: static; max-height: none; } }

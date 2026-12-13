@@ -2853,5 +2853,7 @@ Config changes (item stats, textures, recipes) still need a server restart.
     return { name: T, rpc, pboFiles, files, key: KEY, allowed: inf.ownerIds };
   }
 
-  root.DZTest = { build, rpcBase, testName, menuLayout, hudLayout, TABS, ORDER, KEY, FLY_KEY, BUILD_KEY, flyJuncture };
+  // the .layout helpers, for other in-game windows (settingsmenu.js)
+  const ui = { node, rel, exact, panel, text, multi, button, list, edit };
+  root.DZTest = { build, rpcBase, testName, menuLayout, hudLayout, TABS, ORDER, KEY, FLY_KEY, BUILD_KEY, flyJuncture, ui };
 })(typeof window !== 'undefined' ? window : globalThis);

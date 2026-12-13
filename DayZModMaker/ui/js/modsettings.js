@@ -113,6 +113,90 @@
     return out.length ? out.join('') + (out.length >= 300 ? '<p class="hint">Showing the first 300. Type more to narrow it down.</p>' : '') : '<p class="hint">No setting has those words.</p>';
   }
 
+  // ------------------------------------------------------------ settings.json of a mod made with DayZ Mod Maker
+  /** profiles/<mod>/settings.json from a mod with in-game settings: { About, Settings: [{ Key, Name, Value, Default, Allowed }] }. */
+  function isOurs(d) {
+    return !!d && typeof d === 'object' && !Array.isArray(d) && typeof d.About === 'string' && Array.isArray(d.Settings) && d.Settings.length > 0 &&
+      d.Settings.every((e) => e && typeof e === 'object' && typeof e.Key === 'string' && typeof e.Value === 'string' && typeof e.Default === 'string');
+  }
+  /** What a setting takes, from the words the mod wrote in Allowed. */
+  function kindOf(e) {
+    const a = String(e.Allowed || '');
+    if (a === 'on or off') return { t: 'bool' };
+    let m = /^a number from (-?[\d.]+(?:e[+-]?\d+)?) to (-?[\d.]+(?:e[+-]?\d+)?)$/i.exec(a);
+    if (m) return { t: 'num', min: +m[1], max: +m[2] };
+    m = /^one of: (.+)$/.exec(a);
+    if (m) return { t: 'choice', options: m[1].split(/,\s*/).filter(Boolean) };
+    if (/with \| between/.test(a)) return { t: 'list' };
+    return { t: 'text' };
+  }
+  const parts = (v) => String(v).split('|').map((x) => x.trim()).filter(Boolean);
+  function showVal(k, v) {
+    if (k.t === 'bool') return v === '1' ? 'on' : v === '0' ? 'off' : v;
+    if (k.t === 'list') return parts(v).join(' · ') || '(nothing)';
+    return v === '' ? '(empty)' : v;
+  }
+  // the problem with a value the game would turn down or change ('' when it's fine)
+  function oursProblem(k, v) {
+    if (k.t === 'num') {
+      const t = v.trim().replace(',', '.');
+      if (t === '' || !Number.isFinite(Number(t))) return 'Type a number';
+      if (+t < k.min || +t > k.max) return `From ${k.min} to ${k.max}: the game makes it ${+t < k.min ? k.min : k.max}`;
+    }
+    if (k.t === 'choice' && !k.options.includes(v)) return 'Pick one of: ' + k.options.join(', ');
+    return '';
+  }
+  function oursRow(e, i, name) {
+    const k = kindOf(e), v = e.Value, changed = v !== e.Default, bad = oursProblem(k, v);
+    let input;
+    if (k.t === 'bool') input = `<label class="ms-sw"><input type="checkbox" data-s="${i}" ${v === '1' ? 'checked' : ''}><span>${v === '1' ? 'On' : 'Off'}</span></label>`;
+    else if (k.t === 'choice') input = `<select data-s="${i}">${(k.options.includes(v) ? k.options : [v].concat(k.options)).map((o) => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    else if (k.t === 'list') input = `<textarea data-s="${i}" rows="${Math.min(6, Math.max(2, parts(v).length + 1))}" spellcheck="false" placeholder="One per line">${esc(parts(v).join('\n'))}</textarea>`;
+    else if (k.t === 'num') input = `<input data-s="${i}" inputmode="decimal" value="${esc(v)}" class="${bad ? 'bad' : ''}" spellcheck="false"><small class="hint">${k.min} to ${k.max}</small>`;
+    else input = v.length > 70 ? `<textarea data-s="${i}" rows="3" spellcheck="false">${esc(v)}</textarea>` : `<input data-s="${i}" value="${esc(v)}" spellcheck="false">`;
+    return `<div class="ms-set${changed ? ' changed' : ''}" data-row="${i}">
+      <div class="ms-set-n"><b>${esc(name)}</b><code>${esc(e.Key)}</code></div>
+      <div class="ms-set-v">${input}<small class="ms-bad" ${bad ? '' : 'hidden'}>${esc(bad)}</small></div>
+      <div class="ms-set-d"><small class="hint" title="The value in DayZ Mod Maker">Mod: ${esc(showVal(k, e.Default))}</small>
+        <button type="button" class="small ghost" data-ms="sreset" data-v="${i}" ${changed ? '' : 'hidden'}>Reset</button></div></div>`;
+  }
+  function oursHtml() {
+    const d = cur.data, q = search.trim().toLowerCase(), groups = new Map();
+    d.Settings.forEach((e, i) => {
+      const full = String(e.Name || e.Key), cut = full.indexOf(': ');
+      const g = cut > 0 ? full.slice(0, cut) : 'Settings', name = cut > 0 ? full.slice(cut + 2) : full;
+      if (q && !(full + ' ' + e.Key + ' ' + e.Value).toLowerCase().includes(q)) return;
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(oursRow(e, i, name));
+    });
+    const changed = d.Settings.filter((e) => e.Value !== e.Default).length;
+    return `<div class="msg">This mod was made with DayZ Mod Maker. Admins can change these in game too; the server reads this file when it starts and writes it when they do.</div>
+      <div class="row ms-ours-top"><small class="hint" id="msChanged">${changed ? `${changed} changed from the mod's own value${changed > 1 ? 's' : ''}` : 'All as the mod made them'}</small><span style="flex:1"></span>
+        <button type="button" class="small ghost" data-ms="sresetall" ${changed ? '' : 'disabled'}>Reset all</button></div>
+      ${[...groups].map(([g, rows]) => `<section class="ms-ours"><h4>${esc(g)} <span class="n">${rows.length}</span></h4>${rows.join('')}</section>`).join('') || '<p class="hint">No setting has those words.</p>'}`;
+  }
+  /** A setting changed in the form: store it, then show if it differs from the mod's value. */
+  function oursInput(el) {
+    const i = +el.dataset.s, e = cur.data.Settings[i];
+    if (!e) return;
+    const k = kindOf(e);
+    if (k.t === 'bool') { e.Value = el.checked ? '1' : '0'; const sp = el.nextElementSibling; if (sp) sp.textContent = el.checked ? 'On' : 'Off'; }
+    else if (k.t === 'list') e.Value = el.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean).join(' | ');
+    else e.Value = k.t === 'num' ? el.value.trim().replace(',', '.') : el.value;
+    const row = el.closest('.ms-set'), bad = oursProblem(k, e.Value);
+    if (row) {
+      row.classList.toggle('changed', e.Value !== e.Default);
+      const r = row.querySelector('[data-ms="sreset"]'); if (r) r.hidden = e.Value === e.Default;
+      const b = row.querySelector('.ms-bad'); if (b) { b.hidden = !bad; b.textContent = bad; }
+      el.classList.toggle('bad', !!bad && k.t === 'num');
+    }
+    const n = cur.data.Settings.filter((x) => x.Value !== x.Default).length;
+    const c = $('#msChanged'); if (c) c.textContent = n ? `${n} changed from the mod's own value${n > 1 ? 's' : ''}` : 'All as the mod made them';
+    const ra = $('[data-ms="sresetall"]'); if (ra) ra.disabled = !n;
+    cur.dirty = true;
+    paintState();
+  }
+
   // ------------------------------------------------------------ page
   function html(c) {
     ctx = c;
@@ -162,7 +246,7 @@
       ${cur.root === 'mission' && cur.rel === 'cfggameplay.json' ? '<p class="hint">DayZ only reads cfggameplay.json when your serverDZ.cfg has <code>enableCfgGameplayFile = 1;</code></p>' : ''}`;
     const body = cur.mode === 'form' && canForm
       ? `<input id="msSearch" class="ms-filter" type="search" placeholder="Find a setting (name or value)" value="${esc(search)}" aria-label="Find a setting">
-         <div class="ms-form">${search.trim() ? foundHtml() : cur.data !== null && typeof cur.data === 'object' ? bodyHtml([], cur.data, 0) : leafHtml([], 'value', cur.data)}</div>`
+         <div class="ms-form">${isOurs(cur.data) ? oursHtml() : search.trim() ? foundHtml() : cur.data !== null && typeof cur.data === 'object' ? bodyHtml([], cur.data, 0) : leafHtml([], 'value', cur.data)}</div>`
       : `<textarea id="msText" class="ms-text" spellcheck="false" aria-label="${esc(cur.name)}">${esc(cur.text)}</textarea>
          <div id="msProblem">${cur.problem ? `<div class="msg e">${esc(cur.problem)}</div>` : ''}</div>`;
     const foot = `<div class="row ms-foot"><button class="primary" data-ms="save" ${cur.dirty && !busy ? '' : 'disabled'}>Save</button>
@@ -271,6 +355,12 @@
       opened.add(pkey(path.slice(0, -1).concat(i + 1)));
       cur.dirty = true; paintEdit();
     },
+    sreset: (v) => { const e = cur.data.Settings[+v]; if (!e) return; e.Value = e.Default; cur.dirty = true; paintEdit(); },
+    sresetall: async () => {
+      if (!(await ctx.ask('Put every setting back to the value the mod was made with?'))) return;
+      cur.data.Settings.forEach((e) => { e.Value = e.Default; });
+      cur.dirty = true; paintEdit();
+    },
     up: (v) => move(paths[+v], -1),
     down: (v) => move(paths[+v], 1),
   };
@@ -312,6 +402,7 @@
         paintState();
         return;
       }
+      if (el.dataset.s != null && cur && isOurs(cur.data)) { oursInput(el); return; }
       if (el.dataset.p == null || !cur) return;
       const path = paths[+el.dataset.p];
       const t = el.dataset.t;
@@ -338,5 +429,5 @@
     load();
   }
 
-  window.DZModSettings = { html, mount, label, isSwitch, serialize, parse };
+  window.DZModSettings = { html, mount, label, isSwitch, serialize, parse, isOurs, kindOf };
 })();

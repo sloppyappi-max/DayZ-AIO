@@ -260,6 +260,75 @@ public class RealMapTests
     }
 
     [Fact]
+    public void DrawsTierBoundariesByDistanceAndTierZones()
+    {
+        using var t = new TempDir();
+        var w = MakeWorld();
+        var z = LootTiers.Make(w);
+        int Zone(double x, double zz) => Math.Min(LootTiers.N - 1, (int)((Size - zz) / z.Cell)) * LootTiers.N + Math.Min(LootTiers.N - 1, (int)(x / z.Cell));
+        Assert.NotNull(z.Coast); Assert.NotNull(z.Spawn);
+        var spawn = w.Spawns[0] + new P2(1.1, 1.1);
+        Assert.InRange(z.Spawn![Zone(spawn.X, spawn.Z)], 0, (int)Math.Ceiling(z.Cell));
+
+        // by distance from the spawns: Tier 1 up to 300 m, Tier 2 up to 900 m, Tier 3 beyond, Tier 4 from 1400 m
+        var s = new LootTiers.Settings { Mode = LootTiers.BySpawns, Dist1 = 300, Dist2 = 900, Dist4 = 1400, MilitaryTier4 = false };
+        var tiers = LootTiers.Tiers(z, s);
+        for (int i = 0; i < tiers.Length; i++)
+        {
+            if ((z.Usage[i] & LootTiers.Sea) != 0) continue;
+            int d = z.Spawn[i];
+            Assert.Equal(d < 300 ? 1 : d < 900 ? 2 : d < 1400 ? 3 : 4, tiers[i]);
+        }
+        // the boundaries stay in order however they are typed
+        var c = new LootTiers.Settings { Mode = "spawns", Dist1 = 2000, Dist2 = 500, Dist4 = -5 }.Clamped();
+        Assert.Equal((2000, 2000, 0), (c.Dist1, c.Dist2, c.Dist4));
+        Assert.Equal(LootTiers.ByShare, new LootTiers.Settings { Mode = "nonsense" }.Clamped().Mode);
+
+        // a tier zone (a square around 1200 / 1200) covers the worked-out tiers; painting still wins over it
+        s.Regions.Add(new LootTiers.Region { Name = "Base", Tier = 4, Points = new() { 1000, 1000, 1400, 1000, 1400, 1400, 1000, 1400 } });
+        s.Regions.Add(new LootTiers.Region { Name = "Off", Tier = 1, On = false, Points = new() { 0, 0, 2560, 0, 2560, 2560 } });
+        tiers = LootTiers.Tiers(z, s);
+        Assert.Equal(4, tiers[Zone(1200, 1200)]);
+        Assert.Equal(4, tiers[Zone(1010, 1390)]);
+        int outside = z.Spawn[Zone(900, 1200)]; // just outside the zone: still by distance
+        Assert.Equal(outside < 300 ? 1 : outside < 900 ? 2 : outside < 1400 ? 3 : 4, tiers[Zone(900, 1200)]);
+        z.Paint[Zone(1200, 1200)] = 2;
+        Assert.Equal(2, LootTiers.Tiers(z, s)[Zone(1200, 1200)]);
+        // a later zone covers an earlier one; "no loot" zones clear the tier
+        s.Regions.Add(new LootTiers.Region { Tier = LootTiers.NoLoot, Points = new() { 1100, 1100, 1300, 1100, 1300, 1300, 1100, 1300 } });
+        Assert.Equal(0, LootTiers.Tiers(z, s)[Zone(1150, 1150)]);
+        // bad zones are dropped or tidied
+        var bad = new LootTiers.Settings { Regions = { new() { Points = new() { 1, 2, 3 } }, new() { Tier = 9, Name = new string('x', 99), Points = new() { 0, 0, 10, 0, 10, 10, double.NaN } } } }.Clamped();
+        Assert.Single(bad.Regions);
+        Assert.Equal((LootTiers.NoLoot, 60, 6), (bad.Regions[0].Tier, bad.Regions[0].Name.Length, bad.Regions[0].Points.Count));
+
+        // distances are kept in the map's own copy; an older copy (version 1) still opens, without them
+        var dat = Path.Combine(t.Path, LootTiers.DataFile);
+        LootTiers.Save(dat, z);
+        var back = LootTiers.Load(dat)!;
+        Assert.Equal(z.Coast, back.Coast); Assert.Equal(z.Spawn, back.Spawn); Assert.Equal(z.Paint, back.Paint);
+        LootTiers.Save(dat, new LootTiers.Zones { Size = z.Size, Score = z.Score, Usage = z.Usage, Paint = z.Paint });
+        var old = LootTiers.Load(dat)!;
+        Assert.Null(old.Coast);
+        // without distances, a distance mode falls back to shares of the land
+        Assert.Equal(LootTiers.Tiers(old, new LootTiers.Settings()), LootTiers.Tiers(old, new LootTiers.Settings { Mode = LootTiers.ByCoast }));
+        Assert.Equal(z.Coast!.Length * 2, Convert.FromBase64String(LootTiers.DistBase64(z.Coast)).Length);
+        Assert.Equal("", LootTiers.DistBase64(null));
+
+        // the loot buildings of a mission, as zone cells
+        var pos = Path.Combine(Path.GetTempPath(), "dzmm_pos_" + Guid.NewGuid().ToString("N") + ".xml");
+        File.WriteAllText(pos, "<?xml version=\"1.0\"?>\r\n<map>\r\n    <group name=\"Land_House\" pos=\"100.5 30.2 50.25\" rpy=\"0 0 0\" a=\"0\" />\r\n" +
+            "    <group name=\"Land_Barn\" pos=\"2047.9 12 2047.9\" rpy=\"0 0 0\" a=\"0\" />\r\n    <group name=\"Off\" pos=\"-5 0 10\" />\r\n    <group name=\"Bad\" pos=\"x y z\" />\r\n</map>\r\n");
+        try
+        {
+            var cellsOf = LootTiers.BuildingCells(pos, 2048); // 4 m cells
+            Assert.Equal(new[] { (int)((2048 - 50.25) / 4) * LootTiers.N + 25, 0 * LootTiers.N + 511 }, cellsOf);
+            Assert.Empty(LootTiers.BuildingCells(pos + ".missing", 2048));
+        }
+        finally { File.Delete(pos); }
+    }
+
+    [Fact]
     public void SetsUpTheNavmeshServerAndTakesTheSavedMesh()
     {
         using var t = new TempDir();

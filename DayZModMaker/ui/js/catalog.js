@@ -284,6 +284,7 @@ void {MOD}_Tell(PlayerBase player, string text)
       },
       vehicles: [],
       admin: { enabled: false, ids: [], commands: {} },
+      settings: { enabled: false, menu: true, key: 'F9', ids: '' },
       events: {},
       globals: {},
       testMenu: { enabled: true, ids: '', imported: { session: '', seq: 0 } },
