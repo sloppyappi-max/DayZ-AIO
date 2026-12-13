@@ -151,8 +151,9 @@ public static class TerrainWriter
         string name = o.Name, low = name.ToLowerInvariant();
         string src = Path.Combine(workDir, "source", name);
         string png = Path.Combine(workDir, "png");
-        if (Directory.Exists(src)) Directory.Delete(src, true);
-        if (Directory.Exists(png)) Directory.Delete(png, true);
+        const string busy = "Close the program that has one of the map's files open (Terrain Builder, an image viewer or a window showing that folder), then make the map again.";
+        SafeFiles.DeleteFolder(src, $"The map's files in {src} are in use. {busy}");
+        SafeFiles.DeleteFolder(png, $"The map's textures in {png} are in use. {busy}");
         foreach (var d in new[] { Path.Combine(src, "world"), Path.Combine(src, "data", "layers"), Path.Combine(src, "navmesh"), Path.Combine(png, "data", "layers") })
             Directory.CreateDirectory(d);
         var textures = new List<Texture>();

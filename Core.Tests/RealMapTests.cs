@@ -338,22 +338,39 @@ public class RealMapTests
         Assert.Equal(Path.Combine(game, NavMesh.DiagExe), NavMesh.FindDiag(game));
         Assert.Null(NavMesh.FindDiag(t.Path));
 
-        // an empty mission and a config that loads it
-        Assert.Equal(NavMesh.ConfigFile, NavMesh.Prepare(game, "TestMap"));
-        var init = File.ReadAllText(Path.Combine(game, "mpmissions", "empty.testmap", "init.c"));
+        // an empty mission, a config that loads it and a profile folder, all named for this run only
+        var s = NavMesh.Prepare(game, "TestMap");
+        Assert.Matches(@"^dzaio_nav_[0-9a-f]+\.testmap$", s.Mission);
+        var init = File.ReadAllText(Path.Combine(game, "mpmissions", s.Mission, "init.c"));
         Assert.Contains("void main()", init);
-        Assert.Single(Directory.GetFiles(Path.Combine(game, "mpmissions", "empty.testmap")));
-        var cfg = File.ReadAllText(Path.Combine(game, NavMesh.ConfigFile));
-        Assert.Equal("\"empty.testmap\"", ConfigPatcher.GetCfgValue(cfg, "template"));
-        var args = NavMesh.ServerArgs("TestMap");
-        Assert.Contains("-server", args);
-        Assert.Contains("\"-mod=@TestMap\"", args);
-        Assert.Contains($"-config={NavMesh.ConfigFile}", args);
-        Assert.Contains($"-port={NavMesh.Port}", args);
-        NavMesh.Clean(game, "TestMap");
-        Assert.False(Directory.Exists(Path.Combine(game, "mpmissions")));
-        Assert.False(File.Exists(Path.Combine(game, NavMesh.ConfigFile)));
+        Assert.Single(Directory.GetFiles(Path.Combine(game, "mpmissions", s.Mission)));
+        var cfg = File.ReadAllText(s.Config);
+        Assert.Equal($"\"{s.Mission}\"", ConfigPatcher.GetCfgValue(cfg, "template"));
+        Assert.Contains("-server", s.Args);
+        Assert.Contains("\"-mod=@TestMap\"", s.Args);
+        Assert.Contains($"-config={Path.GetFileName(s.Config)}", s.Args);
+        Assert.Contains($"-profiles={Path.GetFileName(s.Profile)}", s.Args);
+        Assert.Contains($"-port={NavMesh.Port}", s.Args);
+        Assert.True(Directory.Exists(s.Profile));
+        // a second run at the same time gets other names; cleaning one leaves the other and everything else alone
+        var other = NavMesh.Prepare(game, "TestMap");
+        Assert.NotEqual(s.Mission, other.Mission);
+        File.WriteAllText(Path.Combine(game, "mpmissions", "mine.txt"), "the user's");
+        s.Items.Clean();
+        Assert.False(Directory.Exists(Path.Combine(game, "mpmissions", s.Mission)));
+        Assert.False(File.Exists(s.Config));
+        Assert.False(Directory.Exists(s.Profile));
+        Assert.True(Directory.Exists(Path.Combine(game, "mpmissions", other.Mission)));
+        Assert.True(File.Exists(other.Config));
+        other.Items.Keep(other.Profile); // its logs, after something went wrong
+        other.Items.Clean();
+        Assert.True(Directory.Exists(other.Profile));
+        Assert.True(File.Exists(Path.Combine(game, "mpmissions", "mine.txt"))); // mpmissions stays: it isn't empty
         Assert.True(File.Exists(Path.Combine(game, NavMesh.DiagExe)));
+        File.Delete(Path.Combine(game, "mpmissions", "mine.txt"));
+        var third = NavMesh.Prepare(game, "TestMap");
+        third.Items.Clean();
+        Assert.True(Directory.Exists(Path.Combine(game, "mpmissions"))); // it was there before this run
 
         // DayZ Tools' NavMeshGenerator, wherever it is under Bin
         var tools = Path.Combine(t.Path, "DayZ Tools");
@@ -368,10 +385,27 @@ public class RealMapTests
         var since = DateTime.Now.AddMinutes(-1);
         File.WriteAllBytes(Path.Combine(docs, "old.nm"), new byte[100]);
         File.SetLastWriteTime(Path.Combine(docs, "old.nm"), since.AddMinutes(-5));
-        Assert.Null(NavMesh.FindSaved(new[] { docs, Path.Combine(t.Path, "nowhere") }, since));
-        File.WriteAllBytes(Path.Combine(docs, "testmap.nm"), new byte[4096]);
-        var saved = NavMesh.FindSaved(new[] { docs }, since);
-        Assert.EndsWith("testmap.nm", saved);
+        var expected = Path.Combine(t.Path, "P", "TestMap", "navmesh", "testmap.nm");
+        var sinceUtc = since.ToUniversalTime();
+        Assert.Null(NavMesh.FindSaved(expected, new[] { (docs, 1), (Path.Combine(t.Path, "nowhere"), 1) }, sinceUtc));
+        // too small to be a navmesh: not taken
+        File.WriteAllBytes(Path.Combine(docs, "half.nm"), new byte[10]);
+        Assert.Null(NavMesh.FindSaved(expected, new[] { (docs, 1) }, sinceUtc));
+        // another map's navmesh saved meanwhile isn't taken, nor one deeper than asked
+        File.WriteAllBytes(Path.Combine(docs, "othermap.nm"), new byte[4096]);
+        Directory.CreateDirectory(Path.Combine(docs, "maps", "deep"));
+        File.WriteAllBytes(Path.Combine(docs, "maps", "deep", "testmap.nm"), new byte[4096]);
+        Assert.Null(NavMesh.FindSaved(expected, new[] { (docs, 1) }, sinceUtc));
+        // saved a folder down (the Save dialog's last folder): found there
+        File.WriteAllBytes(Path.Combine(docs, "maps", "testmap.NM"), new byte[4096]);
+        var saved = NavMesh.FindSaved(expected, new[] { (docs, 1) }, sinceUtc);
+        Assert.EndsWith("testmap.NM", saved);
+        // the file the app asked for wins over any other
+        Directory.CreateDirectory(Path.GetDirectoryName(expected)!);
+        File.WriteAllBytes(expected, new byte[2048]);
+        File.SetLastWriteTimeUtc(expected, DateTime.UtcNow.AddSeconds(-30));
+        Assert.Equal(expected, NavMesh.FindSaved(expected, new[] { (docs, 1) }, sinceUtc));
+        File.Delete(expected);
         var work = Path.Combine(t.Path, "work");
         var drive = Path.Combine(t.Path, "P") + Path.DirectorySeparatorChar;
         Directory.CreateDirectory(Path.Combine(drive, "TestMap"));
@@ -438,20 +472,26 @@ public class RealMapTests
         File.WriteAllText(Path.Combine(vanilla, "init.c"), "void main() { CreateHive(); }");
         File.WriteAllText(Path.Combine(vanilla, "cfgeconomycore.xml"), "<economycore/>");
         File.WriteAllText(Path.Combine(t.Path, "serverDZ.cfg"), "hostname = \"Mine\";\npassword = \"\";\nclass Missions\n{\n\tclass DayZ\n\t{\n\t\ttemplate=\"dayzOffline.chernarusplus\";\n\t};\n};\n");
-        var (args, output) = BuildingScan.Prepare(t.Path);
-        Assert.Contains("-config=" + BuildingScan.ConfigFile, args);
-        Assert.Contains("-port=" + BuildingScan.Port, args);
-        Assert.EndsWith(BuildingScan.OutputFile, output);
-        var mission = Path.Combine(t.Path, "mpmissions", BuildingScan.Mission);
+        // an old scan mission of the user's with the name earlier versions used is never touched
+        var oldScan = Path.Combine(t.Path, "mpmissions", "dzmm_scan.chernarusplus");
+        Directory.CreateDirectory(oldScan);
+        var s = BuildingScan.Prepare(t.Path);
+        Assert.Matches(@"^-config=dzaio_scan_[0-9a-f]+\.cfg ", s.Args);
+        Assert.Contains("-port=" + BuildingScan.Port, s.Args);
+        Assert.Contains("-profiles=" + Path.GetFileName(s.Profile), s.Args);
+        Assert.Equal(Path.Combine(s.Profile, BuildingScan.OutputFile), s.Output);
+        var mission = Path.Combine(t.Path, "mpmissions", s.Mission);
         Assert.Equal(BuildingScan.InitC(), File.ReadAllText(Path.Combine(mission, "init.c")));
         Assert.True(File.Exists(Path.Combine(mission, "cfgeconomycore.xml")));
         Assert.False(Directory.Exists(Path.Combine(mission, "storage_1")));
-        var cfg = File.ReadAllText(Path.Combine(t.Path, BuildingScan.ConfigFile));
-        Assert.Equal($"\"{BuildingScan.Mission}\"", ConfigPatcher.GetCfgValue(cfg, "template"));
+        var config = Assert.Single(s.Items.Files);
+        Assert.Equal($"\"{s.Mission}\"", ConfigPatcher.GetCfgValue(File.ReadAllText(config), "template"));
         Assert.Contains("dayzOffline.chernarusplus", File.ReadAllText(Path.Combine(t.Path, "serverDZ.cfg"))); // the real one is untouched
-        BuildingScan.Clean(t.Path);
+        s.Items.Clean();
         Assert.False(Directory.Exists(mission));
-        Assert.False(File.Exists(Path.Combine(t.Path, BuildingScan.ConfigFile)));
+        Assert.False(File.Exists(config));
+        Assert.False(Directory.Exists(s.Profile));
+        Assert.True(Directory.Exists(oldScan));
         Assert.True(Directory.Exists(vanilla));
     }
 

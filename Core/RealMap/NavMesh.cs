@@ -12,11 +12,7 @@ public static class NavMesh
 {
     /// <summary>The server port while the navmesh is made (away from 2302, so a normal server can keep running).</summary>
     public const int Port = 2502;
-    public const string ConfigFile = "dzmm_navmesh.cfg";
-    public const string ProfilesFolder = "dzmm_navmesh_profile";
     public const string DiagExe = "DayZDiag_x64.exe";
-
-    public static string MissionName(string mapName) => "empty." + mapName.ToLowerInvariant();
 
     /// <summary>Where the map's config (CfgWorlds → Navmesh) looks for the navmesh, inside the map's own folder.</summary>
     public static string FileName(string mapName) => mapName.ToLowerInvariant() + ".nm";
@@ -51,58 +47,83 @@ public static class NavMesh
         return File.Exists(p) ? p : null;
     }
 
+    /// <summary>What one navmesh run put in the game folder, each named for this run only, and the diag server's start line.</summary>
+    public sealed record Setup(TempItems Items, string Mission, string Config, string Profile, string Args);
+
     /// <summary>
-    /// Writes the empty mission (mpmissions\empty.name with an empty init.c) and its server config into the game folder,
-    /// where DayZDiag runs from. Returns the config's file name.
+    /// Writes an empty mission (mpmissions\dzaio_nav_ID.name with an empty init.c), its server config and a profile
+    /// folder into the game folder, where DayZDiag runs from. Nothing that is already there is changed.
     /// </summary>
-    public static string Prepare(string gameDir, string mapName)
+    public static Setup Prepare(string gameDir, string mapName)
     {
-        var mission = Path.Combine(gameDir, "mpmissions", MissionName(mapName));
-        if (Directory.Exists(mission)) Directory.Delete(mission, true);
-        Directory.CreateDirectory(mission);
-        File.WriteAllText(Path.Combine(mission, "init.c"), "// Made by DayZ AIO to generate the navigation mesh: a completely empty mission.\r\nvoid main()\r\n{\r\n}\r\n");
+        var t = new TempItems();
+        var mission = MissionName(mapName, t.Id);
+        var missions = t.EnsureFolder(Path.Combine(gameDir, "mpmissions"));
+        var dir = t.NewFolder(missions, mission);
+        File.WriteAllText(Path.Combine(dir, "init.c"), "// Made by DayZ AIO to generate the navigation mesh: a completely empty mission.\r\nvoid main()\r\n{\r\n}\r\n");
+        var cfgName = $"dzaio_navmesh_{t.Id}.cfg";
         var cfg = new StringBuilder();
         cfg.Append("// Made by DayZ AIO while it makes the navigation mesh of ").Append(mapName).Append(". Removed when it's done.\r\n");
         cfg.Append("hostname = \"DayZ AIO navmesh\";\r\npassword = \"\";\r\npasswordAdmin = \"\";\r\nmaxPlayers = 1;\r\n");
         cfg.Append("verifySignatures = 2;\r\nforceSameBuild = 1;\r\ndisableVoN = 1;\r\nguaranteedUpdates = 1;\r\n");
         cfg.Append("loginQueueConcurrentPlayers = 1;\r\nloginQueueMaxPlayers = 1;\r\ninstanceId = 99;\r\nstorageAutoFix = 1;\r\n");
-        cfg.Append("class Missions\r\n{\r\n\tclass DayZ\r\n\t{\r\n\t\ttemplate = \"").Append(MissionName(mapName)).Append("\";\r\n\t};\r\n};\r\n");
-        File.WriteAllText(Path.Combine(gameDir, ConfigFile), cfg.ToString());
-        return ConfigFile;
+        cfg.Append("class Missions\r\n{\r\n\tclass DayZ\r\n\t{\r\n\t\ttemplate = \"").Append(mission).Append("\";\r\n\t};\r\n};\r\n");
+        var config = t.NewFile(gameDir, cfgName, cfg.ToString());
+        var profileName = $"dzaio_navmesh_{t.Id}";
+        var profile = t.NewFolder(gameDir, profileName);
+        var args = $"-server -config={cfgName} -port={Port} \"-mod=@{mapName}\" -profiles={profileName} -dologs -adminlog -freezecheck";
+        return new Setup(t, mission, config, profile, args);
     }
 
-    /// <summary>The diag server's start line: the map's mod, the empty mission's config, its own port and profile.</summary>
-    public static string ServerArgs(string mapName) =>
-        $"-server -config={ConfigFile} -port={Port} \"-mod=@{mapName}\" -profiles={ProfilesFolder} -dologs -adminlog -freezecheck";
+    public static string MissionName(string mapName, string id) => $"dzaio_nav_{id}.{mapName.ToLowerInvariant()}";
 
-    /// <summary>Removes the empty mission, the config and the profile again.</summary>
-    public static void Clean(string gameDir, string mapName)
-    {
-        foreach (var d in new[] { Path.Combine(gameDir, "mpmissions", MissionName(mapName)), Path.Combine(gameDir, ProfilesFolder) })
-            try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        try { File.Delete(Path.Combine(gameDir, ConfigFile)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        var missions = Path.Combine(gameDir, "mpmissions");
-        try { if (Directory.Exists(missions) && !Directory.EnumerateFileSystemEntries(missions).Any()) Directory.Delete(missions); } catch (IOException) { }
-    }
+    /// <summary>A navmesh smaller than this is a file that was never written (or is still being written).</summary>
+    public const int MinSize = 64;
 
-    /// <summary>The newest .nm file saved in any of these folders since a time (a finished one: not still growing).</summary>
-    public static string? FindSaved(IEnumerable<string> folders, DateTime since)
+    /// <summary>
+    /// The navigation mesh NavMeshGenerator saved since a time (UTC): the file the app asked it to save (expected) when
+    /// it's there; else, in case the Save dialog went to another folder, the newest file with that same name (the map's
+    /// name.nm, never any other .nm) in the folders the dialog usually opens, each looked through Depth folders down.
+    /// Only a finished file: big enough and not open for writing any more (null while it's still being written).
+    /// </summary>
+    public static string? FindSaved(string expected, IEnumerable<(string Dir, int Depth)> folders, DateTime sinceUtc)
     {
-        string? best = null; DateTime bestTime = since;
-        foreach (var dir in folders.Distinct(StringComparer.OrdinalIgnoreCase))
+        if (Saved(expected, sinceUtc)) return Finished(expected) ? expected : null;
+        string? best = null; DateTime bestTime = sinceUtc;
+        foreach (var (dir, depth) in folders.GroupBy(f => Path.GetFullPath(f.Dir), StringComparer.OrdinalIgnoreCase).Select(g => (g.Key, g.Max(f => f.Depth))))
         {
             if (!Directory.Exists(dir)) continue;
-            IEnumerable<string> files;
-            try { files = Directory.EnumerateFiles(dir, "*.nm", new EnumerationOptions { RecurseSubdirectories = false, IgnoreInaccessible = true }).ToList(); }
-            catch (IOException) { continue; }
-            catch (UnauthorizedAccessException) { continue; }
-            foreach (var f in files)
+            var opts = new EnumerationOptions
             {
-                var fi = new FileInfo(f);
-                if (fi.Length > 0 && fi.LastWriteTime > bestTime) { best = f; bestTime = fi.LastWriteTime; }
+                RecurseSubdirectories = depth > 0, MaxRecursionDepth = Math.Max(0, depth), IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System, MatchCasing = MatchCasing.CaseInsensitive,
+            };
+            try
+            {
+                foreach (var f in Directory.EnumerateFiles(dir, Path.GetFileName(expected), opts))
+                {
+                    var fi = new FileInfo(f);
+                    if (fi.Length >= MinSize && fi.LastWriteTimeUtc > bestTime) { best = f; bestTime = fi.LastWriteTimeUtc; }
+                }
             }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
-        return best;
+        return best != null && Finished(best) ? best : null;
+    }
+
+    private static bool Saved(string f, DateTime sinceUtc)
+    {
+        try { var fi = new FileInfo(f); return fi.Exists && fi.Length >= MinSize && fi.LastWriteTimeUtc > sinceUtc; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
+    /// <summary>Whether nothing is writing the file any more (it can be opened without letting others write).</summary>
+    private static bool Finished(string f)
+    {
+        try { using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read); return true; }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>Puts a saved navmesh where the map's config looks for it: in the map's source and on the work drive.</summary>
@@ -110,7 +131,7 @@ public static class NavMesh
     {
         var log = new List<string>();
         var fi = new FileInfo(nmFile);
-        if (!fi.Exists || fi.Length < 64) throw new InvalidDataException($"{nmFile} is empty: NavMeshGenerator didn't save a navigation mesh.");
+        if (!fi.Exists || fi.Length < MinSize) throw new InvalidDataException($"{nmFile} is empty: NavMeshGenerator didn't save a navigation mesh.");
         var dest = InSource(workDir, mapName);
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         if (!string.Equals(Path.GetFullPath(nmFile), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase)) File.Copy(nmFile, dest, true);

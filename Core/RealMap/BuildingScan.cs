@@ -13,9 +13,6 @@ public sealed record ScannedModel(string Class, string Model, double MinX, doubl
 /// </summary>
 public static class BuildingScan
 {
-    public const string Mission = "dzmm_scan.chernarusplus";
-    public const string ConfigFile = "dzmm_scan.cfg";
-    public const string ProfilesFolder = "dzmm_scan_profiles";
     public const string OutputFile = "dzmm_buildings.txt";
     public const int Port = 2402;
 
@@ -200,37 +197,34 @@ public static class BuildingScan
     }
 
     // ---------------------------------------------------------------- server set-up
+    /// <summary>What one scan put in the server folder (each named for this run only), its start line and the file to wait for.</summary>
+    public sealed record Setup(TempItems Items, string Mission, string Profile, string Args, string Output);
+
     /// <summary>
-    /// Writes the scan mission and a copy of serverDZ.cfg that uses it, and removes an old result. Returns the server's
-    /// command line and the file to wait for.
+    /// Writes a scan mission (a copy of the server's Chernarus mission with the scan as its script), a copy of
+    /// serverDZ.cfg that uses it and a profile folder, all with names of their own: nothing already in the server folder
+    /// is changed or removed.
     /// </summary>
-    public static (string Args, string Output) Prepare(string serverDir)
+    public static Setup Prepare(string serverDir)
     {
-        var mission = Path.Combine(serverDir, "mpmissions", Mission);
-        // the server's own Chernarus mission (so the server finds every file it expects), with the scan as its script
-        var vanilla = Path.Combine(serverDir, "mpmissions", MissionWriter.BaseMission);
-        if (Directory.Exists(vanilla)) MissionWriter.CopyMission(vanilla, mission);
-        else Directory.CreateDirectory(mission);
-        File.WriteAllText(Path.Combine(mission, "init.c"), InitC());
         var cfg = Path.Combine(serverDir, "serverDZ.cfg");
         if (!File.Exists(cfg)) throw new FileNotFoundException("serverDZ.cfg was not found in the server folder.", cfg);
         var text = File.ReadAllText(cfg);
         if (ConfigPatcher.GetCfgValue(text, "template") == null) throw new InvalidDataException("serverDZ.cfg has no template line (class Missions → class DayZ).");
-        text = ConfigPatcher.SetCfgValue(text, "template", $"\"{Mission}\"");
+        var t = new TempItems();
+        var missionName = $"dzaio_scan_{t.Id}.chernarusplus";
+        var mission = t.NewFolder(t.EnsureFolder(Path.Combine(serverDir, "mpmissions")), missionName);
+        // the server's own Chernarus mission (so the server finds every file it expects), with the scan as its script
+        var vanilla = Path.Combine(serverDir, "mpmissions", MissionWriter.BaseMission);
+        if (Directory.Exists(vanilla)) MissionWriter.CopyMission(vanilla, mission);
+        File.WriteAllText(Path.Combine(mission, "init.c"), InitC());
+        text = ConfigPatcher.SetCfgValue(text, "template", $"\"{missionName}\"");
         text = ConfigPatcher.SetCfgValue(text, "hostname", "\"DayZ AIO building scan\"");
-        text = ConfigPatcher.SetCfgValue(text, "password", "\"dzmm-scan\"");
-        File.WriteAllText(Path.Combine(serverDir, ConfigFile), text);
-        var profiles = Path.Combine(serverDir, ProfilesFolder);
-        Directory.CreateDirectory(profiles);
-        var output = Path.Combine(profiles, OutputFile);
-        if (File.Exists(output)) File.Delete(output);
-        return ($"-config={ConfigFile} -port={Port} -profiles={ProfilesFolder} -dologs -freezecheck", output);
-    }
-
-    /// <summary>Removes the scan mission and its config again (the results stay in the app's folder).</summary>
-    public static void Clean(string serverDir)
-    {
-        try { Directory.Delete(Path.Combine(serverDir, "mpmissions", Mission), true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        try { File.Delete(Path.Combine(serverDir, ConfigFile)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        text = ConfigPatcher.SetCfgValue(text, "password", $"\"scan{t.Id}\"");
+        var config = t.NewFile(serverDir, $"dzaio_scan_{t.Id}.cfg", text);
+        var profileName = $"dzaio_scan_{t.Id}";
+        var profile = t.NewFolder(serverDir, profileName);
+        return new Setup(t, missionName, profile, $"-config={Path.GetFileName(config)} -port={Port} -profiles={profileName} -dologs -freezecheck",
+            Path.Combine(profile, OutputFile));
     }
 }

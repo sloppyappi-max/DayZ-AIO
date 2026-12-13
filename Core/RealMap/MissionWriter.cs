@@ -87,13 +87,30 @@ public static class MissionWriter
     }
 
     /// <summary>
+    /// Copies a mission folder (with its saved world) to backupRoot\name-time before it is replaced, and keeps only the
+    /// newest few backups of it. Returns the backup's folder, or null when there was nothing to back up.
+    /// </summary>
+    public static string? Backup(string missionDir, string backupRoot, int keep = 3)
+    {
+        if (!Directory.Exists(missionDir) || !Directory.EnumerateFileSystemEntries(missionDir).Any()) return null;
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(missionDir));
+        Directory.CreateDirectory(backupRoot);
+        var dest = Path.Combine(backupRoot, $"{name}-{DateTime.Now:yyyyMMdd-HHmmss}");
+        for (int k = 2; Directory.Exists(dest); k++) dest = Path.Combine(backupRoot, $"{name}-{DateTime.Now:yyyyMMdd-HHmmss}-{k}");
+        ModFiles.CopyDirectory(missionDir, dest);
+        foreach (var old in Directory.GetDirectories(backupRoot, name + "-*").OrderByDescending(d => d, StringComparer.Ordinal).Skip(Math.Max(1, keep)))
+            SafeFiles.TryDeleteFolder(old, 2);
+        return dest;
+    }
+
+    /// <summary>
     /// Copies a mission folder into outDir (old files removed), without its saved world (storage_*) and without
     /// areaflags.map, the loot tiers painted on Chernarus (the map gets its own, see <see cref="LootTiers"/>).
     /// </summary>
     public static void CopyMission(string baseMission, string outDir)
     {
         if (!Directory.Exists(baseMission)) throw new DirectoryNotFoundException($"The server has no {BaseMission} mission folder to start from ({baseMission}).");
-        if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
+        SafeFiles.DeleteFolder(outDir, $"The map's mission folder ({outDir}) is in use. Close the program that has a file in it open, then make the map again.");
         Directory.CreateDirectory(outDir);
         foreach (var file in Directory.EnumerateFiles(baseMission, "*", SearchOption.AllDirectories))
         {

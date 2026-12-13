@@ -2571,6 +2571,8 @@
         associated = s.associated !== false;
         steamId = s.steamId || null;
         if (s.openError) notify(s.openError, 'e');
+        // signing keys found in DayZ Mod Maker's old folder: say what happened (two different keys for a mod: loudly)
+        (s.keyNotes || []).forEach((n) => { notify(n.text, n.kind); if (n.kind === 'w') toast('Signing keys: see the messages on the Build & export page'); });
         // a double-clicked .dzmod file; don't silently replace unsaved work from last time
         if (s.open && (!doc.dirty || (await ask(`Your last project has unsaved changes. Open ${s.open.name} anyway? Choose No to keep working on the last project.`)))) {
           try { openProject(s.open.text, s.open.path); return; } catch (err) { notify('Could not open ' + s.open.name, 'e'); }

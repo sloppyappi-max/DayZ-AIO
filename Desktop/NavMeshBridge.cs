@@ -36,33 +36,38 @@ internal sealed partial class Bridge
         if (Process.GetProcessesByName(Path.GetFileNameWithoutExtension(generator)).Length > 0) throw new InvalidOperationException("NavMeshGenerator is already open. Close it first.");
 
         var target = NavMesh.OnWorkDrive(name);
-        var folders = new[]
+        // the app types this path into NavMeshGenerator's Save dialog; if the dialog went elsewhere, these are the folders
+        // it usually opens (only a file with the map's navmesh name counts there; P: itself only at its top)
+        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var folders = new (string, int)[]
         {
-            Path.GetDirectoryName(target)!, Path.GetDirectoryName(NavMesh.InSource(dir, name))!, Path.GetDirectoryName(generator)!,
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"), MapPacker.WorkDrive,
+            (Path.Combine(MapPacker.WorkDrive, name), 3), (Path.GetDirectoryName(generator)!, 2), (docs, 1),
+            (Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), 0),
+            (Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"), 0), (MapPacker.WorkDrive, 0),
         };
-        var keys = Path.Combine(AppSettings.DefaultFolder, "keys");
+        var keys = SigningKeys.Folder;
         var ct = StartJob(name);
         var progress = MapProgress("navmesh");
         Process? diagProc = null, genProc = null;
+        NavMesh.Setup? setup = null;
+        bool failed = false;
         try
         {
             return await Task.Run(async () =>
             {
                 var log = new List<string>();
-                var since = DateTime.Now.AddSeconds(-2);
+                var since = DateTime.UtcNow.AddSeconds(-2); // file times compared in UTC: no clock change in between matters
                 void Say(double f, string text) => progress.Report(new Progress("navmesh", f, text));
 
                 Say(0.02, "Writing an empty mission for the navmesh…");
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                NavMesh.Prepare(game!, name);
+                setup = NavMesh.Prepare(game!, name);
                 Say(0.04, "Starting DayZ's diag server on your map…");
-                diagProc = Process.Start(new ProcessStartInfo(diag, NavMesh.ServerArgs(name))
+                diagProc = Process.Start(new ProcessStartInfo(diag, setup.Args)
                 {
                     WorkingDirectory = game!, UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized,
                 }) ?? throw new InvalidOperationException("DayZDiag didn't start.");
-                await WaitForMapServer(game!, diagProc, (f, t) => Say(0.04 + 0.14 * f, t), ct);
+                await WaitForMapServer(setup.Profile, diagProc, (f, t) => Say(0.04 + 0.14 * f, t), ct);
 
                 Say(0.19, "Opening NavMeshGenerator…");
                 genProc = Process.Start(new ProcessStartInfo(generator) { WorkingDirectory = Path.GetDirectoryName(generator)!, UseShellExecute = true })
@@ -99,7 +104,7 @@ internal sealed partial class Bridge
                 while (saved == null)
                 {
                     ct.ThrowIfCancellationRequested();
-                    saved = NavMesh.FindSaved(folders, since);
+                    saved = NavMesh.FindSaved(target, folders, since);
                     if (saved != null)
                     {
                         // still being written?
@@ -132,22 +137,27 @@ internal sealed partial class Bridge
         {
             throw new OperationCanceledException("Stopped making the navigation mesh.");
         }
+        catch (Exception)
+        {
+            failed = true; // keeps the diag server's logs for finding out why
+            throw;
+        }
         finally
         {
             await Task.Run(() =>
             {
                 StopQuietly(genProc);
                 StopQuietly(diagProc);
-                NavMesh.Clean(game!, name);
+                // only what this run made goes; the diag server's logs stay when something went wrong
+                if (setup != null) { if (failed) setup.Items.Keep(setup.Profile); setup.Items.Clean(); }
             });
             EndJob();
         }
     }
 
     /// <summary>Waits until DayZDiag has loaded the map: its logs stop growing for a while (or it has had four minutes).</summary>
-    private static async Task WaitForMapServer(string game, Process proc, Action<double, string> say, CancellationToken ct)
+    private static async Task WaitForMapServer(string profile, Process proc, Action<double, string> say, CancellationToken ct)
     {
-        var profile = Path.Combine(game, NavMesh.ProfilesFolder);
         var sw = Stopwatch.StartNew();
         long lastSize = -1; var quiet = Stopwatch.StartNew();
         while (true)

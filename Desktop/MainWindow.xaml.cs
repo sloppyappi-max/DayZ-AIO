@@ -8,7 +8,11 @@ namespace DayZAIO.Desktop;
 
 public partial class MainWindow : Window
 {
-    private const string Host = "app.dayzmodmaker";
+    /// <summary>The app's own page is served from https://app.dayzmodmaker/ (a folder on this PC, never the internet).</summary>
+    internal const string Host = "app.dayzmodmaker";
+
+    /// <summary>Whether uri is a page of the app itself: the only page the window shows and listens to.</summary>
+    internal static bool IsAppPage(string? uri) => uri != null && uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase);
     private readonly string? _startupFile;
     private Bridge? _bridge;
     private bool _dirty;
@@ -38,20 +42,27 @@ public partial class MainWindow : Window
             core.Settings.IsZoomControlEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
+            core.Settings.AreHostObjectsAllowed = false; // the page talks to the app only through messages
 
             var ui = UiFiles.Extract(Path.Combine(App.LocalDir, "ui"));
             core.SetVirtualHostNameToFolderMapping(Host, ui, CoreWebView2HostResourceAccessKind.Deny);
 
             // Links to other sites open in the normal browser, never inside the app.
             core.NewWindowRequested += (_, a) => { a.Handled = true; OpenExternal(a.Uri); };
+            // Only the app's own pages load in the window; anything else opens in the browser (http and https only).
             core.NavigationStarting += (_, a) =>
             {
-                if (!a.Uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase))
+                if (!IsAppPage(a.Uri))
                 {
                     a.Cancel = true;
                     OpenExternal(a.Uri);
                 }
             };
+            // The page has no frames, asks for no permissions (camera, location...) and downloads nothing here
+            // (it saves through the app), so none of those are allowed.
+            core.FrameNavigationStarting += (_, a) => { if (!IsAppPage(a.Uri)) a.Cancel = true; };
+            core.PermissionRequested += (_, a) => a.State = CoreWebView2PermissionState.Deny;
+            core.DownloadStarting += (_, a) => a.Cancel = true;
             core.NavigationCompleted += (_, _) => Status.Visibility = Visibility.Collapsed;
 
             _bridge = new Bridge(this, core, _startupFile);

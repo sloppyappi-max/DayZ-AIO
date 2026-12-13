@@ -56,6 +56,16 @@ public sealed class DayZTools
             if (code != 0 || !File.Exists(priv)) throw new InvalidOperationException("Making the key failed: " + output);
             log.Add($"Made a new signing key in {keysDir}");
         }
+        if (!File.Exists(pub))
+        {
+            // the public key belongs to the private one: the last signed build has a copy of it
+            var built = Path.Combine(buildDir, "@" + mod, "keys", mod + ".bikey");
+            if (!File.Exists(built))
+                throw new InvalidOperationException($"{pub} is missing, and servers need it to accept {mod}. Put {mod}.bikey back in {keysDir} " +
+                    $"(a server you installed the mod on has it in its keys folder), or move {mod}.biprivatekey out of there to make a new key (then every server needs the new {mod}.bikey).");
+            File.Copy(built, pub);
+            log.Add($"Put {mod}.bikey back in {keysDir} from the last build.");
+        }
         var addons = Path.Combine(buildDir, "@" + mod, "addons");
         var pbos = Directory.Exists(addons) ? Directory.GetFiles(addons, "*.pbo") : Array.Empty<string>();
         if (pbos.Length == 0) throw new FileNotFoundException("Build the mod first: no .pbo found.");

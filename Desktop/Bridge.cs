@@ -38,6 +38,8 @@ internal sealed partial class Bridge
 
     public async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        // only the app's own page may ask for anything (it is the only page the window loads, but check anyway)
+        if (!MainWindow.IsAppPage(e.Source)) return;
         int id = 0;
         object? result = null;
         string? error = null;
@@ -74,7 +76,7 @@ internal sealed partial class Bridge
                     { openError = $"Couldn't open {Path.GetFileName(_startupFile)}: {ex.Message}"; }
                     _startupFile = null;
                 }
-                return new { version = typeof(Bridge).Assembly.GetName().Version?.ToString(3), paths = PathsInfo(), open, openError, associated = IsAssociated(), steamId = SteamLocator.CurrentUserId(SteamPath()) };
+                return new { version = typeof(Bridge).Assembly.GetName().Version?.ToString(3), paths = PathsInfo(), open, openError, associated = IsAssociated(), steamId = SteamLocator.CurrentUserId(SteamPath()), keyNotes = MergeKeys() };
             }
             case "app.state":
                 _win.SetDocState(Str(a, "title") ?? "Untitled", a.TryGetProperty("dirty", out var d) && d.ValueKind == JsonValueKind.True, Str(a, "other") ?? "");
@@ -208,9 +210,10 @@ internal sealed partial class Bridge
             }
             case "shell.url":
             {
+                // web pages only (the Workshop and the DayZ wiki): never a program, a file or another app's link
                 var u = Str(a, "url") ?? "";
-                if (u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("steam://", StringComparison.OrdinalIgnoreCase))
-                    Process.Start(new ProcessStartInfo(u) { UseShellExecute = true });
+                if (Uri.TryCreate(u, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps && !url.IsFile && url.IsDefaultPort)
+                    Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
                 return null;
             }
 
@@ -218,7 +221,7 @@ internal sealed partial class Bridge
             {
                 var mod = ModArg(a);
                 var tools = new DayZTools(RequireTools());
-                var keys = Path.Combine(AppSettings.DefaultFolder, "keys");
+                var keys = SigningKeys.Folder;
                 var buildDir = BuildDir(mod);
                 return await Task.Run(() => tools.Sign(buildDir, mod, keys));
             }
@@ -243,7 +246,7 @@ internal sealed partial class Bridge
                 }
                 finally
                 {
-                    try { Directory.Delete(work, true); } catch (IOException) { }
+                    SafeFiles.TryDeleteFolder(work);
                 }
             }
 
@@ -650,6 +653,26 @@ internal sealed partial class Bridge
         };
     }
 
+    /// <summary>Copies signing keys that are only in the app's other keys folder (DayZ Mod Maker's) into the one in use; what the page should say.</summary>
+    private object[] MergeKeys()
+    {
+        try
+        {
+            var keys = SigningKeys.Folder;
+            var serverKeys = SteamLocator.IsServerDir(_settings.ServerDir) ? Path.Combine(_settings.ServerDir!, "keys") : null;
+            var r = SigningKeys.Merge(keys, SigningKeys.OtherFolders(keys), serverKeys);
+            var notes = new List<object>();
+            if (r.Copied.Count > 0)
+                notes.Add(new { text = $"Copied your signing key(s) for {string.Join(", ", r.Copied)} into {keys} from the app's other keys folder (DayZ Mod Maker's, left as it was), so servers that have their .bikey keep accepting those mods.", kind = "ok" });
+            notes.AddRange(r.Warnings.Select(w => (object)new { text = w, kind = "w" }));
+            return notes.ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new object[] { new { text = "Couldn't check the signing keys in the app's other keys folder (DayZ Mod Maker's): " + ex.Message, kind = "w" } };
+        }
+    }
+
     private object PathsInfo()
     {
         var s = _settings;
@@ -662,7 +685,7 @@ internal sealed partial class Bridge
             output = s.EffectiveOutputDir,
             mission = s.Mission,
             missions,
-            keys = Path.Combine(AppSettings.DefaultFolder, "keys"),
+            keys = SigningKeys.Folder,
         };
     }
 

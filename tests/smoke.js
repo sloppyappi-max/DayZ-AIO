@@ -501,5 +501,40 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
   const readme = (chat.files.find((f) => f.path === 'README.txt') || {}).data || '';
   assert(readme.includes('SETTINGS IN GAME') && readme.includes('/set name value'), 'the README explains the chat commands');
 }
+// The page and the Windows app agree on the bridge: every command the page sends has a handler,
+// and every event the page waits for is one the app sends.
+{
+  const root = path.join(__dirname, '..');
+  const read = (dir, ext) => fs.readdirSync(path.join(root, dir)).filter((f) => f.endsWith(ext)).map((f) => fs.readFileSync(path.join(root, dir, f), 'utf8')).join('\n');
+  const js = read('ui/js', '.js'), cs = read('Desktop', '.cs');
+  const handled = new Set([...cs.matchAll(/case "([a-z0-9]+\.[a-zA-Z0-9]+)"/g)].map((m) => m[1]));
+  const prefixes = new Set([...handled].map((c) => c.split('.')[0]));
+  const events = new Set([...js.matchAll(/event === ['"]([a-z0-9.]+)['"]/g)].map((m) => m[1]));
+  const sent = [...js.matchAll(/['"]([a-z0-9]+)\.([a-zA-Z0-9]+)['"]/g)].filter((m) => prefixes.has(m[1])).map((m) => m[1] + '.' + m[2]).filter((c) => !events.has(c));
+  const missing = [...new Set(sent)].filter((c) => !handled.has(c));
+  assert(sent.length > 40, 'the bridge check found the page\'s commands (' + sent.length + ')');
+  assert(missing.length === 0, 'commands the page sends that the Windows app doesn\'t handle: ' + missing.join(', '));
+  for (const e of events) assert(cs.includes('"' + e + '"'), 'the page waits for an event the Windows app never sends: ' + e);
+  const dynamic = [...js.matchAll(/\bcall\((?!\s*['"])\s*([a-zA-Z_$][\w$]*)/g)].map((m) => m[1]);
+  assert(dynamic.every((v) => ['cmd'].includes(v)), 'every call() names its command (or takes it from a list of named steps): ' + dynamic.join(', '));
+
+  // The Windows app's page runs under a content security policy (Desktop/UiFiles.cs): nothing in the page may need
+  // what it blocks, or that part would silently stop working in the app.
+  const html = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8');
+  const csp = [...(fs.readFileSync(path.join(root, 'Desktop/UiFiles.cs'), 'utf8').match(/const string Csp = ([\s\S]*?);\n/) || ['', ''])[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('');
+  const rule = (name) => ((csp.split(';').map((s) => s.trim()).find((s) => s.startsWith(name + ' ')) || '').split(/\s+/).slice(1));
+  assert(rule('script-src').join(' ') === "'self'" && rule('default-src').join(' ') === "'self'" && rule('object-src').join(' ') === "'none'", 'the app\'s policy allows only its own scripts: ' + csp);
+  const editorHost = (cs.match(/EditorHost = "([^"]+)"/) || [])[1];
+  assert(editorHost && rule('connect-src').includes('https://' + editorHost), 'the policy lets the 3D editor read its map files (https://' + editorHost + ')');
+  const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
+  assert(scripts.length > 5 && scripts.every((m) => /\ssrc="js\/[\w-]+\.js"/.test(m[1]) && !m[2].trim()), 'every script in index.html is one of the app\'s own files, none inline');
+  assert(!/\son[a-z]+\s*=/i.test(html.replace(/<script[\s\S]*?<\/script>/g, '')), 'no onclick= style handlers in index.html');
+  for (const f of fs.readdirSync(path.join(root, 'ui/js'))) {
+    const src = fs.readFileSync(path.join(root, 'ui/js', f), 'utf8');
+    assert(!/<[a-z][^>]*\son[a-z]+\s*=/i.test(src), f + ': no onclick= style handlers in the HTML it makes');
+    assert(!/\beval\(|new Function\(|javascript:|setTimeout\(\s*['"`]/.test(src), f + ': no code made from text (eval, new Function, javascript: links)');
+    assert(!/(src|href)\s*=\s*['"`]https?:/.test(src) && !/\bfetch\(\s*['"`]https?:/.test(src) && !/\bimport\(/.test(src), f + ': loads nothing from the internet');
+  }
+}
 console.log(failed ? `${failed} check(s) failed` : 'All checks passed');
 process.exit(failed ? 1 : 0);

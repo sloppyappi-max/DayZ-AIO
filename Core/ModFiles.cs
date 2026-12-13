@@ -34,7 +34,7 @@ public static class ModFiles
         foreach (var sub in new[] { "@" + mod, Path.Combine("source", mod), "server" })
         {
             var p = Path.Combine(dir, sub);
-            if (Directory.Exists(p)) Directory.Delete(p, recursive: true);
+            SafeFiles.DeleteFolder(p, $"{p} is in use, so the build was left as it was. Close the program that has a file in it open (DayZ, DayZ Tools, an editor or a window showing that folder), then build again.");
         }
         foreach (var (rel, data) in files)
         {
@@ -154,7 +154,7 @@ public static class ModFiles
         if (!ModFolderIsOurs(dest, mod))
             throw new InvalidOperationException($"{dest} is another mod's folder (DayZ AIO didn't put it there), so it was left alone and nothing was installed. " +
                 "Give your mod another name (Mod name on the Mod details page), then build and install again.");
-        if (Directory.Exists(dest)) Directory.Delete(dest, recursive: true);
+        SafeFiles.DeleteFolder(dest, $"{dest} is in use, so the mod there was left as it was. Close DayZ and DayZ Server (and anything else using the mod), then install again.");
         CopyDirectory(src, dest);
         File.WriteAllText(Path.Combine(dest, InstallMarker), "Installed by DayZ AIO, which replaces this folder each time you install the mod. Change the mod in DayZ AIO, not here.\r\n");
         return dest;

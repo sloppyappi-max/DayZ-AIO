@@ -68,7 +68,7 @@ public static class MapPacker
             var nm = Path.Combine(onP, "navmesh", name.ToLowerInvariant() + ".nm");
             var mine = Path.Combine(source, "navmesh", name.ToLowerInvariant() + ".nm");
             if (File.Exists(nm) && !File.Exists(mine)) { Directory.CreateDirectory(Path.GetDirectoryName(mine)!); File.Copy(nm, mine); log.Add("Kept the navigation mesh from the work drive."); }
-            Directory.Delete(onP, true);
+            SafeFiles.DeleteFolder(onP, $"{onP} is in use, so it was left as it was. Close Terrain Builder, Buldozer, Addon Builder or NavMeshGenerator (and any window showing that folder), then pack again.");
         }
         ModFiles.CopyDirectory(source, onP);
         log.Add($"Copied the map's files to {onP}.");
@@ -84,7 +84,9 @@ public static class MapPacker
         File.WriteAllText(include, "*.paa;*.nm;*.txt;*.xml;*.json");
         progress?.Report(new Progress("pack", 0.55, "Addon Builder is binarizing and packing the map (this can take a long time for big maps)…"));
         var args = $"{DayZTools.Quote(onP)} {DayZTools.Quote(addons)} -clear -project={drive} -prefix={name} -temp={DayZTools.Quote(temp)} -include={DayZTools.Quote(include)}";
-        var (code, output) = DayZTools.Run(builder, args, Path.GetDirectoryName(builder)!, 3 * 60 * 60_000);
+        int code; string output;
+        try { (code, output) = DayZTools.Run(builder, args, Path.GetDirectoryName(builder)!, 3 * 60 * 60_000); }
+        finally { SafeFiles.TryDeleteFolder(temp); } // Addon Builder's binarized copies: gigabytes for big maps
         File.WriteAllText(Path.Combine(workDir, "addonbuilder.log"), output);
         // Addon Builder's exit code doesn't say much: the packed file does
         if (!File.Exists(pbo) || new FileInfo(pbo).Length < 1024)

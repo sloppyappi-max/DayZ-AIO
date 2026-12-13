@@ -24,8 +24,10 @@ DayZ AIO finds them and DayZ itself through Steam automatically.
 
 **Used DayZ Mod Maker before?** That's this program's old name (up to version 2.7). The first time DayZ AIO starts, it
 moves your settings, signing key, downloads and autosave from the old `DayZModMaker` folders in `%AppData%` and
-`%LocalAppData%` to `DayZAIO` (close the old program first). Builds stay in `Documents\DayZ Mod Maker` if that's
-where they already are. Your `.dzmod` projects open as before. To double-click them into DayZ AIO, click the button
+`%LocalAppData%` to `DayZAIO` (close the old program first). If both folders already exist (both versions were
+used), signing keys that are only in the old `keys` folder are copied across at every start, and **Build & export**
+tells you if a mod has two different keys (see [Signing keys](#signing-keys)). Builds stay in
+`Documents\DayZ Mod Maker` if that's where they already are. Your `.dzmod` projects open as before. To double-click them into DayZ AIO, click the button
 on **Mod details** once more. You can delete the old `DayZModMaker.exe`.
 
 ## What you can make
@@ -165,7 +167,8 @@ Good to know:
 
 - The 3D editor needs WebGL 2 (any graphics card from the last ten years; update the driver if it says no).
 - This is new and **has not been tried in DayZ yet**: it is built from Bohemia's documented terrain formats and
-  their terrain sample, and checked by tests here, but the first maps may need fixes. Start with a small map.
+  their terrain sample, and checked by tests here, but the first maps may need fixes. Start with a small map
+  ([docs/testing-in-dayz.md](docs/testing-in-dayz.md) lists what to check, step by step).
 - Maps are as good as the OpenStreetMap data of the place: towns that are well mapped come out best.
 - `areaflags.map` is written in the layout of DayZ's own maps (worked out from Bohemia's published missions:
   4096 × 4096 cells from the south-west corner, one bit per flag in `cfglimitsdefinition.xml`'s order). Clicking
@@ -287,8 +290,23 @@ YourMod\
 ```
 
 - Your private signing key is kept in `%AppData%\DayZAIO\keys`, never in the mod folder. Back it up:
-  you need the same key to sign updates for servers that already have your `.bikey`.
+  you need the same key to sign updates for servers that already have your `.bikey`. See [Signing keys](#signing-keys).
 - Settings (your DayZ folders, recent projects) are in `%AppData%\DayZAIO\settings.json`.
+
+### Signing keys
+
+A server only lets players join with a mod signed by the key whose `.bikey` is in its `keys` folder, so a mod keeps
+the same key pair for good: the app makes `YourMod.biprivatekey` and `YourMod.bikey` once, the first time you sign,
+and signs every later build with them. It never makes a new key for a mod that already has one: if
+`YourMod.bikey` is lost but the private key is still there, it's put back from the last build's `@YourMod\keys`;
+if that's gone too, signing stops and tells you instead of signing with a key your servers wouldn't accept.
+
+If you used DayZ Mod Maker (the old name) and DayZ AIO on the same PC, both `%AppData%\DayZModMaker\keys` and
+`%AppData%\DayZAIO\keys` can exist. At every start the app copies the key pairs that are only in the other folder
+into the one in use (nothing in the old folder is changed or deleted). If one mod has a different key in each,
+**Build & export** shows a warning once: the app keeps signing with the key your DayZ Server already has (or, if
+the server has neither, the one already in use), and keeps the other one beside it as
+`YourMod.biprivatekey.other-1` / `YourMod.bikey.other-1`. Give servers that have the other `.bikey` the one in use.
 
 ## What the program changes on your PC
 
@@ -325,22 +343,35 @@ Only when you click the button for it:
   (`HKEY_CURRENT_USER\Software\Classes`).
 - **Real-world map**: maps are made in `Real maps\<Name>` in your output folder, downloads are kept in
   `%AppData%\DayZAIO\map downloads`. **Measure DayZ's buildings** writes a scan mission
-  (`mpmissions\dzmm_scan.chernarusplus`) and `dzmm_scan.cfg` into the server folder, starts the server with them,
-  and removes both when it's done (the results are kept in `%AppData%\DayZAIO\dayz_buildings.json`, the
-  server's logs of the run in `dzmm_scan_profiles`). **Pack and install** copies the map's files to `P:\<Name>`
+  (`mpmissions\dzaio_scan_<run>.chernarusplus`), `dzaio_scan_<run>.cfg` and a profile folder `dzaio_scan_<run>` into
+  the server folder (a new name for each run, so nothing already there is ever written over or deleted), starts the
+  server with them, and removes only those when it's done. The results are kept in
+  `%AppData%\DayZAIO\dayz_buildings.json`; if the scan fails, the profile folder with the server's logs is kept. **Pack and install** copies the map's files to `P:\<Name>`
   (a folder of that name that this app didn't make is never replaced), puts `@Name` and its key on the server and
   in the game folder, replaces `mpmissions\dayzOffline.<name>` (so a new map starts with a fresh world; only a mission
-  this app made: a map can't be named like one of DayZ's own, such as Enoch or Chernarus), and writes
+  this app made: a map can't be named like one of DayZ's own, such as Enoch or Chernarus; the old copy, with the
+  server's saved world in its `storage_1` folder, goes to the map's `backups` folder first, and the newest 3 are
+  kept), and writes
   `dzmm_<name>.cfg`, a copy of your `serverDZ.cfg` with the map's mission. `serverDZ.cfg` itself isn't changed.
   **Save loot tiers** replaces `areaflags.map` in the map's mission and in `mpmissions\dayzOffline.<name>`.
-  **Make navmesh** writes `mpmissions\empty.<name>` and `dzmm_navmesh.cfg` into the **game** folder, runs
-  `DayZDiag_x64.exe` with them (profile in `dzmm_navmesh_profile`) and NavMeshGenerator, saves the navmesh to
-  `P:\<Name>\navmesh`, and removes the mission, config and profile when it's done.
+  **Make navmesh** writes `mpmissions\dzaio_nav_<run>.<name>`, `dzaio_navmesh_<run>.cfg` and a profile folder
+  `dzaio_navmesh_<run>` into the **game** folder (new names each run), runs `DayZDiag_x64.exe` with them and
+  NavMeshGenerator, and removes only those when it's done (the profile with the logs is kept if it failed). The
+  navmesh is taken only from `<name>.nm` saved after you started the run: first `P:\<Name>\navmesh\<name>.nm`, then
+  a file of that exact name in `P:\<Name>`, NavMeshGenerator's folder, Documents, Desktop, Downloads or `P:\`
+  (the newest one; never another map's navmesh, and never one still being written). It's saved to `P:\<Name>\navmesh`.
 - **Mod settings**: only changes the files you save, and keeps each in its own text format (UTF-8 with or without a
   byte order mark, UTF-16, or an old Windows code page). Before each save the old version goes to
   `%AppData%\DayZAIO\settings backups`, kept apart for each server folder and mission, so **Undo my last save** only
   ever puts back that file's own versions (the last 20 of each file are kept). Closing the app with a settings file
   or loot tiers not saved asks first.
+
+The app's window only ever shows its own page, which is built into the .exe; it doesn't load anything from the
+internet. Links open in your normal browser (web pages only), and the page can't open frames, start downloads or ask
+for permissions such as the camera or your location. Under a strict content security policy it runs only its own
+scripts, so text from a map search or a project file can never run as code. The only things it reads besides its own
+files are the 3D editor's map files. The app takes requests only from that page, and every file it writes for the
+page stays inside the folder it belongs in.
 
 ## Settings in game
 
@@ -403,7 +434,8 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
 | `Core/` | File, Steam, Workshop, server-config, mod settings files (`ModSettings`), signing and log logic, with no UI. |
 | `Core/RealMap/` | The real-world map maker: downloads (`GeoClient`), OpenStreetMap parsing, the world generator (`WorldGen*`), the terrain mod writer (`TerrainWriter`: world file, ground textures and materials, config), the mission (`MissionWriter`), loot tiers and `areaflags.map` (`LootTiers`), the building scan (`BuildingScan`), the navmesh server setup (`NavMesh`) and packing with DayZ Tools (`MapPacker`). |
 | `Core.Tests/` | Tests for `Core` (`dotnet test Core.Tests`). |
-| `tests/smoke.js` | Builds every template and checks the PBOs, the generated scripts and files, and the Test menu's messages (`node tests/smoke.js`). |
+| `tests/smoke.js` | Builds every template and checks the PBOs, the generated scripts and files, and the Test menu's messages; also that every command the page sends has a handler in `Desktop/`, and that the page needs nothing the app's content security policy blocks (`node tests/smoke.js`). |
+| `docs/testing-in-dayz.md` | The tests that need DayZ itself on Windows: a mod on a local server, then a small real-world map, then bigger ones. |
 
 Build the program on Windows:
 

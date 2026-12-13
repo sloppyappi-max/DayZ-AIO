@@ -74,7 +74,7 @@ internal sealed partial class Bridge
                 var name = MapNameArg(a);
                 if (_mapJob != null && _mapJobName == name) throw new InvalidOperationException("That map is busy. Stop it first.");
                 var dir = MapDir(name);
-                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                SafeFiles.DeleteFolder(dir, $"{name} wasn't deleted because a program has one of its files open. Close it (DayZ Tools or a window showing the map's folder), then try again.");
                 return MapState();
             }
             case "realmap.edit3d":
@@ -175,7 +175,7 @@ internal sealed partial class Bridge
                 if (baseMission != null && Directory.Exists(baseMission)) log.AddRange(MissionWriter.Write(w, baseMission, missionDir, zones, lootSettings));
                 else
                 {
-                    if (Directory.Exists(missionDir)) Directory.Delete(missionDir, true);
+                    SafeFiles.DeleteFolder(missionDir);
                     w.Notes.Add($"No server mission was made: set your DayZ Server folder (it has the {MissionWriter.BaseMission} mission to start from), then make the map again.");
                 }
                 var stats = w.Stats.ToDictionary(k => k.Key, k => k.Value);
@@ -289,9 +289,12 @@ internal sealed partial class Bridge
         var ct = StartJob("scan");
         var progress = MapProgress("scan");
         Process? proc = null;
+        BuildingScan.Setup? setup = null;
+        bool failed = false;
         try
         {
-            var (args, output) = await Task.Run(() => BuildingScan.Prepare(server)); // copies the Chernarus mission: off the window's thread
+            setup = await Task.Run(() => BuildingScan.Prepare(server)); // copies the Chernarus mission: off the window's thread
+            var (args, output) = (setup.Args, setup.Output);
             var partial = Path.Combine(Path.GetDirectoryName(output)!, Path.ChangeExtension(BuildingScan.OutputFile, ".tmp"));
             progress.Report(new Progress("scan", 0.02, "Starting DayZ Server with the scan mission…"));
             proc = Process.Start(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"), args)
@@ -322,10 +325,10 @@ internal sealed partial class Bridge
                         await Task.Delay(1000, ct);
                         done = ReadShared(output);
                         if (done != null && BuildingScan.Complete(done)) return done;
-                        throw new InvalidOperationException($"DayZ Server closed before the scan was done. Its logs are in {Path.Combine(server, BuildingScan.ProfilesFolder)}.");
+                        throw new InvalidOperationException($"DayZ Server closed before the scan was done. Its logs are in {setup.Profile}.");
                     }
                     if (sw.Elapsed > TimeSpan.FromMinutes(15))
-                        throw new TimeoutException($"The scan took more than 15 minutes, so it was stopped. The server's logs are in {Path.Combine(server, BuildingScan.ProfilesFolder)}.");
+                        throw new TimeoutException($"The scan took more than 15 minutes, so it was stopped. The server's logs are in {setup.Profile}.");
                     await Task.Delay(1500, ct);
                 }
             }, ct);
@@ -349,6 +352,11 @@ internal sealed partial class Bridge
         {
             throw new OperationCanceledException("Stopped the scan.");
         }
+        catch (Exception)
+        {
+            failed = true; // keeps the server's logs for finding out why
+            throw;
+        }
         finally
         {
             await Task.Run(() =>
@@ -364,7 +372,8 @@ internal sealed partial class Bridge
                 catch (InvalidOperationException) { } // already gone
                 catch (System.ComponentModel.Win32Exception) { }
                 proc?.Dispose();
-                BuildingScan.Clean(server);
+                // only what this scan made goes (the server has only just stopped, so locked files get a few tries)
+                if (setup != null) { if (failed) setup.Items.Keep(setup.Profile); setup.Items.Clean(); }
             });
             EndJob();
         }
@@ -393,7 +402,7 @@ internal sealed partial class Bridge
         if (MapPacker.WorkDriveProblem() is string why) throw new InvalidOperationException(why);
         var server = SteamLocator.IsServerDir(_settings.ServerDir) ? _settings.ServerDir : null;
         var game = SteamLocator.IsGameDir(_settings.DayZDir) ? _settings.DayZDir : null;
-        var keys = Path.Combine(AppSettings.DefaultFolder, "keys");
+        var keys = SigningKeys.Folder;
         // before the long part: never replace a mission (and its saved world) that isn't this map's
         if (server != null && ReadInfo(dir)?.Mission is string mission && !MissionWriter.MayReplace(server, mission, name))
             throw new InvalidOperationException(NotOurMission(server, mission));
@@ -435,7 +444,9 @@ internal sealed partial class Bridge
             {
                 var dest = Path.Combine(server, "mpmissions", mission!);
                 if (!MissionWriter.MayReplace(server, mission!, name)) throw new InvalidOperationException(NotOurMission(server, mission!));
-                if (Directory.Exists(dest)) Directory.Delete(dest, true); // a new map: the old saved world doesn't fit it
+                // a new map: the old saved world doesn't fit it, but it's backed up first (the newest three are kept)
+                if (MissionWriter.Backup(dest, Path.Combine(dir, "backups")) is string bak) l.Add($"Backed up the server's old copy of the mission (with its saved world) to {bak}.");
+                SafeFiles.DeleteFolder(dest, $"{dest} is in use, so the map wasn't installed. Stop DayZ Server, then try again.");
                 ModFiles.CopyDirectory(missionSrc, dest);
                 MissionWriter.Mark(dest, name);
                 l.Add($"Copied the mission to {dest}.");
