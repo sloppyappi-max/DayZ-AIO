@@ -101,16 +101,30 @@ internal sealed partial class Bridge
                 var cfg = MapCfg(name);
                 if (!Directory.Exists(Path.Combine(server, "@" + name)) || !File.Exists(Path.Combine(server, cfg)))
                     throw new InvalidOperationException("Pack the map first: it isn't on your server yet.");
+                // missions made by older versions: an event switched on with no spots crashes the server (division by zero)
+                var fixedNote = new List<string>();
+                if (ReadInfo(MapDir(name))?.Mission is string mission)
+                    foreach (var md in new[] { Path.Combine(server, "mpmissions", mission), Path.Combine(MapDir(name), "mission", mission) })
+                    {
+                        try
+                        {
+                            var off = Directory.Exists(md) ? MissionWriter.FixEvents(md) : new List<string>();
+                            if (off.Count > 0 && fixedNote.Count == 0)
+                                fixedNote.Add($"Switched off {off.Count} events this map has no spots for ({string.Join(", ", off)}), which made DayZ Server crash with \"Integer division by zero\".");
+                        }
+                        catch (IOException) { } // the server is started anyway
+                        catch (UnauthorizedAccessException) { }
+                    }
                 _server = Process.Start(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"),
                     Launcher.ServerArgs(new[] { "@" + name }, Array.Empty<string>(), config: cfg))
                 {
                     WorkingDirectory = server, UseShellExecute = true,
                 });
-                return new[]
+                return fixedNote.Concat(new[]
                 {
                     $"Started DayZ Server on your map ({cfg}). The first start of a new map takes longer than usual; its window shows when it's ready.",
                     "Then click Join.",
-                };
+                }).ToArray();
             }
             case "realmap.join":
             {
@@ -448,6 +462,7 @@ internal sealed partial class Bridge
                 // a new map: the old saved world doesn't fit it, but it's backed up first (the newest three are kept)
                 if (MissionWriter.Backup(dest, Path.Combine(dir, "backups")) is string bak) l.Add($"Backed up the server's old copy of the mission (with its saved world) to {bak}.");
                 SafeFiles.DeleteFolder(dest, $"{dest} is in use, so the map wasn't installed. Stop DayZ Server, then try again.");
+                MissionWriter.FixEvents(missionSrc); // made by an older version: events with no spots crash the server
                 ModFiles.CopyDirectory(missionSrc, dest);
                 MissionWriter.Mark(dest, name);
                 l.Add($"Copied the mission to {dest}.");

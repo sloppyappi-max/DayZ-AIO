@@ -71,7 +71,12 @@ public static class MissionWriter
         WriteSpawns(w, spawnFile);
         log.Add($"Player spawns: {w.Spawns.Count} areas.");
         var events = Path.Combine(outDir, "cfgeventspawns.xml");
-        if (File.Exists(events)) log.Add(WriteEventSpawns(w, events));
+        if (File.Exists(events))
+        {
+            log.Add(WriteEventSpawns(w, events, out var empty));
+            var off = DisableEvents(Path.Combine(outDir, "db", "events.xml"), empty);
+            if (off.Count > 0) log.Add($"Switched off {off.Count} events this map has no spots for ({string.Join(", ", off)}): DayZ Server crashes with \"Integer division by zero\" when a switched-on event has nowhere to spawn.");
+        }
         var env = Path.Combine(outDir, "env");
         if (Directory.Exists(env)) log.Add(WriteTerritories(w, env));
         if (zones != null) log.Add(TierLine(LootTiers.WriteFlags(outDir, zones, loot ?? new LootTiers.Settings())));
@@ -228,11 +233,20 @@ public static class MissionWriter
     }
 
     // ------------------------------------------------------------------ vehicles, crashes and other events
-    public static string WriteEventSpawns(World w, string file)
+    public static string WriteEventSpawns(World w, string file) => WriteEventSpawns(w, file, out _);
+
+    /// <summary>
+    /// Moves the events' spots (cars, crash sites…) onto the new map. Events that had spots on Chernarus but get none here
+    /// (boats with no sea, trains, more cars than there are roads) are taken out of the file and named in <paramref name="empty"/>,
+    /// to be switched off in events.xml: the server divides by the number of spots when it picks one.
+    /// </summary>
+    public static string WriteEventSpawns(World w, string file, out List<string> empty)
     {
+        empty = new List<string>();
         XDocument doc;
         try { doc = XDocument.Load(file); }
         catch (System.Xml.XmlException) { return "cfgeventspawns.xml could not be read, so it was left as it is."; }
+        var emptied = empty;
         var root = doc.Root!;
         var roads = w.RoadSpots.Where(s => w.OnMap(s.Pos, 30)).ToList();
         var open = new List<P2>();
@@ -244,44 +258,97 @@ public static class MissionWriter
                 var cov = w.CoverAt(p.X, p.Z);
                 if (cov is Cover.Meadow or Cover.Farm or Cover.Grass && w.DetailAt(p.X, p.Z) == Detail.None && w.Slope(p.X, p.Z) < 0.15 && w.H(p.X, p.Z) > 1) open.Add(p);
             }
-        int used = 0, roadUsed = 0, cars = 0, crashes = 0;
-        foreach (var ev in root.Elements("event"))
+        int used = 0, roadUsed = 0, cars = 0, crashes = 0, planks = 0;
+        foreach (var ev in root.Elements("event").ToList())
         {
             var name = (string?)ev.Attribute("name") ?? "";
             var old = ev.Elements("pos").ToList();
             if (old.Count == 0) continue; // infected, animals and loot events use areas, not spots
             foreach (var p in old) p.Remove();
-            bool onRoad = (name.StartsWith("Vehicle", StringComparison.OrdinalIgnoreCase) && !name.Contains("Boat", StringComparison.OrdinalIgnoreCase))
-                || name is "StaticPoliceCar" or "StaticPoliceSituation" or "StaticMilitaryConvoy";
-            bool inField = name is "StaticHeliCrash" or "StaticAirplaneCrate" or "StaticSantaCrash" or "StaticBonfire";
-            if (old.Any(p => p.Attribute("group") != null)) continue; // object groups placed for Chernarus (trains and such)
-            if (onRoad && roads.Count > 0)
+            Place();
+            if (!ev.Elements("pos").Any()) { ev.Remove(); emptied.Add(name); }
+
+            void Place()
             {
-                int want = Math.Clamp(old.Count / 3, 2, 12);
-                for (int k = 0; k < want && roads.Count > 0; k++)
+                bool onRoad = (name.StartsWith("Vehicle", StringComparison.OrdinalIgnoreCase) && !name.Contains("Boat", StringComparison.OrdinalIgnoreCase))
+                    || name is "StaticPoliceCar" or "StaticPoliceSituation" or "StaticMilitaryConvoy";
+                bool inField = name is "StaticHeliCrash" or "StaticAirplaneCrate" or "StaticSantaCrash" or "StaticBonfire" or "ItemPlanks";
+                if (old.Any(p => p.Attribute("group") != null)) return; // object groups placed for Chernarus (trains and such)
+                if (onRoad && roads.Count > 0)
                 {
-                    int pick = (int)(Noise.Hash(used++, name.Length, 31) % (uint)roads.Count);
-                    var s = roads[pick]; roads.RemoveAt(pick);
-                    double a = GeoMath.NormHeading(s.Heading + ((Noise.Hash(used, 7, 32) & 1) == 1 ? 180 : 0));
-                    ev.Add(new XElement("pos", new XAttribute("x", F(s.Pos.X)), new XAttribute("z", F(s.Pos.Z)), new XAttribute("a", F(a))));
-                    roadUsed++;
-                    if (name.StartsWith("Vehicle", StringComparison.OrdinalIgnoreCase)) cars++;
+                    int want = Math.Clamp(old.Count / 3, 2, 12);
+                    for (int k = 0; k < want && roads.Count > 0; k++)
+                    {
+                        int pick = (int)(Noise.Hash(used++, name.Length, 31) % (uint)roads.Count);
+                        var s = roads[pick]; roads.RemoveAt(pick);
+                        double a = GeoMath.NormHeading(s.Heading + ((Noise.Hash(used, 7, 32) & 1) == 1 ? 180 : 0));
+                        ev.Add(new XElement("pos", new XAttribute("x", F(s.Pos.X)), new XAttribute("z", F(s.Pos.Z)), new XAttribute("a", F(a))));
+                        roadUsed++;
+                        if (name.StartsWith("Vehicle", StringComparison.OrdinalIgnoreCase)) cars++;
+                    }
                 }
-            }
-            else if (inField && open.Count > 0)
-            {
-                int want = Math.Clamp(old.Count / 4, 2, 16);
-                for (int k = 0; k < want && open.Count > 0; k++)
+                else if (inField && open.Count > 0)
                 {
-                    int pick = (int)(Noise.Hash(used++, name.Length, 33) % (uint)open.Count);
-                    var p = open[pick]; open.RemoveAt(pick);
-                    ev.Add(new XElement("pos", new XAttribute("x", F(p.X)), new XAttribute("z", F(p.Z)), new XAttribute("a", "-1")));
-                    crashes++;
+                    int want = name == "ItemPlanks" ? Math.Clamp(old.Count / 10, 2, 30) : Math.Clamp(old.Count / 4, 2, 16);
+                    for (int k = 0; k < want && open.Count > 0; k++)
+                    {
+                        int pick = (int)(Noise.Hash(used++, name.Length, 33) % (uint)open.Count);
+                        var p = open[pick]; open.RemoveAt(pick);
+                        ev.Add(new XElement("pos", new XAttribute("x", F(p.X)), new XAttribute("z", F(p.Z)), new XAttribute("a", "-1")));
+                        if (name != "ItemPlanks") crashes++; else planks++;
+                    }
                 }
             }
         }
         Save(doc, file);
-        return $"Events: {cars} car spots on roads, {roadUsed - cars} police and convoy spots, {crashes} crash and camp sites. Boats and Chernarus-only events have no spots.";
+        return $"Events: {cars} car spots on roads, {roadUsed - cars} police and convoy spots, {crashes} crash and camp sites, {planks} plank piles."
+            + (empty.Count > 0 ? $" No spots on this map for: {string.Join(", ", empty)}." : "");
+    }
+
+    /// <summary>
+    /// Repairs a mission made before events with no spots were switched off: every event that is on, has a count above 0,
+    /// spawns at fixed spots and has none in cfgeventspawns.xml is switched off in db\events.xml. Returns the ones switched off.
+    /// </summary>
+    public static List<string> FixEvents(string missionDir)
+    {
+        var spots = Path.Combine(missionDir, "cfgeventspawns.xml");
+        var eventsFile = Path.Combine(missionDir, "db", "events.xml");
+        if (!File.Exists(spots) || !File.Exists(eventsFile)) return new List<string>();
+        XDocument sp, evs;
+        try { sp = XDocument.Load(spots); evs = XDocument.Load(eventsFile); } catch (System.Xml.XmlException) { return new List<string>(); }
+        var none = sp.Root?.Elements("event").Where(e => !e.Elements("pos").Any()).Select(e => (string?)e.Attribute("name") ?? "")
+            .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>();
+        var names = (evs.Root?.Elements("event") ?? Enumerable.Empty<XElement>())
+            .Where(e => none.Contains((string?)e.Attribute("name") ?? "")
+                && string.Equals(((string?)e.Element("position"))?.Trim(), "fixed", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(((string?)e.Element("nominal"))?.Trim(), out var nominal) && nominal > 0)
+            .Select(e => (string)e.Attribute("name")!).ToList();
+        return DisableEvents(eventsFile, names);
+    }
+
+    /// <summary>
+    /// Switches off (active 0) the named events in an events.xml. Returns the ones that were on. A switched-on event with
+    /// no spots crashes DayZ Server with "Integer division by zero".
+    /// </summary>
+    public static List<string> DisableEvents(string eventsFile, IReadOnlyCollection<string> names)
+    {
+        var off = new List<string>();
+        if (names.Count == 0 || !File.Exists(eventsFile)) return off;
+        XDocument doc;
+        try { doc = XDocument.Load(eventsFile); } catch (System.Xml.XmlException) { return off; }
+        var set = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        foreach (var ev in doc.Root?.Elements("event") ?? Enumerable.Empty<XElement>())
+        {
+            var name = (string?)ev.Attribute("name") ?? "";
+            if (!set.Contains(name)) continue;
+            var active = ev.Element("active");
+            if (active == null) ev.Add(active = new XElement("active", "0"));
+            else if (active.Value.Trim() == "0") continue;
+            active.Value = "0";
+            off.Add(name);
+        }
+        if (off.Count > 0) Save(doc, eventsFile);
+        return off;
     }
 
     // ------------------------------------------------------------------ infected and animal areas

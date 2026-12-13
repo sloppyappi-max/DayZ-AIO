@@ -128,6 +128,32 @@ public class RealMapTests
     }
 
     [Fact]
+    public void SwitchesOffEventsWithNoSpotsInOldMissions()
+    {
+        using var t = new TempDir();
+        var m = Path.Combine(t.Path, "dayzOffline.tuzla");
+        Directory.CreateDirectory(Path.Combine(m, "db"));
+        File.WriteAllText(Path.Combine(m, "cfgeventspawns.xml"),
+            "<eventposdef><event name=\"VehicleBoat\"/><event name=\"ItemPlanks\"></event><event name=\"Loot\"/>" +
+            "<event name=\"VehicleSedan02\"><pos x=\"1\" z=\"2\" a=\"0\"/></event><event name=\"InfectedCity\"/></eventposdef>");
+        File.WriteAllText(Path.Combine(m, "db", "events.xml"), "<events>" +
+            "<event name=\"VehicleBoat\"><nominal>17</nominal><position>fixed</position><active>1</active></event>" +
+            "<event name=\"ItemPlanks\"><nominal>50</nominal><position>fixed</position><active>1</active></event>" +
+            "<event name=\"Loot\"><nominal>0</nominal><position>fixed</position><active>1</active></event>" +
+            "<event name=\"VehicleSedan02\"><nominal>5</nominal><position>fixed</position><active>1</active></event>" +
+            "<event name=\"InfectedCity\"><nominal>50</nominal><position>player</position><active>1</active></event></events>");
+        Assert.Equal(new[] { "VehicleBoat", "ItemPlanks" }, MissionWriter.FixEvents(m));
+        var active = XDocument.Load(Path.Combine(m, "db", "events.xml")).Root!.Elements("event")
+            .ToDictionary(e => (string)e.Attribute("name")!, e => (string?)e.Element("active"));
+        Assert.Equal("0", active["VehicleBoat"]);
+        Assert.Equal("0", active["ItemPlanks"]);
+        Assert.Equal("1", active["Loot"]);           // nothing to spawn: left as DayZ has it
+        Assert.Equal("1", active["VehicleSedan02"]); // has a spot
+        Assert.Equal("1", active["InfectedCity"]);   // spawns around players, not at spots
+        Assert.Empty(MissionWriter.FixEvents(m));    // already fixed
+    }
+
+    [Fact]
     public void WritesTheMissionFromTheServersOwn()
     {
         using var t = new TempDir();
@@ -140,6 +166,11 @@ public class RealMapTests
         File.WriteAllText(Path.Combine(baseMission, "areaflags.map"), "tiers");
         File.WriteAllText(Path.Combine(baseMission, "init.c"), "void main() {}");
         File.WriteAllText(Path.Combine(baseMission, "db", "types.xml"), "<types></types>");
+        File.WriteAllText(Path.Combine(baseMission, "db", "events.xml"),
+            "<events><event name=\"VehicleCivilianSedan\"><nominal>5</nominal><active>1</active></event>" +
+            "<event name=\"VehicleBoat\"><nominal>17</nominal><active>1</active></event>" +
+            "<event name=\"StaticTrain\"><nominal>3</nominal></event>" +
+            "<event name=\"InfectedCity\"><nominal>50</nominal><active>1</active></event></events>");
         File.WriteAllText(Path.Combine(baseMission, "mapgroupcluster01.xml"), "<map><group name=\"Land_Tree\" pos=\"1 2 3\"/></map>");
         File.WriteAllText(Path.Combine(baseMission, "cfgEffectArea.json"), "{\"Areas\":[{\"AreaName\":\"Chernarus\"}]}");
         var houses = string.Join("", w.Buildings.Select(b => Path.GetFileNameWithoutExtension(b.Model.Path.Replace('\\', '/'))).Distinct().Take(3).Select(f => $"<group name=\"Land_{f}\" lootmax=\"5\"><usage name=\"Town\"/></group>"));
@@ -191,8 +222,18 @@ public class RealMapTests
         var ev = XDocument.Load(Path.Combine(outDir, "cfgeventspawns.xml")).Root!.Elements("event").ToDictionary(e => (string)e.Attribute("name")!);
         Assert.NotEmpty(ev["VehicleCivilianSedan"].Elements("pos"));
         Assert.All(ev["VehicleCivilianSedan"].Elements("pos"), p => Assert.InRange(double.Parse((string)p.Attribute("x")!, Inv), 0, Size));
-        Assert.Empty(ev["VehicleBoat"].Elements("pos"));
-        Assert.Empty(ev["StaticTrain"].Elements("pos"));
+        // no sea and no Chernarus trains: out of the spots file and switched off, else DayZ Server divides by zero spots
+        Assert.False(ev.ContainsKey("VehicleBoat"));
+        Assert.False(ev.ContainsKey("StaticTrain"));
+        Assert.True(ev.ContainsKey("InfectedCity")); // uses areas, not spots
+        Assert.All(ev.Where(e => e.Key != "InfectedCity"), e => Assert.NotEmpty(e.Value.Elements("pos")));
+        var active = XDocument.Load(Path.Combine(outDir, "db", "events.xml")).Root!.Elements("event")
+            .ToDictionary(e => (string)e.Attribute("name")!, e => (string?)e.Element("active"));
+        Assert.Equal("0", active["VehicleBoat"]);
+        Assert.Equal("0", active["StaticTrain"]);
+        Assert.Equal("1", active["VehicleCivilianSedan"]);
+        Assert.Equal("1", active["InfectedCity"]);
+        Assert.Contains(log, l => l.StartsWith("Switched off 2 events"));
 
         var zombies = XDocument.Load(Path.Combine(outDir, "env", "zombie_territories.xml"));
         Assert.NotEmpty(zombies.Root!.Elements("territory"));
