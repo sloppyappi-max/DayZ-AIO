@@ -32,6 +32,7 @@
   let ctx = null, root = null, R = null, W = null, gl3 = null;
   let cv = null, ov = null, o2 = null;
   let tool = 'select', running = false, raf = 0, dirty = true, saving = false;
+  let openSeq = 0; // counts closes: a map still loading when the editor was closed (or opened again) is dropped
   let cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: -0.5 };
   let view = null;                 // { vp, f, r, u, w, h, tan } of the last frame
   const keys = new Set();
@@ -632,7 +633,8 @@
     const r = S.brushR;
     if (erase) {
       const kinds = S.tset === 'rock' ? new Set(['rock', 'stone']) : NATURE;
-      near(x, z, r, (i) => { if (kinds.has(model(i).k) && !((S.lock) & (1 << model(i).cat))) { touch(c, i); W.flg[i] |= F_DELETED; sel.delete(i); refresh(i); } });
+      // never what is hidden (it can't be seen going) or locked
+      near(x, z, r, (i) => { if (kinds.has(model(i).k) && pickable(i)) { touch(c, i); W.flg[i] |= F_DELETED; sel.delete(i); refresh(i); } });
       return;
     }
     const list = treeModels();
@@ -1425,17 +1427,19 @@
     ground: snapGround, level: levelGround, frame: frameSelection, like: selectLike, dup: duplicate, del: delSel, swap: swapSel,
     turnL: () => turnSel(-S.angle), turnR: () => turnSel(S.angle),
     reset: async () => {
+      if (!W || saving) return;
       if (!(await ctx.ask(`Undo all your 3D changes to ${W.name}? The whole map goes back to how the map maker made it, also what you saved before. (Your changes are kept in a file in the map's editor folder.)`))) return;
+      if (!W || saving) return;
       saving = true; paintSide();
-      try {
-        const r = await ctx.call('realmap.reset3d', { name: W.name });
-        (r.log || []).forEach((l) => ctx.notify && ctx.notify(l));
-        if (ctx.onSaved) ctx.onSaved(r.map);
-        const name = W.name;
-        history = []; hpos = 0; savedPos = 0; saving = false;
-        await openMap(name);
-        say('The map is back as the map maker made it.');
-      } catch (e) { saving = false; paintSide(); say(e.message); }
+      let r;
+      try { r = await ctx.call('realmap.reset3d', { name: W.name }); }
+      catch (e) { saving = false; paintSide(); say(e.message); return; }
+      (r.log || []).forEach((l) => ctx.notify && ctx.notify(l));
+      if (ctx.onSaved) ctx.onSaved(r.map);
+      const name = W.name;
+      history = []; hpos = 0; savedPos = 0; saving = false;
+      try { if (await openMap(name)) say('The map is back as the map maker made it.'); }
+      catch (e) { loadFailed(e, openSeq); }
     },
   };
 
@@ -1492,10 +1496,13 @@
     } finally { saving = false; paintSide(); paintStatus(); }
   }
 
+  /** Loads a map into the open editor. False when the editor was closed (or opened again) before it had loaded. */
   async function openMap(name) {
+    const my = openSeq, gone = () => my !== openSeq || !root;
     $('.m3-load').hidden = false;
     $('.m3-load').textContent = `Opening ${name} in 3D…`;
     const info = await ctx.call('realmap.edit3d', { name });
+    if (gone()) return false;
     $('.m3-load').textContent = 'Loading the objects and the ground…';
     const res = await fetch(info.world, { cache: 'no-store' });
     if (!res.ok) throw new Error('The map\'s 3D file could not be read (' + res.status + ').');
@@ -1506,6 +1513,7 @@
       if (g.ok) ground = new Uint8Array(await g.arrayBuffer());
       if (ground && ground.length !== info.ground.n * info.ground.n * 3) ground = null;
     }
+    if (gone()) return false;
     const models = info.models.map((m) => Object.assign({}, m, {
       shape: gl3.shapeOf(m.k), cat: gl3.catOf(m.k), name: m.p.split('\\').pop().replace(/\.p3d$/i, ''),
     }));
@@ -1536,6 +1544,15 @@
     if (info.changes && info.changes !== 'none') say(`Your saved 3D changes are on the map (${info.changes}).`);
     if (!localStorage.getItem(STORE + '.seen')) { localStorage.setItem(STORE + '.seen', '1'); toggleHelp(true); }
     paintSide(); paintStatus(); dirty = true;
+    return true;
+  }
+  /** A map that couldn't be loaded: the reason, and a way out (nothing when the editor was closed meanwhile). */
+  function loadFailed(e, my) {
+    if (my !== openSeq || !root) return;
+    W = null;
+    const el = $('.m3-load');
+    el.hidden = false;
+    el.innerHTML = `${esc(e.message)} <button class="small" data-m3="close">Close</button>`;
   }
 
   /** Opens a made map in the 3D editor. c: { call, ask, toast, notify, onSaved(map) }. */
@@ -1553,16 +1570,17 @@
     running = true;
     raf = requestAnimationFrame(frame);
     setTool('select');
+    const my = openSeq;
     try { await openMap(name); }
-    catch (e) {
-      $('.m3-load').innerHTML = `${esc(e.message)} <button class="small" data-m3="close">Close</button>`;
-      W = null;
-    }
+    catch (e) { loadFailed(e, my); }
   }
   function bindClose() { root.addEventListener('click', (e) => { if (e.target.closest('[data-m3="close"]')) close(true); }); }
   async function close(force) {
     if (!root) return;
+    if (saving) { say('Wait for the map to be saved, then close the 3D editor.'); return; }
     if (!force && W && unsavedCount() && !(await ctx.ask('Close the 3D editor without saving? Your changes since the last save are lost.'))) return;
+    if (!root || saving) return;
+    openSeq++;
     running = false; cancelAnimationFrame(raf); clearTimeout(bakeTimer);
     unbind();
     const gl = R && R.gl;

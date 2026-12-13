@@ -91,7 +91,7 @@ public static partial class Workshop
         if (Directory.Exists(dest))
         {
             var info = new DirectoryInfo(dest);
-            if (info.LinkTarget == null && !info.Attributes.HasFlag(FileAttributes.ReparsePoint)) return "kept";
+            if (!SafeFiles.IsLink(info)) return "kept";
             Directory.Delete(dest); // removes the link, not the files it points to
         }
         try

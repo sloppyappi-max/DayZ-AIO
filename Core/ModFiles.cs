@@ -172,7 +172,7 @@ public static class ModFiles
     {
         if (!Directory.Exists(dest)) return true;
         var info = new DirectoryInfo(dest);
-        if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LinkTarget != null) return false;
+        if (SafeFiles.IsLink(info)) return false;
         if (File.Exists(Path.Combine(dest, InstallMarker))) return true;
         var pbo = Path.Combine(dest, "addons", mod + ".pbo");
         return File.Exists(pbo) && MadeWithUs(pbo);

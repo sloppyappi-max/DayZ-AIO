@@ -96,7 +96,9 @@ public static class NavMesh
             var opts = new EnumerationOptions
             {
                 RecurseSubdirectories = depth > 0, MaxRecursionDepth = Math.Max(0, depth), IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System, MatchCasing = MatchCasing.CaseInsensitive,
+                // not ReparsePoint: OneDrive marks every file it syncs as one (Documents and Desktop often are); the
+                // depth is small, and the old "My Music" style links in Documents are System ones
+                AttributesToSkip = FileAttributes.System, MatchCasing = MatchCasing.CaseInsensitive,
             };
             try
             {

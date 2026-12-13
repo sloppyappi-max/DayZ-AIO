@@ -55,7 +55,7 @@ public static class ModSettings
         foreach (var d in subs.OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
         {
             if (SkipFolders.Contains(d.Name) || d.Name.StartsWith("dzmm_", StringComparison.OrdinalIgnoreCase) || d.Name.StartsWith('.')) continue;
-            if ((d.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            if (SafeFiles.IsLink(d)) continue;
             foreach (var f in Files(d.FullName, depth + 1)) yield return f;
         }
     }

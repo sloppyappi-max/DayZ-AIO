@@ -54,6 +54,43 @@ public class SafetyTests
     }
 
     [Fact]
+    public void ClearsReadOnlyFoldersButNeverThroughALink()
+    {
+        // a folder without write permission only stops deleting on Linux and macOS (and not as root, which may anyway)
+        if (OperatingSystem.IsWindows()) return;
+        using var t = new TempDir();
+        var keep = t.Sub("outside");
+        Directory.CreateDirectory(keep);
+        File.WriteAllText(Path.Combine(keep, "precious.txt"), "keep me");
+        var dir = t.Sub("work", "@Mod");
+        var locked = Path.Combine(dir, "locked");
+        Directory.CreateDirectory(Path.Combine(locked, "deeper"));
+        File.WriteAllText(Path.Combine(locked, "deeper", "a.txt"), "x");
+        var link = Path.Combine(dir, "link");
+        Directory.CreateSymbolicLink(link, keep);
+        const UnixFileMode ro = UnixFileMode.UserRead | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+        new DirectoryInfo(Path.Combine(locked, "deeper")).UnixFileMode = ro;
+        new DirectoryInfo(locked).UnixFileMode = ro;
+        new DirectoryInfo(keep).UnixFileMode = ro;
+        try
+        {
+            Assert.True(SafeFiles.IsLink(new DirectoryInfo(link)));
+            Assert.False(SafeFiles.IsLink(new DirectoryInfo(locked)));
+            Assert.False(SafeFiles.IsLink(new FileInfo(Path.Combine(locked, "deeper", "a.txt"))));
+            SafeFiles.DeleteFolder(dir);
+            Assert.False(Directory.Exists(dir));
+            Assert.Empty(Directory.GetFileSystemEntries(t.Sub("work")));
+            Assert.True(File.Exists(Path.Combine(keep, "precious.txt")));
+            Assert.Equal(ro, new DirectoryInfo(keep).UnixFileMode & (UnixFileMode)0x1FF); // what the link points to is left as it was
+        }
+        finally
+        {
+            foreach (var d in new[] { keep }.Concat(Directory.Exists(t.Sub("work")) ? Directory.GetDirectories(t.Sub("work"), "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }) : Array.Empty<string>()))
+                try { new DirectoryInfo(d).UnixFileMode = ro | UnixFileMode.UserWrite; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
     public void TempItemsNeverTakeOverWhatWasThere()
     {
         using var t = new TempDir();
@@ -172,6 +209,87 @@ public class SafetyTests
         var e = Assert.Throws<InvalidOperationException>(() => dz.Sign(build, "MyMod", keys));
         Assert.Contains("MyMod.bikey", e.Message);
         Assert.Single(File.ReadAllLines(calls), l => l.StartsWith("create"));
+    }
+
+    /// <summary>A key pair as DSCreateKey writes it (the name, then the RSA key as a CryptoAPI blob), from a .NET RSA key.</summary>
+    private static (byte[] Priv, byte[] Pub) BiKeys(System.Security.Cryptography.RSA rsa, string name)
+    {
+        var p = rsa.ExportParameters(true);
+        uint bits = (uint)rsa.KeySize, exp = p.Exponent!.Aggregate(0u, (a, b) => a << 8 | b);
+        static byte[] Le(byte[]? be) => be!.Reverse().ToArray();
+        static byte[] U32(uint v) { var b = new byte[4]; System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(b, v); return b; }
+        byte[] Head(byte type, string magic) => new byte[] { type, 2, 0, 0, 0, 0x24, 0, 0 }.Concat(Encoding.ASCII.GetBytes(magic)).Concat(U32(bits)).Concat(U32(exp)).ToArray();
+        byte[] Wrap(byte[] blob) => Encoding.ASCII.GetBytes(name).Append((byte)0).Concat(U32((uint)blob.Length)).Concat(blob).ToArray();
+        var priv = Head(7, "RSA2").Concat(Le(p.Modulus)).Concat(Le(p.P)).Concat(Le(p.Q)).Concat(Le(p.DP)).Concat(Le(p.DQ)).Concat(Le(p.InverseQ)).Concat(Le(p.D)).ToArray();
+        var pub = Head(6, "RSA1").Concat(Le(p.Modulus)).ToArray();
+        return (Wrap(priv), Wrap(pub));
+    }
+
+    [Fact]
+    public void MakesTheBikeyFromThePrivateKeyAndChecksThatTheyBelongTogether()
+    {
+        using var t = new TempDir();
+        using var rsa = System.Security.Cryptography.RSA.Create(1024);
+        using var other = System.Security.Cryptography.RSA.Create(1024);
+        var (priv, pub) = BiKeys(rsa, "MyMod");
+        Assert.Equal(20 + 1024 / 16 * 9, priv.Length - "MyMod".Length - 5);
+        Assert.Equal(pub, SigningKeys.PublicOf(priv));
+        Assert.Null(SigningKeys.PublicOf("private 123"u8.ToArray()));
+        Assert.Null(SigningKeys.PublicOf(pub)); // a public key isn't a private one
+
+        // the public key made from the file is the key itself: it checks what the private key signed
+        int at = "MyMod".Length + 1 + 4 + 20;
+        using (var check = System.Security.Cryptography.RSA.Create())
+        {
+            check.ImportParameters(new System.Security.Cryptography.RSAParameters { Modulus = pub[at..].Reverse().ToArray(), Exponent = new byte[] { 1, 0, 1 } });
+            var sig = rsa.SignData("pbo"u8.ToArray(), System.Security.Cryptography.HashAlgorithmName.SHA1, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+            Assert.True(check.VerifyData("pbo"u8.ToArray(), sig, System.Security.Cryptography.HashAlgorithmName.SHA1, System.Security.Cryptography.RSASignaturePadding.Pkcs1));
+        }
+
+        var keys = t.Sub("keys");
+        Directory.CreateDirectory(keys);
+        string Priv = Path.Combine(keys, "MyMod.biprivatekey"), Pub = Path.Combine(keys, "MyMod.bikey");
+        File.WriteAllBytes(Priv, priv);
+        File.WriteAllBytes(Pub, pub);
+        Assert.True(SigningKeys.Belongs(Priv, Pub));
+        File.WriteAllBytes(Pub, BiKeys(other, "MyMod").Pub);
+        Assert.False(SigningKeys.Belongs(Priv, Pub));
+        File.WriteAllBytes(Pub, BiKeys(rsa, "Another").Pub);
+        Assert.False(SigningKeys.Belongs(Priv, Pub)); // the key's name is in the signature: it has to match too
+        File.WriteAllText(Pub, "public 123");
+        Assert.Null(SigningKeys.Belongs(Priv, Pub));
+
+        if (!Scripts) return;
+        var tools = t.Sub("DayZ Tools");
+        Stub(Path.Combine(tools, "Bin", "DsUtils", "DSCreateKey.exe"), "exit 1");
+        Stub(Path.Combine(tools, "Bin", "DsUtils", "DSSignFile.exe"), "k=$(basename \"$1\" .biprivatekey); echo signed > \"$2.$k.bisign\"");
+        var build = t.Sub("out", "MyMod");
+        Directory.CreateDirectory(Path.Combine(build, "@MyMod", "addons"));
+        File.WriteAllText(Path.Combine(build, "@MyMod", "addons", "MyMod.pbo"), "pbo");
+        var dz = new DayZTools(tools);
+        var shipped = Path.Combine(build, "@MyMod", "keys", "MyMod.bikey");
+
+        // lost: made again from the private key (not from an old build, which may be another key's)
+        File.Delete(Pub);
+        var log = dz.Sign(build, "MyMod", keys);
+        Assert.Contains(log, l => l.StartsWith("Made MyMod.bikey"));
+        Assert.Equal(pub, File.ReadAllBytes(Pub));
+        Assert.Equal(pub, File.ReadAllBytes(shipped));
+
+        // another key's .bikey: set aside, and the right one made
+        var wrong = BiKeys(other, "MyMod").Pub;
+        File.WriteAllBytes(Pub, wrong);
+        log = dz.Sign(build, "MyMod", keys);
+        Assert.Contains(log, l => l.Contains("wasn't the one of MyMod.biprivatekey"));
+        Assert.Equal(pub, File.ReadAllBytes(Pub));
+        Assert.Equal(pub, File.ReadAllBytes(shipped));
+        Assert.Equal(wrong, File.ReadAllBytes(Pub + ".other-1"));
+
+        // the right one: left as it is
+        log = dz.Sign(build, "MyMod", keys);
+        Assert.DoesNotContain(log, l => l.Contains("wasn't the one of"));
+        Assert.DoesNotContain(log, l => l.StartsWith("Made"));
+        Assert.Equal(pub, File.ReadAllBytes(Pub));
     }
 
     // ---------------------------------------------------------------- packing a map with Addon Builder

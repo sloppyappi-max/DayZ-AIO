@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 
 namespace DayZAIO.Core;
@@ -92,8 +93,57 @@ public static class SigningKeys
         return new MergeResult(copied, warnings);
     }
 
+    // ---------------------------------------------------------------- the key files
+    // Both are the key's name, a 0 byte, the length of the rest (4 bytes), then the key as Windows' CryptoAPI keeps it:
+    // a type byte (7: private key, 6: public key), version 2, two empty bytes, the algorithm (RSA signing, 0x2400),
+    // "RSA2" or "RSA1", the size in bits and the public exponent (4 bytes each), and the numbers, the modulus first.
+    // A .bikey is the start of its .biprivatekey, with the type and the "RSA1" changed.
+
+    private sealed record KeyFile(byte[] Name, uint Bits, uint Exponent, byte[] Modulus);
+
+    private static KeyFile? ReadKey(byte[] f, bool isPrivate)
+    {
+        int z = Array.IndexOf(f, (byte)0);
+        if (z <= 0 || z > 1024 || f.Length < z + 1 + 4 + 20) return null;
+        uint len = BinaryPrimitives.ReadUInt32LittleEndian(f.AsSpan(z + 1));
+        var b = f.AsSpan(z + 5);
+        if (b[0] != (isPrivate ? 7 : 6) || b[1] != 2 || !b.Slice(8, 4).SequenceEqual(isPrivate ? "RSA2"u8 : "RSA1"u8)) return null;
+        uint bits = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(12)), exp = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(16));
+        if (bits < 512 || bits > 16384 || bits % 16 != 0) return null;
+        if (len != (isPrivate ? bits / 16 * 9 + 20 : bits / 8 + 20) || b.Length < len) return null;
+        return new KeyFile(f[..z], bits, exp, b.Slice(20, (int)(bits / 8)).ToArray());
+    }
+
+    /// <summary>The .bikey that belongs to a .biprivatekey, made from it; null if the file isn't a key the app can read.</summary>
+    public static byte[]? PublicOf(byte[] priv)
+    {
+        var k = ReadKey(priv, true);
+        if (k == null) return null;
+        int o = k.Name.Length + 1, n = (int)(k.Bits / 8);
+        var pub = new byte[o + 4 + 20 + n];
+        priv.AsSpan(0, o).CopyTo(pub);
+        BinaryPrimitives.WriteUInt32LittleEndian(pub.AsSpan(o), (uint)(20 + n));
+        priv.AsSpan(o + 4, 20 + n).CopyTo(pub.AsSpan(o + 4));
+        pub[o + 4] = 6;
+        "RSA1"u8.CopyTo(pub.AsSpan(o + 12));
+        return pub;
+    }
+
+    /// <summary>Whether a .bikey belongs to a .biprivatekey (same name and key); null when either can't be read.</summary>
+    public static bool? Belongs(string privFile, string pubFile)
+    {
+        try
+        {
+            var a = ReadKey(File.ReadAllBytes(privFile), true);
+            var b = ReadKey(File.ReadAllBytes(pubFile), false);
+            if (a == null || b == null) return null;
+            return a.Name.AsSpan().SequenceEqual(b.Name) && a.Bits == b.Bits && a.Exponent == b.Exponent && a.Modulus.AsSpan().SequenceEqual(b.Modulus);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>A free name next to a key file: name.ext.other-1, -2, …</summary>
-    private static string Aside(string file)
+    public static string Aside(string file)
     {
         for (int k = 1; ; k++)
         {

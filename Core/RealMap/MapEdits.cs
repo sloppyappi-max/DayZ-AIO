@@ -239,7 +239,7 @@ public static class MapEditor
     /// <summary>Moves the 3D changes out of the way (renamed, never deleted) and says where they are.</summary>
     public static string SetAside(string mapDir, string why)
     {
-        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
         string? kept = null;
         foreach (var name in new[] { EditsFile, TerrainFile })
         {

@@ -168,9 +168,12 @@ internal sealed partial class Bridge
         var name = info.Options!.Name;
         var wrpPath = Path.Combine(dir, "source", name, "world", name.ToLowerInvariant() + ".wrp");
         if (!File.Exists(wrpPath)) throw new FileNotFoundException("The map's world file is missing. Make the map again, then open it in 3D.", wrpPath);
+        // the world file has the saved 3D changes in it (saving them, and making the map, put them there): read back
+        // as the map as made, they mustn't be put on it a second time. That's when the map maker's copy is missing, and
+        // when it's from a later make than map.json says (making the map again was stopped, or its last step failed)
         bool edits = File.Exists(MapEditor.FileOf(dir, MapEditor.EditsFile)) || File.Exists(MapEditor.FileOf(dir, MapEditor.TerrainFile));
-        if (edits && gen == null && info.Generated != null)
-            notes.Add($"The map maker's copy of this map was missing, so your saved 3D changes are now part of the map as made (the list of them was set aside: {MapEditor.SetAside(dir, "built-in")}).");
+        if (edits && info.Generated != null)
+            notes.Add($"The map maker's copy of this map was {(gen == null ? "missing" : "from another make of it")}, so your saved 3D changes are now part of the map as made (the list of them was set aside: {MapEditor.SetAside(dir, "built-in")}).");
         var stamp = Guid.NewGuid().ToString("N");
         gen = MapWorld.From(WrpFile.Load(wrpPath), stamp);
         gen.Save(file);

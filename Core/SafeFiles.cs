@@ -21,7 +21,7 @@ public static class SafeFiles
         CleanLeftovers(full);
         if (!Directory.Exists(full)) return;
         var info = new DirectoryInfo(full);
-        if (info.LinkTarget != null || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) { info.Delete(); return; } // the link, not its target
+        if (IsLink(info)) { info.Delete(); return; } // the link, not its target
         if (Path.GetPathRoot(full) == full + Path.DirectorySeparatorChar || Path.GetPathRoot(full) == full)
             throw new IOException($"{full} is a whole drive: it is never deleted.");
         var aside = full + AsideMark + Guid.NewGuid().ToString("N")[..8];
@@ -49,13 +49,24 @@ public static class SafeFiles
             var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
             if (!Directory.Exists(full)) return true;
             var info = new DirectoryInfo(full);
-            if (info.LinkTarget != null || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) { info.Delete(); return true; }
+            if (IsLink(info)) { info.Delete(); return true; }
             return TryDelete(full, attempts);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// Whether a file or folder is a link (a symbolic link or a junction) rather than a real one. Only those: OneDrive
+    /// marks every file and folder it syncs (a Documents folder backed up to OneDrive, as Windows 11 sets up) as a
+    /// reparse point as well, and those are real. When it can't be told, it counts as a link, so it's never followed.
+    /// </summary>
+    public static bool IsLink(FileSystemInfo info)
+    {
+        try { return info.Attributes.HasFlag(FileAttributes.ReparsePoint) && info.LinkTarget != null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
     }
 
     /// <summary>Removes folders that <see cref="DeleteFolder"/> moved aside and couldn't delete at the time (only this folder's).</summary>
@@ -90,17 +101,27 @@ public static class SafeFiles
         return !Directory.Exists(dir);
     }
 
+    // read-only files and folders made deletable, all the way down, but never through a link (what it points to isn't ours)
     private static void ClearReadOnly(string dir)
     {
-        var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-        try
+        var opts = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 };
+        var todo = new Stack<DirectoryInfo>();
+        todo.Push(new DirectoryInfo(dir));
+        while (todo.Count > 0)
         {
-            foreach (var e in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", opts))
-                if (e.Attributes.HasFlag(FileAttributes.ReadOnly)) e.Attributes &= ~FileAttributes.ReadOnly;
-            var top = new DirectoryInfo(dir);
-            if (top.Attributes.HasFlag(FileAttributes.ReadOnly)) top.Attributes &= ~FileAttributes.ReadOnly;
+            var d = todo.Pop();
+            try
+            {
+                if (d.Attributes.HasFlag(FileAttributes.ReadOnly)) d.Attributes &= ~FileAttributes.ReadOnly;
+                foreach (var e in d.EnumerateFileSystemInfos("*", opts).ToList())
+                {
+                    if (IsLink(e)) continue;
+                    if (e is DirectoryInfo sub) todo.Push(sub);
+                    else if (e.Attributes.HasFlag(FileAttributes.ReadOnly)) e.Attributes &= ~FileAttributes.ReadOnly;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }
 

@@ -56,9 +56,23 @@ public sealed class DayZTools
             if (code != 0 || !File.Exists(priv)) throw new InvalidOperationException("Making the key failed: " + output);
             log.Add($"Made a new signing key in {keysDir}");
         }
+        // servers only accept the mod with the .bikey of the key it's signed with: one that isn't (copied over, or from
+        // another key) is set aside, and a missing one is made again from the private key
+        var made = SigningKeys.PublicOf(File.ReadAllBytes(priv));
+        if (made != null && File.Exists(pub) && SigningKeys.Belongs(priv, pub) == false)
+        {
+            var aside = SigningKeys.Aside(pub);
+            File.Move(pub, aside);
+            log.Add($"{mod}.bikey in {keysDir} wasn't the one of {mod}.biprivatekey, so servers would have refused {mod}; it was set aside as {Path.GetFileName(aside)}. Install {mod} on your servers again (they need the right {mod}.bikey).");
+        }
+        if (!File.Exists(pub) && made != null)
+        {
+            File.WriteAllBytes(pub, made);
+            log.Add($"Made {mod}.bikey in {keysDir} again from {mod}.biprivatekey.");
+        }
         if (!File.Exists(pub))
         {
-            // the public key belongs to the private one: the last signed build has a copy of it
+            // a private key the app can't read: the last signed build has a copy of its public key
             var built = Path.Combine(buildDir, "@" + mod, "keys", mod + ".bikey");
             if (!File.Exists(built))
                 throw new InvalidOperationException($"{pub} is missing, and servers need it to accept {mod}. Put {mod}.bikey back in {keysDir} " +
