@@ -207,6 +207,11 @@ td.rb { white-space: nowrap; }
 .tm-prev .tm-screen { position: relative; width: 100%; aspect-ratio: 16 / 9; container-type: inline-size; overflow: hidden; margin: 6px 0 12px;
   border-radius: 6px; background: linear-gradient(180deg, #3d4a52 0%, #5d6b55 55%, #3f4a33 100%); font-family: 'Segoe UI', system-ui, sans-serif; color: #e8ecef; }
 .tm-screen .lw { position: absolute; box-sizing: border-box; }
+.tm-screen .lw.map { background: radial-gradient(circle at 30% 60%, #6f8a55 0 18%, transparent 19%), radial-gradient(circle at 70% 35%, #7d935e 0 14%, transparent 15%), linear-gradient(160deg, #8fa070, #a6ae7f 55%, #6d8fa8 56%, #6d8fa8); overflow: hidden; }
+.tm-screen .lw.map .mk { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; border: 2px solid #111; }
+.tm-screen .lw.map .mk.you { background: #e33; }
+.tm-screen .lw.map .mk.mark { background: #fc3; }
+.tm-screen .lw.map .mkl { position: absolute; transform: translate(8px, -50%); font: 600 11px/1 sans-serif; color: #111; white-space: nowrap; }
 .tm-screen .text, .tm-screen .multilinetext, .tm-screen .editbox { display: flex; align-items: center; overflow: hidden; line-height: 1.25; }
 .tm-screen .multilinetext { align-items: flex-start; white-space: pre-wrap; padding-top: .2em; }
 .tm-screen .text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

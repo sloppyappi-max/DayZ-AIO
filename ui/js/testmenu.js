@@ -47,13 +47,13 @@
   const edit = (name, pos) => (d) => node('EditBoxWidgetClass', name, [...pos, ['text', '""'], ['"exact text"', 1], ['"no focus"', 0], ['font', '"gui/fonts/Metron"'], ['style', 'Editor']], null, d);
 
   // tab numbers stay the same; ORDER is how they're shown, left to right
-  const TABS = ['Spawn', 'Player & world', 'Your mod', 'Reset', 'Stats', 'Damage log', 'Build', 'Edit item'];
-  const ORDER = [0, 6, 7, 1, 2, 3, 4, 5];
+  const TABS = ['Spawn', 'Player & world', 'Your mod', 'Reset', 'Stats', 'Damage log', 'Build', 'Edit item', 'Map'];
+  const ORDER = [0, 8, 6, 7, 1, 2, 3, 4, 5];
   function menuLayout(T, title) {
     const kids = [
       text('title', rel(0.012, 0.012, 0.8, 0.045), 20, title),
       button('closebtn', rel(0.93, 0.012, 0.058, 0.045), 'Close', '0.35 0.12 0.12 1'),
-      ...ORDER.map((t, slot) => button('tab' + t, rel((0.012 + slot * 0.1225).toFixed(4), 0.07, 0.117, 0.05), TABS[t])),
+      ...ORDER.map((t, slot) => button('tab' + t, rel((0.012 + slot * 0.1088).toFixed(4), 0.07, 0.1035, 0.05), TABS[t])),
       list('cats', rel(0.012, 0.135, 0.17, 0.71)),
       text('search_label', rel(0.19, 0.135, 0.075, 0.045), 16, 'Search'),
       edit('search', rel(0.27, 0.135, 0.37, 0.045)),
@@ -63,6 +63,9 @@
       button('hudbtn', rel(0.65, 0.86, 0.165, 0.055), 'Stats overlay: on'),
       button('resetbtn', rel(0.823, 0.86, 0.165, 0.055), 'Reset everything', '0.4 0.24 0.08 1'),
       text('status', rel(0.012, 0.93, 0.976, 0.05), 16, ''),
+      // the Map tab: DayZ's own map of the terrain you're on, with you on it (hidden on the other tabs)
+      (d) => node('MapWidgetClass', 'map', [['visible', 0], ['ignorepointer', 0], ['clipchildren', 1], ...rel(0.012, 0.135, 0.976, 0.66)], null, d),
+      text('mapinfo', rel(0.012, 0.8, 0.976, 0.05), 16, '', 'left', [['visible', 0]]),
     ];
     return node('FrameWidgetClass', T + '_menu', rel(0, 0, 1, 1), [panel('window', rel(0.05, 0.06, 0.9, 0.88), '0.05 0.06 0.08 0.95', kids)], 0);
   }
@@ -2141,6 +2144,15 @@ class ${T}_Menu extends UIScriptedMenu
 	protected string m_SeenStatus = "";
 	protected string m_SeenStats = "";
 	protected int m_SeenBuilt = -1;
+	// the Map tab
+	protected MapWidget m_Map;
+	protected TextWidget m_MapInfo;
+	protected Widget m_InfoBg;
+	protected vector m_Mark;
+	protected bool m_HasMark;
+	protected bool m_MapSet;
+	// the tab the menu was on when it closed: it opens there again
+	static int s_LastTab;
 
 	override Widget Init()
 	{
@@ -2151,10 +2163,13 @@ class ${T}_Menu extends UIScriptedMenu
 		m_SearchLabel = TextWidget.Cast(layoutRoot.FindAnyWidget("search_label"));
 		m_Info = TextWidget.Cast(layoutRoot.FindAnyWidget("info"));
 		m_Status = TextWidget.Cast(layoutRoot.FindAnyWidget("status"));
+		m_Map = MapWidget.Cast(layoutRoot.FindAnyWidget("map"));
+		m_MapInfo = TextWidget.Cast(layoutRoot.FindAnyWidget("mapinfo"));
+		m_InfoBg = layoutRoot.FindAnyWidget("infobg");
 		m_Rows = new array<string>;
 		${T}_Catalog.Build();
 		${T}_Data.Send("hello", "menu");
-		ShowTab(0);
+		ShowTab(s_LastTab);
 		HudLabel();
 		return layoutRoot;
 	}
@@ -2231,8 +2246,20 @@ class ${T}_Menu extends UIScriptedMenu
 	void ShowTab(int tab)
 	{
 		m_Tab = tab;
+		s_LastTab = tab;
 		m_Cat = 0;
-		for (int i = 0; i < 8; i++)
+		bool onMap = tab == 8;
+		m_Cats.Show(!onMap);
+		m_List.Show(!onMap);
+		if (m_InfoBg)
+			m_InfoBg.Show(!onMap);
+		if (m_Map)
+			m_Map.Show(onMap);
+		if (m_MapInfo)
+			m_MapInfo.Show(onMap);
+		if (onMap)
+			OpenMap();
+		for (int i = 0; i < 9; i++)
 		{
 			Widget bg = layoutRoot.FindAnyWidget("tab" + i.ToString() + "_bg");
 			if (!bg)
@@ -2274,6 +2301,8 @@ ${CATS.map((list, t) => list.map((c) => `\t\tif (tab == ${t})\n\t\t\tm_Cats.AddI
 			Buttons("Switch on / off", "All on", "All off", "");
 		else if (tab == 4)
 			Buttons("Copy", "", "", "");
+		else if (tab == 8)
+			Buttons("Centre on me", "Teleport to the marker", "Zoom in", "Zoom out");
 		else if (${T}_Data.s_Paused)
 			Buttons("Clear", "Resume", "Copy", "");
 		else
@@ -2294,6 +2323,8 @@ ${CATS.map((list, t) => list.map((c) => `\t\tif (tab == ${t})\n\t\t\tm_Cats.AddI
 			${T}_BuildTab.Fill(this, m_Cat, q);
 			return;
 		}
+		if (m_Tab == 8)
+			return;
 		if (m_Tab == 7)
 		{
 			${T}_EditTab.Fill(this, m_Cat, q);
@@ -2509,9 +2540,144 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 		${T}_Data.s_Status = text;
 	}
 
+	// ---------------------------------------------------------------- the Map tab
+	// first time: zoomed in around you; after that it stays where you left it, centred on you again
+	void OpenMap()
+	{
+		if (!m_Map)
+			return;
+		if (!m_MapSet)
+		{
+			m_MapSet = true;
+			m_Map.SetScale(0.25);
+		}
+		CentreOnMe();
+		UpdateMap();
+	}
+
+	void CentreOnMe()
+	{
+		Man me = GetGame().GetPlayer();
+		if (m_Map && me)
+			m_Map.SetMapPos(me.GetPosition());
+	}
+
+	void Zoom(float by)
+	{
+		if (!m_Map)
+			return;
+		m_Map.SetScale(Math.Clamp(m_Map.GetScale() * by, 0.005, 1.5));
+	}
+
+	void TeleportTo(vector pos)
+	{
+		int x = Math.Round(pos[0]);
+		int z = Math.Round(pos[2]);
+		${T}_Data.Send("tp", x.ToString() + "|" + z.ToString());
+	}
+
+	static string Metres(vector pos)
+	{
+		int x = Math.Round(pos[0]);
+		int z = Math.Round(pos[2]);
+		return x.ToString() + " / " + z.ToString();
+	}
+
+	// N, NE, E... from where the player faces
+	static string Facing(vector dir)
+	{
+		float deg = Math.Atan2(dir[0], dir[2]) * Math.RAD2DEG;
+		if (deg < 0)
+			deg += 360;
+		int sector = Math.Round(deg / 45);
+		array<string> names = {"N", "NE", "E", "SE", "S", "SW", "W", "NW", "N"};
+		int d = Math.Round(deg);
+		return d.ToString() + " " + names.Get(sector);
+	}
+
+	// your marker (red) and the one you clicked (yellow), with where you are and where the mouse is
+	void UpdateMap()
+	{
+		if (!m_Map)
+			return;
+		string icon = "\\dz\\gear\\navigation\\data\\map_tree_ca.paa";
+		m_Map.ClearUserMarks();
+		if (m_HasMark)
+			m_Map.AddUserMark(m_Mark, "Marker " + Metres(m_Mark), ARGB(255, 255, 205, 40), icon);
+		Man me = GetGame().GetPlayer();
+		string s = "";
+		vector pos;
+		if (me)
+		{
+			pos = me.GetPosition();
+			m_Map.AddUserMark(pos, "You", ARGB(255, 255, 45, 45), icon);
+			int h = Math.Round(pos[1]);
+			s = "You: " + Metres(pos) + "   height " + h.ToString() + " m   facing " + Facing(me.GetDirection());
+		}
+		int mx;
+		int my;
+		GetMousePos(mx, my);
+		float wx;
+		float wy;
+		float ww;
+		float wh;
+		m_Map.GetScreenPos(wx, wy);
+		m_Map.GetScreenSize(ww, wh);
+		bool inside = mx >= wx && my >= wy && mx <= wx + ww && my <= wy + wh;
+		if (inside)
+		{
+			vector cursor = m_Map.ScreenToMap(Vector(mx, my, 0));
+			s += "      Mouse: " + Metres(cursor);
+			if (me)
+			{
+				vector flat = Vector(pos[0], 0, pos[2]);
+				vector at = Vector(cursor[0], 0, cursor[2]);
+				int dist = Math.Round(vector.Distance(flat, at));
+				s += " (" + dist.ToString() + " m away)";
+			}
+		}
+		s += "      Click: marker   Double-click: teleport   Right-click: you";
+		if (m_MapInfo)
+			m_MapInfo.SetText(s);
+	}
+
+	override bool OnMouseButtonDown(Widget w, int x, int y, int button)
+	{
+		if (m_Map && w == m_Map && m_Tab == 8)
+		{
+			if (button == 0)
+			{
+				m_Mark = m_Map.ScreenToMap(Vector(x, y, 0));
+				m_HasMark = true;
+			}
+			else if (button == 1)
+				CentreOnMe();
+			UpdateMap();
+		}
+		return false;
+	}
+
 	void Run(int button)
 	{
 		string value = Selected();
+		if (m_Tab == 8)
+		{
+			if (button == 0)
+				CentreOnMe();
+			else if (button == 1)
+			{
+				if (m_HasMark)
+					TeleportTo(m_Mark);
+				else
+					Status("Click the map to put a marker there first (or double-click it to go straight there).");
+			}
+			else if (button == 2)
+				Zoom(0.5);
+			else if (button == 3)
+				Zoom(2);
+			UpdateMap();
+			return;
+		}
 		if (m_Tab == 6)
 		{
 			${T}_BuildTab.Run(this, button, value, m_Search.GetText());
@@ -2672,7 +2838,7 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 			${T}_Data.s_LogVersion++;
 			return true;
 		}
-		for (int i = 0; i < 8; i++)
+		for (int i = 0; i < 9; i++)
 		{
 			if (name == "tab" + i.ToString())
 			{
@@ -2693,6 +2859,14 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 
 	override bool OnDoubleClick(Widget w, int x, int y, int button)
 	{
+		if (m_Map && w == m_Map && m_Tab == 8)
+		{
+			m_Mark = m_Map.ScreenToMap(Vector(x, y, 0));
+			m_HasMark = true;
+			TeleportTo(m_Mark);
+			UpdateMap();
+			return true;
+		}
 		if (w == m_List && m_Tab != 4 && m_Tab != 5)
 		{
 			if (m_Tab == 6 || m_Tab == 7)
@@ -2762,6 +2936,8 @@ ${info.live.length ? `\t\t\tAddRow("Turn all of ${mod}'s features back on", "res
 			m_SeenStatus = ${T}_Data.s_Status;
 			m_Status.SetText(m_SeenStatus);
 		}
+		if (m_Tab == 8)
+			UpdateMap();
 		m_Refresh += timeslice;
 		if (m_Refresh < 0.5)
 			return;
@@ -2844,6 +3020,8 @@ Both sides need both mods, even if ${mod} is normally server-only.
 In game press ${KEY}:
   Spawn          every item, weapon, vehicle, infected, animal and building in the game (from every map),
                  your mod's items first. In your hands, in your inventory, on the ground, or where you look.
+  Map            the map you're playing on with you on it (red), live. Click puts a marker (yellow),
+                 double-click teleports you there, right-click centres on you, drag and wheel move and zoom.
   Build          bunkers, buildings, walls, wrecks, rocks and trees, placed in Build mode (below).
                  Move, copy or delete what you look at (also parts of the map), clear an area, undo.
                  Build mode & tools: Build mode on / off, grid, mouse wheel step, slope, natural variety.

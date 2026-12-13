@@ -1573,10 +1573,11 @@
     }
     if (p['exact text size']) st.push(`font-size:calc(${p['exact text size']} * 100cqw / 1920)`);
     if (p['text halign'] === 'center') st.push('justify-content:center;text-align:center');
-    if (p.visible === '0' || (sample.hide || []).includes(n.name)) st.push('display:none');
+    if ((p.visible === '0' && !(sample.show || []).includes(n.name)) || (sample.hide || []).includes(n.name)) st.push('display:none');
     const s = sample[n.name];
     let inner = '';
     if (n.type === 'TextListboxWidgetClass') inner = (s || []).map((row, k) => `<div class="${k === (sample.sel || {})[n.name] ? 'sel' : ''}">${esc(row)}</div>`).join('');
+    else if (n.type === 'MapWidgetClass') inner = (s || []).map((m) => `<i class="mk ${m.cls}" style="left:${m.x}%;top:${m.y}%"></i><b class="mkl" style="left:${m.x}%;top:${m.y}%">${esc(m.t)}</b>`).join('');
     else if (/^(Text|MultilineText|EditBox)WidgetClass$/.test(n.type)) inner = `<span>${esc(s != null ? s : p.text || '')}</span>`;
     return `<div class="lw ${n.type.replace('WidgetClass', '').toLowerCase()}" style="${st.join(';')}">${inner}${n.kids.map((c) => layoutHtml(c, sample)).join('')}</div>`;
   }
@@ -1617,13 +1618,24 @@
       status: 'Placed Land_Underground_Entrance. Saved for your mod (3 changes). Undo takes it back.',
     };
     if (buildMenu) for (let k = 0; k < tabs.length; k++) if (k !== tabs.indexOf('Build')) buildMenu.bg[`tab${k}_bg`] = '';
+    const mapTab = tabs.indexOf('Map');
+    const mapMenu = mapTab < 0 ? null : {
+      bg: Object.fromEntries(tabs.map((t, k) => [`tab${k}_bg`, k === mapTab ? 'rgb(52,92,150)' : ''])),
+      show: ['map', 'mapinfo'], hide: ['cats', 'list', 'infobg', 'search', 'search_label'],
+      map: [{ cls: 'you', x: 44, y: 52, t: 'You' }, { cls: 'mark', x: 63, y: 31, t: 'Marker 7480 / 12890' }],
+      mapinfo: 'You 4521 / 10213  height 341 m  facing 58 NE     Mouse 6890 / 11920  2.3 km from you     Click: marker   Double-click: teleport   Right-click: you',
+      btn0_t: 'Centre on me', btn1_t: 'Teleport to the marker', btn2_t: 'Zoom in', btn3_t: 'Zoom out',
+      status: 'Teleported to 7480 / 12890.',
+    };
     return `<p class="hint">Drawn from the menu's layout files with sample numbers. DayZ draws it with its own fonts, so it looks a little different in game.</p>
       <div class="tm-screen">${layoutHtml(parseLayout(lay('menu')), menu)}</div>
       <p class="hint">The stats overlay while the menu is closed:</p>
       <div class="tm-screen game">${layoutHtml(parseLayout(lay('hud')), hud)}</div>
       ${buildMenu ? `<p class="hint">The Build tab, and Build mode (${esc(buildKey)}): you fly, the mouse builds, and a see-through copy follows your aim until you click.</p>
       <div class="tm-screen">${layoutHtml(parseLayout(lay('menu')), buildMenu)}</div>
-      <div class="tm-screen game">${layoutHtml(parseLayout(lay('hud')), building)}</div>` : ''}`;
+      <div class="tm-screen game">${layoutHtml(parseLayout(lay('hud')), building)}</div>` : ''}
+      ${mapMenu ? `<p class="hint">The Map tab: the map you are playing, with you in red. Click puts a marker, double-click teleports there, drag and the wheel move and zoom.</p>
+      <div class="tm-screen">${layoutHtml(parseLayout(lay('menu')), mapMenu)}</div>` : ''}`;
   }
 
   R.test = () => {
