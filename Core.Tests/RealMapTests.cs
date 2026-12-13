@@ -513,4 +513,278 @@ public class RealMapTests
     [InlineData("", false)]
     [InlineData("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg", false)] // 33 letters
     public void ChecksMapNames(string name, bool ok) => Assert.Equal(ok, TerrainWriter.ValidName(name));
+
+    // ---------------------------------------------------------------- the 3D editor
+    private static float[] Mat(MapWorld gen, int i) => gen.Matrix.Skip(i * 12).Take(12).ToArray();
+
+    private static void Near(float[] want, float[] got, double tol = 1e-3)
+    {
+        Assert.Equal(want.Length, got.Length);
+        for (int k = 0; k < want.Length; k++) Assert.True(Math.Abs(want[k] - got[k]) <= tol, $"[{k}] want {want[k]}, got {got[k]}");
+    }
+
+    /// <summary>The page's save: one building deleted, one tree moved, a rock placed and the ground raised 3 m in one block.</summary>
+    private static (PageEdits P, int House, int Tree, float[] Moved, int Bx, int By) SomeChanges(MapWorld gen)
+    {
+        int house = Enumerable.Range(0, gen.Count).First(i => DayZModels.IsBuilding(gen.ModelOf(i)));
+        int tree = Enumerable.Range(0, gen.Count).First(i => DayZModels.KindOf(gen.ModelOf(i)) is "conifer" or "leaftree");
+        var moved = Mat(gen, tree);
+        moved[9] += 7; moved[11] -= 3; moved[10] = (float)gen.H(moved[9], moved[11]) + 2.5f;
+        var rock = WrpObject.Upright(DayZModels.Rocks[0], 1500, gen.H(1500, 1500) + 1, 1500, 30).Matrix;
+        const int B = 32; int bx = 10, by = 12;
+        var block = new float[B * B];
+        for (int r = 0; r < B; r++) for (int c = 0; c < B; c++) block[r * B + c] = gen.Heights[(by * B + r) * gen.Grid + bx * B + c] + 3;
+        var p = new PageEdits
+        {
+            Removed = new[] { house },
+            ChangedIndex = new[] { tree }, ChangedModel = new[] { gen.ModelOf(tree) }, ChangedMatrix = moved,
+            AddedId = new[] { 0 }, AddedModel = new[] { DayZModels.Rocks[0] }, AddedMatrix = rock,
+            Block = B, TerrainBlocks = new[] { bx, by }, TerrainData = block,
+        };
+        return (p, house, tree, moved, bx, by);
+    }
+
+    [Fact]
+    public void TheEditorsChangesStayWhenTheMapIsMadeAgain()
+    {
+        using var t = new TempDir();
+        var w = MakeWorld();
+        Assert.Empty(MapEditor.AfterMake(w, t.Path, "first"));
+        var gen = MapWorld.Load(MapEditor.FileOf(t.Path, MapEditor.GeneratedFile));
+        Assert.Equal("first", gen.Stamp);
+        Assert.Equal(w.Objects.Count, gen.Count);
+        Assert.Equal(w.Heights, gen.Heights);
+        Assert.Equal(w.L.Cell, gen.Cell);
+
+        var (p, house, tree, moved, bx, by) = SomeChanges(gen);
+        var (e, terrain, ids) = MapEditor.FromPage(gen, null, w.Options, p);
+        Assert.Equal(new[] { 1 }, ids);
+        Assert.Single(e.Removed); Assert.Single(e.Moved); Assert.Single(e.Added);
+        Assert.Equal(2, e.NextId);
+        Assert.NotNull(terrain);
+        Assert.Equal(32 * 32, terrain!.Count(v => !float.IsNaN(v)));
+        MapEditor.SaveEdits(t.Path, e);
+        MapEditor.SaveTerrain(t.Path, terrain);
+
+        var a = MapEditor.Apply(gen, MapEditor.LoadEdits(t.Path)!, MapEditor.LoadTerrain(t.Path, gen.Grid));
+        Assert.Equal(gen.Count, a.Objects.Count); // one deleted, one placed
+        Assert.Equal(new[] { house }, a.RemovedIndex);
+        Assert.Equal(Enumerable.Range(0, a.Objects.Count), a.Objects.Select(o => o.Id));
+        Near(moved, a.Objects[a.Origin.IndexOf(tree)].Matrix);
+        Assert.True(a.Changed[a.Origin.IndexOf(tree)]);
+        Assert.Equal(-1, a.Origin[^1]);
+        Assert.Equal(DayZModels.Rocks[0], a.Objects[^1].Model);
+        // the map maker's objects in the raised block went up with the ground; the others stayed
+        double x0 = bx * 32 * gen.Cell, z0 = by * 32 * gen.Cell, span = 31 * gen.Cell;
+        var inBlock = Enumerable.Range(0, a.Objects.Count).Where(k => a.Origin[k] >= 0 && !a.Changed[k])
+            .Where(k => a.Objects[k].X > x0 + gen.Cell && a.Objects[k].X < x0 + span - gen.Cell && a.Objects[k].Z > z0 + gen.Cell && a.Objects[k].Z < z0 + span - gen.Cell).ToList();
+        Assert.True(inBlock.Count > 10, $"objects in the raised block: {inBlock.Count}");
+        foreach (var k in inBlock) Assert.Equal(gen.Matrix[a.Origin[k] * 12 + 10] + 3, a.Objects[k].Y, 2);
+        var outside = Enumerable.Range(0, a.Objects.Count).First(k => a.Origin[k] >= 0 && !a.Changed[k] && a.Objects[k].X > x0 + 400);
+        Assert.Equal(gen.Matrix[a.Origin[outside] * 12 + 10], a.Objects[outside].Y);
+
+        // the map made again (same place and settings): the same changes on it
+        var w2 = MakeWorld();
+        var notes = MapEditor.AfterMake(w2, t.Path, "second");
+        Assert.Contains(notes, n => n.StartsWith("Your 3D changes are on the new map: 1 deleted, 1 moved, 1 placed, ground changed"));
+        Assert.Equal(w.Objects.Count, w2.Objects.Count);
+        Assert.DoesNotContain(w2.Objects, o => o.Model == gen.ModelOf(house) && Math.Abs(o.X - gen.X(house)) < 0.01 && Math.Abs(o.Z - gen.Z(house)) < 0.01);
+        Assert.Contains(w2.Objects, o => o.Model == gen.ModelOf(tree) && Math.Abs(o.X - moved[9]) < 0.01 && Math.Abs(o.Z - moved[11]) < 0.01);
+        Assert.Contains(w2.Objects, o => o.Model == DayZModels.Rocks[0] && Math.Abs(o.X - 1500) < 0.01);
+        Assert.Equal(w.Buildings.Count - 1, w2.Buildings.Count);
+        int cell = (by * 32 + 5) * gen.Grid + bx * 32 + 5;
+        Assert.Equal(gen.Heights[cell] + 3, w2.Heights[cell], 3);
+        // generated.dat is the new map as made, and the changes were written again for it
+        var gen2 = MapWorld.Load(MapEditor.FileOf(t.Path, MapEditor.GeneratedFile));
+        Assert.Equal("second", gen2.Stamp);
+        Assert.Equal(gen.Heights, gen2.Heights);
+        var e2 = MapEditor.LoadEdits(t.Path)!;
+        Assert.Single(e2.Removed); Assert.Single(e2.Moved); Assert.Single(e2.Added);
+        Assert.Equal(1, e2.Added[0].Id);
+        // buildings found again from the objects have the made place, heading and height
+        var b0 = MapEditor.BuildingsOf(w.Objects).First();
+        var wb = w.Buildings.First(b => Math.Abs(b.Pos.X - b0.Pos.X) < 0.01 && Math.Abs(b.Pos.Z - b0.Pos.Z) < 0.01);
+        Assert.Equal(wb.Model.Path, b0.Model.Path);
+        Assert.Equal(GeoMath.NormHeading(wb.Heading), b0.Heading, 2);
+        Assert.Equal(wb.Y, b0.Y, 2);
+    }
+
+    [Fact]
+    public void ChangesForAnotherPlaceOrHillHeightAreLeftOut()
+    {
+        using var t = new TempDir();
+        var w = MakeWorld();
+        MapEditor.AfterMake(w, t.Path, "a");
+        var gen = MapWorld.Load(MapEditor.FileOf(t.Path, MapEditor.GeneratedFile));
+        var (p, _, _, _, _, _) = SomeChanges(gen);
+        var (e, terrain, _) = MapEditor.FromPage(gen, null, w.Options, p);
+
+        // other hill heights: the ground changes don't fit any more, the objects do
+        e.HeightScale = 1.5;
+        MapEditor.SaveEdits(t.Path, e);
+        MapEditor.SaveTerrain(t.Path, terrain);
+        var w2 = MakeWorld();
+        var notes = MapEditor.AfterMake(w2, t.Path, "b");
+        Assert.Contains(notes, n => n.Contains("another hill height"));
+        Assert.Equal(gen.Heights, w2.Heights);
+        Assert.False(File.Exists(MapEditor.FileOf(t.Path, MapEditor.TerrainFile)));
+        Assert.Contains(w2.Objects, o => o.Model == DayZModels.Rocks[0]);
+
+        // another place: nothing of it is used, and the changes are kept aside
+        var e2 = MapEditor.LoadEdits(t.Path)!;
+        e2.Lat += 0.5;
+        MapEditor.SaveEdits(t.Path, e2);
+        var w3 = MakeWorld();
+        notes = MapEditor.AfterMake(w3, t.Path, "c");
+        Assert.Contains(notes, n => n.Contains("another place"));
+        Assert.DoesNotContain(w3.Objects, o => o.Model == DayZModels.Rocks[0] && Math.Abs(o.X - 1500) < 0.01);
+        Assert.False(File.Exists(MapEditor.FileOf(t.Path, MapEditor.EditsFile)));
+        Assert.Single(Directory.GetFiles(MapEditor.EditorDir(t.Path), "edits-other-place-*.json"));
+    }
+
+    [Fact]
+    public void ChecksWhatTheEditorPageSends()
+    {
+        using var t = new TempDir();
+        var w = MakeWorld();
+        MapEditor.AfterMake(w, t.Path, "a");
+        var gen = MapWorld.Load(MapEditor.FileOf(t.Path, MapEditor.GeneratedFile));
+        int tree = Enumerable.Range(0, gen.Count).First(i => DayZModels.KindOf(gen.ModelOf(i)) == "conifer");
+        var place = WrpObject.Upright(DayZModels.Rocks[1], 900, 500, 900, 0).Matrix;
+        PageEdits Add(string model, float[] m, int id = 0) => new() { AddedId = new[] { id }, AddedModel = new[] { model }, AddedMatrix = m };
+
+        Assert.Throws<ArgumentException>(() => MapEditor.FromPage(gen, null, w.Options, Add(@"dz\nothing\madeup.p3d", place)));
+        Assert.Throws<ArgumentException>(() => MapEditor.FromPage(gen, null, w.Options, Add(@"..\..\evil.p3d", place)));
+        var outside = (float[])place.Clone(); outside[9] = Size + 500;
+        Assert.Throws<ArgumentException>(() => MapEditor.FromPage(gen, null, w.Options, Add(DayZModels.Rocks[1], outside)));
+        var broken = (float[])place.Clone(); broken[4] = float.NaN;
+        Assert.Throws<ArgumentException>(() => MapEditor.FromPage(gen, null, w.Options, Add(DayZModels.Rocks[1], broken)));
+        Assert.Throws<ArgumentException>(() => MapEditor.FromPage(gen, null, w.Options, new PageEdits { Removed = new[] { gen.Count } }));
+        Assert.Throws<ArgumentException>(() => MapEditor.FromPage(gen, null, w.Options, new PageEdits { Block = 32, TerrainBlocks = new[] { 0, 0 }, TerrainData = new float[10] }));
+
+        // a tree "moved" back to where it was isn't a change; one turned into a bush is deleted and placed again
+        var same = new PageEdits { ChangedIndex = new[] { tree }, ChangedModel = new[] { gen.ModelOf(tree) }, ChangedMatrix = Mat(gen, tree) };
+        var (e1, terr, _) = MapEditor.FromPage(gen, null, w.Options, same);
+        Assert.True(e1.Empty);
+        Assert.Null(terr);
+        var swap = new PageEdits { ChangedIndex = new[] { tree }, ChangedModel = new[] { DayZModels.Bushes[0] }, ChangedMatrix = Mat(gen, tree) };
+        var (e2, _, _) = MapEditor.FromPage(gen, null, w.Options, swap);
+        Assert.Single(e2.Removed);
+        Assert.Equal(DayZModels.Bushes[0], Assert.Single(e2.Added).M);
+
+        // placed objects keep their ids, new ones (and a repeated id) get the next ones
+        var old = new MapEdits { NextId = 8 };
+        var many = new PageEdits
+        {
+            AddedId = new[] { 5, 0, 5, 12 }, AddedModel = Enumerable.Repeat(DayZModels.Rocks[1], 4).ToArray(),
+            AddedMatrix = Enumerable.Range(0, 4).SelectMany(k => WrpObject.Upright(DayZModels.Rocks[1], 900 + k * 10, 500, 900, 0).Matrix).ToArray(),
+        };
+        var (e3, _, ids) = MapEditor.FromPage(gen, old, w.Options, many);
+        Assert.Equal(new[] { 5, 13, 14, 12 }, ids);
+        Assert.Equal(15, e3.NextId);
+        Assert.Equal(ids, e3.Added.Select(x => x.Id));
+        // the ground under a placed object is kept with it, so it stays on the ground if the ground changes
+        Assert.Equal(gen.H(900, 900), e3.Added[0].G, 3);
+    }
+
+    [Fact]
+    public void WritesTheEditorsWorldAndGround()
+    {
+        using var t = new TempDir();
+        var w = MakeWorld();
+        TerrainWriter.Write(w, t.Path);
+        MapEditor.AfterMake(w, t.Path, "a");
+        var gen = MapWorld.Load(MapEditor.FileOf(t.Path, MapEditor.GeneratedFile));
+        var (p, house, tree, _, _, _) = SomeChanges(gen);
+        var (e, terrain, _) = MapEditor.FromPage(gen, null, w.Options, p);
+        var a = MapEditor.Apply(gen, e, terrain);
+        var file = MapEditor.FileOf(t.Path, MapEditor.WorldFile);
+        var models = MapEditor.WriteWorld(file, gen, a);
+
+        using (var r = new BinaryReader(File.OpenRead(file)))
+        {
+            Assert.Equal("DZE1", Encoding.ASCII.GetString(r.ReadBytes(4)));
+            Assert.Equal(1, r.ReadInt32());
+            Assert.Equal(gen.Grid, r.ReadInt32());
+            Assert.Equal((float)gen.Cell, r.ReadSingle());
+            Assert.Equal(Size, r.ReadInt32());
+            Assert.Equal(1, r.ReadInt32()); // the ground was changed: both heights follow
+            int n = r.ReadInt32(), removed = r.ReadInt32();
+            Assert.Equal(a.Objects.Count, n);
+            Assert.Equal(1, removed);
+            var now = Enumerable.Range(0, gen.Grid * gen.Grid).Select(_ => r.ReadSingle()).ToArray();
+            var made = Enumerable.Range(0, gen.Grid * gen.Grid).Select(_ => r.ReadSingle()).ToArray();
+            Assert.Equal(a.Heights, now);
+            Assert.Equal(gen.Heights, made);
+            var model = Enumerable.Range(0, n).Select(_ => r.ReadInt32()).ToArray();
+            var origin = Enumerable.Range(0, n).Select(_ => r.ReadInt32()).ToArray();
+            var flags = Enumerable.Range(0, n).Select(_ => r.ReadInt32()).ToArray();
+            Assert.All(model, m => Assert.InRange(m, 0, models.Count - 1));
+            Assert.Equal(a.Origin, origin);
+            Assert.Equal(2, flags.Count(f => f == 1)); // the moved tree and the placed rock
+            Assert.Equal(DayZModels.Rocks[0], models[model[n - 1]]);
+            var m0 = Enumerable.Range(0, 12).Select(_ => r.ReadSingle()).ToArray();
+            Assert.Equal(a.Objects[0].Matrix, m0);
+            r.BaseStream.Seek(32 + 2L * gen.Grid * gen.Grid * 4 + 3L * n * 4 + 48L * n, SeekOrigin.Begin);
+            Assert.Equal(house, r.ReadInt32());
+            Assert.Equal(r.BaseStream.Length, r.BaseStream.Position);
+        }
+
+        // the ground texture is the satellite tiles put together (row 0 north); smaller ones are averages
+        var full = MapEditor.Ground(t.Path, w.L)!.Value;
+        Assert.Equal(w.L.SatPx, full.N);
+        var t00 = Png.Decode(File.ReadAllBytes(Path.Combine(t.Path, "png", "data", "layers", "s_000_000_lco.png")));
+        var t10 = Png.Decode(File.ReadAllBytes(Path.Combine(t.Path, "png", "data", "layers", "s_001_000_lco.png")));
+        byte[] Px(Image8 img, int x, int y) => img.Data.Skip((y * 512 + x) * img.Channels).Take(3).ToArray();
+        byte[] At(int x, int y) => full.Rgb.Skip((y * full.N + x) * 3).Take(3).ToArray();
+        Assert.Equal(Px(t00, 116, 116), At(100, 100));
+        Assert.Equal(Px(t10, 36, 26), At(500, 10));
+        var small = MapEditor.Ground(t.Path, w.L, 640)!.Value;
+        Assert.Equal(640, small.N);
+        Assert.Equal(MapEditor.Shrink(full.Rgb, full.N, 640), small.Rgb);
+    }
+
+    [Fact]
+    public void SavesTheChangesIntoTheMapsFiles()
+    {
+        using var t = new TempDir();
+        var w = MakeWorld();
+        TerrainWriter.Write(w, t.Path);
+        MapEditor.AfterMake(w, t.Path, "a");
+        var gen = MapWorld.Load(MapEditor.FileOf(t.Path, MapEditor.GeneratedFile));
+        var mission = MissionWriter.MissionName("TestMap");
+        var md = Path.Combine(t.Path, "mission", mission);
+        Directory.CreateDirectory(Path.Combine(md, "env"));
+        var classes = w.Buildings.Select(b => "Land_" + Path.GetFileNameWithoutExtension(b.Model.Path.Replace('\\', '/'))).Distinct();
+        File.WriteAllText(Path.Combine(md, "mapgroupproto.xml"), "<prototype>" + string.Concat(classes.Select(c => $"<group name=\"{c}\" lootmax=\"5\"><usage name=\"Town\"/></group>")) + "</prototype>");
+        File.WriteAllText(Path.Combine(md, "env", "zombie_territories.xml"),
+            "<territory-type><territory color=\"1\"><zone name=\"InfectedVillage\" smin=\"0\" smax=\"0\" dmin=\"1\" dmax=\"3\" x=\"1\" z=\"1\" r=\"50\"/></territory></territory-type>");
+        File.WriteAllText(Path.Combine(md, "env", "cattle_territories.xml"),
+            "<territory-type><territory color=\"2\"><zone name=\"Graze\" smin=\"0\" smax=\"0\" dmin=\"2\" dmax=\"4\" x=\"7\" z=\"7\" r=\"60\"/></territory></territory-type>");
+        var cattleBefore = File.ReadAllText(Path.Combine(md, "env", "cattle_territories.xml"));
+        var previewBefore = File.ReadAllBytes(Path.Combine(t.Path, "preview.png"));
+
+        var (p, house, _, _, _, _) = SomeChanges(gen);
+        var (e, terrain, _) = MapEditor.FromPage(gen, null, w.Options, p);
+        var a = MapEditor.Apply(gen, e, terrain);
+        var log = MapEditor.WriteMap(t.Path, w.Options, mission, null, a, gen, groundChanged: true);
+        Assert.Contains(log, l => l.StartsWith("Saved the world file"));
+        Assert.Contains(log, l => l.StartsWith("Loot:"));
+        Assert.Contains(log, l => l.StartsWith("Infected:"));
+
+        var wrp = WrpFile.Load(Path.Combine(t.Path, "source", "TestMap", "world", "testmap.wrp"));
+        Assert.Equal(a.Objects.Count, wrp.Objects.Count);
+        Assert.Equal(a.Heights, wrp.Heights);
+        Assert.Equal(w.L.Land * w.L.Land, wrp.Cells.Length);
+        Assert.NotEmpty(wrp.Materials);
+        Assert.DoesNotContain(wrp.Objects, o => o.Model == gen.ModelOf(house) && Math.Abs(o.X - gen.X(house)) < 0.01 && Math.Abs(o.Z - gen.Z(house)) < 0.01);
+        Assert.Empty(WrpFile.Load(Path.Combine(t.Path, "source", "TestMap", "world", "testmap.wrp"), objects: false).Objects);
+
+        var groups = XDocument.Load(Path.Combine(md, "mapgrouppos.xml")).Root!.Elements("group").ToList();
+        Assert.Equal(w.Buildings.Count - 1, groups.Count);
+        Assert.DoesNotContain(groups, g => ((string)g.Attribute("pos")!).StartsWith(gen.X(house).ToString("0.000000", Inv) + " "));
+        Assert.NotEmpty(XDocument.Load(Path.Combine(md, "env", "zombie_territories.xml")).Root!.Elements("territory"));
+        Assert.Equal(cattleBefore, File.ReadAllText(Path.Combine(md, "env", "cattle_territories.xml"))); // animals stay as they were
+        Assert.NotEqual(previewBefore, File.ReadAllBytes(Path.Combine(t.Path, "preview.png")));
+    }
 }

@@ -105,6 +105,44 @@ Farm, Industrial, Military, Hunting) from the real land use. Under the map's pre
 - **Show areas** to see the coast, towns, villages, farms, industry, military and hunting land.
 - **Save loot tiers** writes `areaflags.map` into the map's mission and your server's copy of it.
 
+### The 3D editor
+
+**Edit in 3D** (under the map's preview) opens the map in a 3D editor, the way Bohemia's **Buldozer** (Terrain
+Builder's 3D view) does, but inside the app and easier: fly over the real ground with its satellite colours, and see
+every building, tree, rock, wall, road and pole as a simple shape of its real size.
+
+- **Looking round**: hold the right mouse button to look, with **W A S D** to fly (**Q** down, **E** up, **Shift**
+  faster), or the arrow keys. The **mouse wheel** zooms to where the mouse is, the **middle button** pans,
+  **Alt + drag** turns round the selection. **F** shows the selection, **Home** the whole map, **V** walks on the
+  ground. Click the small map (bottom right) to go there.
+- **Select** (Q): click an object, Shift or Ctrl + click to add or take away, drag for a box, Ctrl+A for everything
+  in view. Drag a selected object to move it over the ground (Alt: up and down).
+- **Move** (W), **Turn** (E) and **Size** (R) handles: arrows for east, north and up, a ring to turn, a handle to make
+  plants and props bigger or smaller (buildings keep their real size, so doors, ladders and loot spots fit).
+  **Snap** moves in grid steps (0.1–10 m) and turns in angle steps (1–90°); hold Ctrl to switch it for a moment.
+  `[` and `]` turn by the step.
+- **Inspector** (right): exact east, north and height, height above the ground, heading, pitch, roll and size;
+  **On the ground**, **Level the ground under it** (a flat pad with a soft slope round it), **Select all like
+  this**, **Copy beside**, **Make it a …** (swap the model for the one picked in the list) and **Delete**.
+- **Place** (P): search the **Models** list (every DayZ building, tree, bush, rock, wall and prop the app knows; loot
+  buildings are marked) and click the ground. Each one can get a random turn, and can tilt with the slope.
+- **Trees** (B): paint mixed forest, conifers, leaf trees, bushes or rocks with a brush (size, how full, spacing).
+  They keep away from buildings, roads and each other, and don't grow on steep ground or in water. Alt or
+  **Erase** takes them away.
+- **Ground** (T): raise, lower, smooth, flatten or **put back** the map maker's ground. Objects stay on the ground.
+- **Undo and redo** everything (Ctrl+Z, Ctrl+Y); copy and paste at the mouse (Ctrl+C, Ctrl+V); Ctrl+S saves.
+- **View**: hide or lock buildings, trees, bushes, rocks, walls, roads, power lines, water or other objects; how far
+  objects are drawn; haze; a metre grid on the ground; changed objects shown in blue.
+
+**Save** writes the changes into the map's own files: the world file, the grass shading where the ground changed,
+the mission's loot spots (`mapgrouppos.xml`) and infected areas for moved, new and deleted buildings, and the
+preview. Then **Pack and install** again (and make the navigation mesh again) to have them in DayZ; the page says
+when that's needed. Your changes are also kept in the map's `editor` folder, so **making the map again keeps
+them** (objects you moved or deleted are found again by their model and place). Changes made for another place,
+size or hill height are set aside there instead of being lost, and **View → Undo all my 3D changes** puts the map
+back as the map maker made it. For the official maps (Chernarus, Livonia, Sakhal), use **Build mode** in the in-game
+Test menu instead.
+
 Then, under **Put it in DayZ**:
 
 - **Measure DayZ's buildings** (once): starts your DayZ Server for a few minutes with a small mission that measures
@@ -125,6 +163,7 @@ Then, under **Put it in DayZ**:
 
 Good to know:
 
+- The 3D editor needs WebGL 2 (any graphics card from the last ten years; update the driver if it says no).
 - This is new and **has not been tried in DayZ yet**: it is built from Bohemia's documented terrain formats and
   their terrain sample, and checked by tests here, but the first maps may need fixes. Start with a small map.
 - Maps are as good as the OpenStreetMap data of the place: towns that are well mapped come out best.

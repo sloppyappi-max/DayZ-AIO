@@ -384,17 +384,21 @@ public static class TerrainWriter
     /// Slope of the whole map for grass shading: red and green lean with the ground (east and north), blue is 0.
     /// Row 0 is the south edge, as in Bohemia's terrain sample.
     /// </summary>
-    private static void WriteGlobalNormal(World w, string path)
+    private static void WriteGlobalNormal(World w, string path) => WriteGlobalNormal(w.Heights, w.L.Grid, w.L.Cell, w.L.Size, path);
+
+    /// <summary>The grass shading texture from a height grid (row 0 south), e.g. after the ground was changed in the 3D editor.</summary>
+    public static void WriteGlobalNormal(float[] heights, int grid, double cell, int size, string path)
     {
-        int n = w.L.Size >= 10240 ? 2048 : 1024; var img = new Image8(n, n, 4);
-        double px = w.L.Size / (double)n, d = Math.Max(px, w.L.Cell);
+        double H(double x, double z) => FloatGrid.Sample(heights, grid, cell, x, z);
+        int n = size >= 10240 ? 2048 : 1024; var img = new Image8(n, n, 4);
+        double px = size / (double)n, d = Math.Max(px, cell);
         Parallel.For(0, n, y =>
         {
             double z = (y + 0.5) * px;
             for (int x = 0; x < n; x++)
             {
                 double xx = (x + 0.5) * px;
-                double gx = (w.H(xx + d, z) - w.H(xx - d, z)) / (2 * d), gz = (w.H(xx, z + d) - w.H(xx, z - d)) / (2 * d);
+                double gx = (H(xx + d, z) - H(xx - d, z)) / (2 * d), gz = (H(xx, z + d) - H(xx, z - d)) / (2 * d);
                 double len = Math.Sqrt(gx * gx + gz * gz + 1);
                 img.Set(x, y, B(127.5 - 120 * gx / len), B(127.5 - 120 * gz / len), 0, 255);
             }

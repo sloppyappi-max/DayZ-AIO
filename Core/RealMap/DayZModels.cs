@@ -419,6 +419,17 @@ public static class DayZModels
 
     private static readonly HashSet<string> BuildingKinds = new() { "house", "apartment", "office", "shop", "school", "hospital", "civic", "shed", "garage", "farm", "industrial", "church", "military", "hangar", "tower", "ruin", "lighthouse" };
 
+    /// <summary>Whether a model is a building (by where it lives in the game files): the kind with loot spots and infected around it.</summary>
+    public static bool IsBuilding(string path) => BuildingKinds.Contains(KindOf(path));
+
+    /// <summary>Every model with known sizes: the ones that come with the app and the buildings measured in game.</summary>
+    public static List<ModelInfo> All()
+    {
+        var list = Known.ToList();
+        lock (Extra) list.AddRange(Extra.Values);
+        return list;
+    }
+
     /// <summary>Every building model with known sizes.</summary>
     public static List<ModelInfo> Buildings()
     {

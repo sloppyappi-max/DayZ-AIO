@@ -127,12 +127,15 @@ public static class MissionWriter
         return d;
     }
 
-    public static (int Placed, int Missing) WriteLootBuildings(World w, string protoFile, string posFile)
+    public static (int Placed, int Missing) WriteLootBuildings(World w, string protoFile, string posFile) => WriteLootBuildings(w.Buildings, protoFile, posFile);
+
+    /// <summary>mapgrouppos.xml: where every building with loot spots stands (the loot setup's own name for it, its place and heading).</summary>
+    public static (int Placed, int Missing) WriteLootBuildings(IEnumerable<PlacedBuilding> buildings, string protoFile, string posFile)
     {
         var names = ProtoNames(protoFile);
         var sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<map>\r\n");
         int n = 0, missing = 0;
-        foreach (var b in w.Buildings)
+        foreach (var b in buildings)
         {
             if (ClassOf(b.Model.Path, names) is not string cls) { missing++; continue; }
             double h = GeoMath.NormHeading(b.Heading);
@@ -294,7 +297,7 @@ public static class MissionWriter
             bool infected = kinds.Keys.Any(k => k.StartsWith("Infected", StringComparison.OrdinalIgnoreCase));
             if (infected)
             {
-                foreach (var (zone, pos, count) in InfectedZones(w, kinds))
+                foreach (var (zone, pos, count) in InfectedZones(w.Buildings, kinds))
                 {
                     var t = new XElement("territory", new XAttribute("color", color));
                     int dmin = Math.Clamp(count / 3, 1, 12), dmax = Math.Clamp(dmin + Math.Max(1, dmin / 2), 2, 18);
@@ -349,8 +352,51 @@ public static class MissionWriter
         new("zone", new XAttribute("name", name), new XAttribute("smin", smin), new XAttribute("smax", smax), new XAttribute("dmin", dmin),
             new XAttribute("dmax", dmax), new XAttribute("x", F1(p.X)), new XAttribute("z", F1(p.Z)), new XAttribute("r", F1(r)));
 
+    /// <summary>
+    /// The infected areas again, after buildings were moved, added or removed (in the 3D editor): only the territory files
+    /// with infected in them change. The zone kinds and sizes come from the server's own mission when it is there
+    /// (<paramref name="baseEnvDir"/>), else from the file itself. Returns how many areas there are, or -1 if no file has infected.
+    /// </summary>
+    public static int UpdateInfected(IReadOnlyList<PlacedBuilding> buildings, string envDir, string? baseEnvDir = null)
+    {
+        if (!Directory.Exists(envDir)) return -1;
+        int areas = -1;
+        foreach (var file in Directory.GetFiles(envDir, "*.xml"))
+        {
+            var template = baseEnvDir == null ? null : Path.Combine(baseEnvDir, Path.GetFileName(file));
+            XDocument doc;
+            try { doc = XDocument.Load(template != null && File.Exists(template) ? template : file); } catch (System.Xml.XmlException) { continue; }
+            var root = doc.Root;
+            if (root == null || root.Name.LocalName != "territory-type") continue;
+            var territories = root.Elements("territory").ToList();
+            if (territories.Count == 0) continue;
+            var kinds = new Dictionary<string, Zone>();
+            foreach (var z in root.Descendants("zone"))
+            {
+                var nm = (string?)z.Attribute("name") ?? "";
+                if (nm.Length == 0 || kinds.ContainsKey(nm)) continue;
+                double r = double.TryParse((string?)z.Attribute("r"), NumberStyles.Float, CultureInfo.InvariantCulture, out var rv) ? rv : 80;
+                kinds[nm] = new Zone(nm, (string?)z.Attribute("smin") ?? "0", (string?)z.Attribute("smax") ?? "0", (string?)z.Attribute("dmin") ?? "0", (string?)z.Attribute("dmax") ?? "0", r);
+            }
+            if (!kinds.Keys.Any(k => k.StartsWith("Infected", StringComparison.OrdinalIgnoreCase))) continue;
+            var color = (string?)territories[0].Attribute("color") ?? "0";
+            root.RemoveNodes();
+            areas = Math.Max(areas, 0);
+            foreach (var (zone, pos, count) in InfectedZones(buildings, kinds))
+            {
+                var t = new XElement("territory", new XAttribute("color", color));
+                int dmin = Math.Clamp(count / 3, 1, 12), dmax = Math.Clamp(dmin + Math.Max(1, dmin / 2), 2, 18);
+                t.Add(ZoneEl(zone.Name, zone.Smin, zone.Smax, dmin.ToString(CultureInfo.InvariantCulture), dmax.ToString(CultureInfo.InvariantCulture), pos, zone.R));
+                root.Add(t);
+                areas++;
+            }
+            Save(doc, file);
+        }
+        return areas;
+    }
+
     /// <summary>Infected where the buildings are: one area per group of buildings, of the kind most of them are.</summary>
-    private static IEnumerable<(Zone Zone, P2 Pos, int Count)> InfectedZones(World w, Dictionary<string, Zone> kinds)
+    private static IEnumerable<(Zone Zone, P2 Pos, int Count)> InfectedZones(IEnumerable<PlacedBuilding> buildings, Dictionary<string, Zone> kinds)
     {
         Zone? Kind(params string[] names)
         {
@@ -358,7 +404,7 @@ public static class MissionWriter
             return null;
         }
         const double cell = 160;
-        foreach (var g in w.Buildings.GroupBy(b => ((int)Math.Floor(b.Pos.X / cell), (int)Math.Floor(b.Pos.Z / cell))))
+        foreach (var g in buildings.GroupBy(b => ((int)Math.Floor(b.Pos.X / cell), (int)Math.Floor(b.Pos.Z / cell))))
         {
             var list = g.ToList();
             var c = new P2(list.Average(b => b.Pos.X), list.Average(b => b.Pos.Z));

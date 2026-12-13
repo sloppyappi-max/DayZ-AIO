@@ -109,7 +109,8 @@ public sealed class WrpFile
         File.Move(tmp, path, overwrite: true);
     }
 
-    public static WrpFile Read(Stream s)
+    /// <summary>Reads a world file; with <paramref name="objects"/> false only its ground (heights, cells, materials).</summary>
+    public static WrpFile Read(Stream s, bool objects = true)
     {
         using var r = new BinaryReader(s, Encoding.ASCII, leaveOpen: true);
         if (Encoding.ASCII.GetString(r.ReadBytes(4)) != "8WVR") throw new InvalidDataException("Not an editable (8WVR) world file.");
@@ -127,7 +128,7 @@ public sealed class WrpFile
             if (len > 0) r.ReadBytes(r.ReadInt32());
             if (i > 0) f.Materials.Add(name);
         }
-        while (s.Position < s.Length)
+        while (objects && s.Position < s.Length)
         {
             var o = new WrpObject();
             for (int k = 0; k < 12; k++) o.Matrix[k] = r.ReadSingle();
@@ -136,5 +137,11 @@ public sealed class WrpFile
             f.Objects.Add(o);
         }
         return f;
+    }
+
+    public static WrpFile Load(string path, bool objects = true)
+    {
+        using var s = new BufferedStream(File.OpenRead(path), 1 << 20);
+        return Read(s, objects);
     }
 }

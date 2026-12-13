@@ -77,6 +77,12 @@ internal sealed partial class Bridge
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
                 return MapState();
             }
+            case "realmap.edit3d":
+                return await OpenEditor(MapNameArg(a));
+            case "realmap.save3d":
+                return await SaveEditor(MapNameArg(a), a);
+            case "realmap.reset3d":
+                return await ResetEditor(MapNameArg(a));
             case "realmap.loot":
                 return LootData(MapNameArg(a));
             case "realmap.lootSave":
@@ -150,6 +156,9 @@ internal sealed partial class Bridge
                 var osm = OsmData.Parse(json, proj);
                 var w = WorldGen.Build(o, hs, osm, Stage(progress, 0.25, 0.45), ct);
                 Directory.CreateDirectory(dir);
+                // keep the map as made for the 3D editor, and put the changes made in 3D back on it
+                var made = Guid.NewGuid().ToString("N");
+                w.Notes.AddRange(MapEditor.AfterMake(w, dir, made));
                 var output = TerrainWriter.Write(w, dir, Stage(progress, 0.7, 0.27), ct);
                 var log = new List<string>();
                 if (hs.MissingTiles > 0) w.Notes.Add($"{hs.MissingTiles} height tiles couldn't be downloaded, so parts of the map are flat. Make the map again to retry them.");
@@ -175,7 +184,7 @@ internal sealed partial class Bridge
                     Options = o, Made = DateTime.Now, Seconds = Math.Round(sw.Elapsed.TotalSeconds),
                     Stats = stats, Notes = w.Notes.ToList(), Log = log, Textures = output.Textures.Count, Materials = output.Materials,
                     HeightZoom = hs.Zoom, Mission = Directory.Exists(missionDir) ? MissionWriter.MissionName(o.Name) : null,
-                    Loot = lootSettings,
+                    Loot = lootSettings, Generated = made,
                 };
                 File.WriteAllText(Path.Combine(dir, MapFile), JsonSerializer.Serialize(info, MapJson));
                 progress.Report(new Progress("done", 1, "Map made"));
@@ -512,6 +521,7 @@ internal sealed partial class Bridge
             onServer = server != null && Directory.Exists(Path.Combine(server, "@" + name)) && File.Exists(Path.Combine(server, MapCfg(name))),
             onGame = game != null && Directory.Exists(Path.Combine(game, "@" + name)),
             cfg = MapCfg(name),
+            edits3d = File.Exists(MapEditor.FileOf(dir, MapEditor.EditsFile)) || File.Exists(MapEditor.FileOf(dir, MapEditor.TerrainFile)),
         };
     }
 
@@ -533,6 +543,10 @@ internal sealed partial class Bridge
         public LootTiers.Settings? Loot { get; set; }
         /// <summary>When the navigation mesh was made by the app.</summary>
         public DateTime? Navmesh { get; set; }
+        /// <summary>Which making of the map the 3D editor's copy of it (editor\generated.dat) belongs to.</summary>
+        public string? Generated { get; set; }
+        /// <summary>When changes from the 3D editor were last saved into the map's files.</summary>
+        public DateTime? Edited { get; set; }
     }
 
     private static readonly JsonSerializerOptions MapJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };

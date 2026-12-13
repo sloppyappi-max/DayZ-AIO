@@ -478,6 +478,8 @@
           <div class="rm-stats">${STAT_TILES.filter(([k]) => s[k] != null && s[k] !== 0).map(([k, label]) => `<div><b>${Number(s[k]).toLocaleString()}</b><small>${label}</small></div>`).join('')}</div>
           ${kinds ? `<p class="hint" style="margin-top:8px">Buildings: ${esc(kinds)}.</p>` : ''}
           <p class="hint">Made ${esc(made)}${i.seconds ? ` in ${Math.round(i.seconds)} s` : ''}. ${i.textures || 0} textures, ${i.materials || 0} ground materials.</p>
+          ${ctx.DESKTOP ? `<div class="rm-3d"><button class="primary" data-rm="edit3d" ${busy() || !window.DZMap3D ? 'disabled' : ''} title="Fly over the map in 3D and move, turn, add or delete buildings, trees and anything else, paint forests and shape the ground">Edit in 3D</button>
+            <small class="hint">${(opened.status || {}).edits3d ? `Your 3D changes are in this map${i.edited ? ' (saved ' + esc(new Date(i.edited).toLocaleString()) + ')' : ''}; they stay when you make the map again.` : 'Move, add or delete objects and shape the ground, like Bohemia\'s Buldozer but easier.'}</small></div>` : ''}
           <div class="row"><button class="small" data-rm="folder">Open its folder</button><button class="small ghost" data-rm="again">Use these settings again</button></div>
         </div>
       </div>
@@ -492,6 +494,9 @@
     const s = st || {}, m = opened, name = m ? m.name : S.name, status = (m && m.status) || {}, info = (m && m.info) || {};
     // a navmesh made before the map was made again doesn't fit it
     const navOld = !!(status.navmesh && info.made && (!info.navmesh || new Date(info.navmesh) < new Date(info.made)));
+    // changes saved in the 3D editor since the map was last packed (or its navmesh made) aren't in DayZ yet
+    const packOld = !!(status.packed && info.edited && (!info.packed || new Date(info.packed) < new Date(info.edited)));
+    const navEdited = !!(status.navmesh && !navOld && info.edited && info.navmesh && new Date(info.navmesh) < new Date(info.edited));
     const scanN = s.scan ? s.scan.buildings : 0;
     const tick = (ok, yes, no) => `<span class="status ${ok ? 'on' : ''}">${ok ? '✓ ' + yes : no}</span>`;
     return `<div class="card wide"><h3>Put it in DayZ</h3>
@@ -502,10 +507,10 @@
         <li><div><b>DayZ Tools and the P: drive</b> ${tick(s.tools && !s.workDrive, 'ready', s.tools ? 'P: not ready' : 'DayZ Tools not found')}<br>
           <small class="hint">${s.workDrive ? esc(s.workDrive) : 'Packing a map needs DayZ Tools (free in Steam → Library → Tools) with the work drive mounted and the game data extracted: open DayZ Tools, then Work Drive → Mount, then Extract Game Data. It takes a while the first time.'}</small></div>
           <button data-rm="recheck" class="ghost">Check again</button></li>
-        <li><div><b>Pack and install</b> ${tick(status.packed, 'packed' + (status.onServer ? ', on your server' : '') + (status.onGame ? ' and game' : ''), m ? 'not packed yet' : 'make a map first')}<br>
+        <li><div><b>Pack and install</b> ${tick(status.packed && !packOld, 'packed' + (status.onServer ? ', on your server' : '') + (status.onGame ? ' and game' : ''), packOld ? 'your 3D changes aren\'t in it yet: pack it again' : m ? 'not packed yet' : 'make a map first')}<br>
           <small class="hint">Converts the textures, packs @${esc(name)} with Addon Builder (big maps take a long time), signs it with your key, and copies it and its mission to your DayZ Server and DayZ folders. Your serverDZ.cfg isn't changed: the map gets its own ${esc(status.cfg || 'dzmm_' + String(name).toLowerCase() + '.cfg')}.</small></div>
           <button class="primary" data-rm="pack" ${m && s.tools && !s.workDrive && !busy() ? '' : 'disabled'}>Pack and install</button></li>
-        <li><div><b>Navigation mesh</b> (so infected and animals can find their way) ${tick(status.navmesh && !navOld, 'made' + (info.navmesh ? ' ' + new Date(info.navmesh).toLocaleDateString() : ''), navOld ? 'made for the old map: make it again' : m ? 'not made yet' : 'make a map first')}<br>
+        <li><div><b>Navigation mesh</b> (so infected and animals can find their way) ${tick(status.navmesh && !navOld && !navEdited, 'made' + (info.navmesh ? ' ' + new Date(info.navmesh).toLocaleDateString() : ''), navOld ? 'made for the old map: make it again' : navEdited ? 'made before your 3D changes: make it again' : m ? 'not made yet' : 'make a map first')}<br>
           <small class="hint">Done for you: starts DayZ's diag server with your map and an empty mission, opens NavMeshGenerator from DayZ Tools, clicks Connect Data Server, Generate and Save NavMesh in it, then packs the map again with the navmesh. Leave both windows alone until it's done (big maps take a long time). If a click doesn't work on your PC, the progress line says which menu to click yourself, and the app carries on when the file is saved. <a href="#" data-rm="navwiki">Bohemia's guide</a></small></div>
           <button class="primary" data-rm="navmesh" ${status.onGame && s.tools && !s.workDrive && !busy() ? '' : 'disabled'}>${status.navmesh && !navOld ? 'Make it again' : 'Make navmesh'}</button></li>
         <li><div><b>Play it</b><br><small class="hint">Starts your DayZ Server on the map, then DayZ joins it. The first start of a new map takes longer than usual.</small></div>
@@ -1204,6 +1209,15 @@
       });
     },
     folder: () => { if (opened) ctx.call('shell.open', { path: opened.dir }).catch((e) => say(e.message, 'e')); },
+    edit3d: async () => {
+      if (!opened || !window.DZMap3D || busy()) return;
+      if (loot && loot.dirty && !(await ctx.ask(`The loot tiers of ${loot.name} aren't saved. Open the 3D editor anyway? (Save the loot tiers first to keep them.)`))) return;
+      window.DZMap3D.open(opened.name, {
+        call: ctx.call, ask: ctx.ask, toast: ctx.toast,
+        notify: (t, k) => say(t, k),
+        onSaved: (map) => { if (map && opened && map.name === opened.name) { opened = map; paintRest(); } },
+      });
+    },
     open: async (v) => {
       if (loot && loot.dirty && loot.name !== v && !(await ctx.ask(`The loot tiers of ${loot.name} aren't saved. Show ${v} anyway (the painting is lost)?`))) return;
       try { opened = await ctx.call('realmap.open', { name: v }); paintRest(); } catch (e) { say(e.message, 'e'); }

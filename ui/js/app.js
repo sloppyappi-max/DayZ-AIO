@@ -62,7 +62,7 @@
   // unsaved work outside the project (a settings file, loot tiers): the window warns before closing
   let otherUnsaved = '';
   function otherWork() {
-    const s = [window.DZModSettings, window.DZRealMap].map((m) => (m && m.unsaved ? m.unsaved() : '')).filter(Boolean).join(' and ');
+    const s = [window.DZModSettings, window.DZRealMap, window.DZMap3D].map((m) => (m && m.unsaved ? m.unsaved() : '')).filter(Boolean).join(' and ');
     if (s !== otherUnsaved) { otherUnsaved = s; updateTitle(); }
   }
   if (DESKTOP) ['input', 'change', 'click', 'pointerup', 'keyup'].forEach((t) => document.addEventListener(t, () => setTimeout(otherWork, 0), true));
