@@ -28,7 +28,7 @@
   const S = Object.assign({
     place: null, name: 'RealMap', title: '', nameEdited: false, size: 5120, highDetail: false,
     heightScale: 1, trees: 1, seed: 1, roads: true, trails: true, buildings: true, forests: true, water: true, walls: true, power: true,
-    view: { lon: 10, lat: 30, zoom: 1 },
+    view: { lon: 10, lat: 30, zoom: 1 }, globeLook: 'satellite', terrain3d: true,
     lootBrush: 1, lootSize: 6, lootMode: 'brush', lootView: 'tiers', lootLines: true, lootHouses: true,
   }, loadState());
   let ctx = null, root = null, cv = null, raf = 0, ro = null;
@@ -42,6 +42,8 @@
   let hover = null;
   let fly = null;
   let saveTimer = 0;
+  // the detailed globe (js/streetmap.js) over the simple one, once it has drawn; the simple one when it can't be shown
+  let street = null, streetShown = false, streetSeq = 0, synced = {}, streetBroke = '';
 
   function loadState() { try { return JSON.parse(localStorage.getItem(STORE) || '{}'); } catch (e) { return {}; } }
   function save() {
@@ -136,9 +138,12 @@
     const dpr = window.devicePixelRatio || 1;
     const w = cv.clientWidth, h = cv.clientHeight;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    V.w = w; V.h = h;
+    if (street) syncStreet();
+    if (streetShown) return;
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    V.w = w; V.h = h; setView();
+    setView();
     g.clearRect(0, 0, w, h);
     earth();
     const R = V.R, cx = V.cx, cy = V.cy;
@@ -285,10 +290,10 @@
 
   // fly the view to a place (shortest way round), zoomed so the map's square shows well
   function zoomFor(size) {
-    const base = Math.min(V.w || 600, V.h || 500) * 0.44;
-    return Math.max(1, Math.min(6000, (0.28 * Math.min(V.w || 600, V.h || 500) * EARTH_R) / (size * base)));
+    return Math.max(1, Math.min(6000, (0.28 * EARTH_R) / (size * 0.44)));
   }
   function flyTo(lat, lon, zoom) {
+    if (streetShown) { street.flyTo(lat, lon, zoom); return; }
     const from = Object.assign({}, S.view);
     let dl = ((lon - from.lon + 540) % 360) - 180;
     const to = { lat, lon: from.lon + dl, zoom };
@@ -341,7 +346,7 @@
     };
     cv.addEventListener('pointerup', end);
     cv.addEventListener('pointercancel', end);
-    cv.addEventListener('pointerleave', () => { const xy = $('#rmXY'); if (xy) xy.textContent = 'Drag to turn · scroll to zoom · click to pick'; });
+    cv.addEventListener('pointerleave', () => { const xy = $('#rmXY'); if (xy) xy.textContent = xyHint(); });
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
       fly = null;
@@ -380,6 +385,78 @@
     if (window.ResizeObserver) { ro = new ResizeObserver(redraw); ro.observe(cv); }
   }
 
+  // ------------------------------------------------------------ the detailed globe
+  const lookable = () => !!(window.DZStreetMap && !window.DZStreetMap.can());
+  const xyHint = () => streetShown ? 'Click to pick' + (S.terrain3d ? ' · right-drag to tilt' : '') : 'Drag to turn · scroll to zoom · click to pick';
+  function stopStreet() {
+    streetSeq++;
+    if (street) street.destroy();
+    street = null; synced = {};
+    showStreet(false);
+  }
+  async function startStreet() {
+    stopStreet();
+    streetBroke = '';
+    const host = $('#rmStreet');
+    if (!host || S.globeLook === 'simple' || !lookable()) { paintLook(); return; }
+    const my = streetSeq;
+    let sm = null;
+    paintLook();
+    try {
+      sm = await window.DZStreetMap.create(host, {
+        desktop: !!ctx.DESKTOP, view: S.view, mode: S.globeLook, terrain: S.terrain3d,
+        onPick: (lat, lon) => pick(lat, lon, null),
+        onHover: (at) => { const xy = $('#rmXY'); if (xy) xy.textContent = at ? fmtLL(at.lat, at.lon) : xyHint(); },
+        onView: (v) => { if (my !== streetSeq || !streetShown) return; S.view = v; clearTimeout(saveTimer); saveTimer = setTimeout(save, 300); },
+        // shown once it has drawn, where the simple globe is now
+        onReady: () => { if (my !== streetSeq || !street) return; street.jump(S.view.lat, S.view.lon, S.view.zoom); showStreet(true); },
+        onFail: (why) => streetFailed(my, why),
+        onNote: (t) => ctx.toast(t),
+      });
+    } catch (e) { streetFailed(my, e.message); return; }
+    if (my !== streetSeq || !root) { sm.destroy(); return; }
+    street = sm;
+    syncStreet();
+  }
+  function streetFailed(my, why) {
+    if (my !== streetSeq) return;
+    stopStreet();
+    streetBroke = why;
+    paintLook();
+    if (root) ctx.toast(`The detailed globe can't be shown: ${why}. This is the simple globe; click Satellite or Street map to try again.`);
+  }
+  function showStreet(on) {
+    streetShown = on;
+    const host = $('#rmStreet');
+    if (host) host.classList.toggle('on', on);
+    if (cv) cv.style.visibility = on ? 'hidden' : '';
+    const xy = $('#rmXY'); if (xy) xy.textContent = xyHint();
+    paintLook();
+    if (!on) redraw();
+  }
+  // the map's square, the search results and the look at the heights, on the detailed globe (only what changed)
+  function syncStreet() {
+    const p = S.place;
+    const placeKey = p ? [p.lat, p.lon, S.size].join() : '';
+    if (synced.place !== placeKey) {
+      synced.place = placeKey;
+      street.setPlace(p ? { center: [p.lon, p.lat], corners: corners().map((q) => [q.lon, q.lat]), label: `${km(S.size)} × ${km(S.size)}` } : null);
+    }
+    if (synced.results !== results) { synced.results = results; street.setResults(results); }
+    const pk = peekImg && peek && p && peek.lat === p.lat && peek.lon === p.lon && peek.size === S.size ? peekImg : null;
+    if (synced.peek !== pk) { synced.peek = pk; street.setPeek(pk ? { img: pk, corners: corners().map((q) => [q.lon, q.lat]) } : null); }
+  }
+  function lookHtml() {
+    if (!lookable()) return '';
+    const now = S.globeLook === 'simple' || streetBroke ? 'simple' : S.globeLook;
+    const b = (v, label, tip) => `<button class="small" data-rm="look" data-v="${v}" aria-pressed="${now === v}" title="${esc(tip)}">${label}</button>`;
+    return b('satellite', 'Satellite', 'Satellite pictures of the whole Earth (10 m per pixel), with every road, track and footpath on top') +
+      b('map', 'Street map', 'The OpenStreetMap street map: roads, tracks, footpaths, buildings, woods, water and place names') +
+      b('simple', 'Simple globe', 'A plain globe with coasts and borders. Needs no internet') +
+      `<button class="small" data-rm="terrain" aria-pressed="${!!S.terrain3d}" ${now === 'simple' ? 'disabled' : ''} title="Real hills and valleys in 3D. Drag with the right mouse button (or two fingers) to tilt and turn the view">3D terrain</button>`;
+  }
+  function paintLook() { const el = $('#rmLook'); if (el) el.innerHTML = lookHtml(); }
+
   function pick(lat, lon, label) {
     if (Math.abs(lat) > 82) { ctx.toast('Pick a place between 82° north and 82° south: there are no height data closer to the poles.'); return; }
     S.place = { lat: +lat.toFixed(6), lon: +lon.toFixed(6), label: label || '' };
@@ -399,7 +476,9 @@
         <div class="card wide rm-globe">
           <div class="globewrap">
             <canvas id="rmGlobe" tabindex="0" aria-label="Globe. Drag to turn, scroll to zoom, click to pick the centre of your map. Arrow keys turn it, + and - zoom, Enter picks the middle."></canvas>
-            <div class="rm-zoom"><button class="small" data-rm="zin" aria-label="Zoom in">+</button><button class="small" data-rm="zout" aria-label="Zoom out">−</button><button class="small" data-rm="world">Whole Earth</button><button class="small" data-rm="toplace">My place</button></div>
+            <div id="rmStreet" class="rm-street"></div>
+            <div id="rmLook" class="rm-look" role="group" aria-label="How the globe looks"></div>
+            <div class="rm-zoom"><button class="small" data-rm="zin" aria-label="Zoom in" title="Zoom in">+</button><button class="small" data-rm="zout" aria-label="Zoom out" title="Zoom out">−</button><button class="small" data-rm="world" title="Zoom out to see the whole Earth">Whole Earth</button><button class="small" data-rm="toplace" title="Fly to the place you picked for your map">My place</button></div>
             <div class="mapxy" id="rmXY">Drag to turn · scroll to zoom · click to pick</div>
           </div>
         </div>
@@ -1131,8 +1210,19 @@
     };
   }
   const ACT = {
-    zin: () => { S.view.zoom = Math.min(6000, S.view.zoom * 2); redraw(); save(); },
-    zout: () => { S.view.zoom = Math.max(0.8, S.view.zoom / 2); redraw(); save(); },
+    zin: () => { if (streetShown) { street.zoomBy(2); return; } S.view.zoom = Math.min(6000, S.view.zoom * 2); redraw(); save(); },
+    zout: () => { if (streetShown) { street.zoomBy(0.5); return; } S.view.zoom = Math.max(0.8, S.view.zoom / 2); redraw(); save(); },
+    look: (v) => {
+      if (!['satellite', 'map', 'simple'].includes(v)) return;
+      S.globeLook = v; save();
+      if (v === 'simple') { stopStreet(); paintLook(); } else if (street) { street.setMode(v); paintLook(); } else startStreet();
+    },
+    terrain: () => {
+      S.terrain3d = !S.terrain3d; save();
+      if (street) street.setTerrain(S.terrain3d);
+      paintLook();
+      const xy = $('#rmXY'); if (xy) xy.textContent = xyHint();
+    },
     world: () => flyTo(S.view.lat * 0.3, S.view.lon, 1),
     toplace: () => { if (S.place) flyTo(S.place.lat, S.place.lon, zoomFor(S.size)); else ctx.toast('Pick a place first'); },
     search: async () => {
@@ -1347,6 +1437,7 @@
   function mount(el, c) {
     if (ro) { ro.disconnect(); ro = null; }
     fly = null;
+    stopStreet();
     root = el; ctx = c || ctx;
     if (!root) { cv = null; return; }
     cv = root.querySelector('#rmGlobe');
@@ -1354,6 +1445,7 @@
     bindGlobe();
     bindPage();
     redraw();
+    startStreet();
     refresh();
   }
 

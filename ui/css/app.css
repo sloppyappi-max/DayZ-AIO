@@ -225,6 +225,31 @@ td.rb { white-space: nowrap; }
 #rmGlobe:focus-visible { box-shadow: 0 0 0 2px var(--khaki); }
 .rm-zoom { position: absolute; top: 10px; right: 10px; display: flex; gap: 4px; }
 .rm-zoom button { background: rgba(18, 22, 13, .86); min-width: 32px; }
+.rm-zoom, .rm-look, .globewrap .mapxy { z-index: 3; }
+/* the detailed globe (js/streetmap.js): over the simple one once it has drawn */
+.rm-street { position: absolute; inset: 0; border-radius: 8px; overflow: hidden; opacity: 0; pointer-events: none; transition: opacity .3s; z-index: 1;
+  background: radial-gradient(ellipse at 50% 40%, #1d2416 0%, #12160d 70%); }
+.rm-street.on { opacity: 1; pointer-events: auto; }
+.rm-street .maplibregl-canvas { outline: none; }
+.rm-street .maplibregl-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--khaki); }
+.rm-street .maplibregl-ctrl-top-right { top: 44px; }
+.rm-street .maplibregl-ctrl-bottom-left { max-width: calc(100% - 290px); }
+.rm-street .maplibregl-ctrl-attrib { background: rgba(18, 22, 13, .8); color: var(--mute); font-size: 11px; border-radius: 0 6px 0 0; }
+.rm-street .maplibregl-ctrl-attrib a { color: var(--khaki); }
+.rm-street .maplibregl-ctrl-attrib-button { background-color: rgba(236, 230, 210, .9); }
+.rm-street .maplibregl-ctrl-group { background: rgba(18, 22, 13, .86); border: 1px solid var(--line); }
+.rm-street .maplibregl-ctrl-group button + button { border-top-color: var(--line); }
+.rm-street .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(.9) sepia(.3); }
+.rm-look { position: absolute; top: 10px; left: 10px; display: flex; gap: 4px; flex-wrap: wrap; max-width: calc(100% - 300px); }
+.rm-look button { background: rgba(18, 22, 13, .86); }
+.rm-look button[aria-pressed="true"] { border-color: var(--accent); color: #fff; background: rgba(224, 112, 47, .35); }
+.sm-label { color: #ece6d2; font: 600 13px "Segoe UI", system-ui, sans-serif; text-shadow: 0 1px 2px #000, 0 0 4px #000; pointer-events: none; white-space: nowrap; }
+.sm-target { width: 18px; height: 18px; border: 2px solid #e0702f; border-radius: 50%; pointer-events: none; box-sizing: border-box; }
+.sm-target::before, .sm-target::after { content: ''; position: absolute; background: linear-gradient(var(--d), #e0702f 0 8px, transparent 8px calc(100% - 8px), #e0702f calc(100% - 8px)); }
+.sm-target::before { --d: to bottom; left: 50%; width: 2px; margin-left: -1px; top: -9px; bottom: -9px; }
+.sm-target::after { --d: to right; top: 50%; height: 2px; margin-top: -1px; left: -9px; right: -9px; }
+.sm-result { display: flex; align-items: center; gap: 5px; pointer-events: none; color: #ece6d2; font: 600 12px "Segoe UI", system-ui, sans-serif; text-shadow: 0 1px 2px #000, 0 0 4px #000; white-space: nowrap; }
+.sm-result i { width: 9px; height: 9px; border-radius: 50%; background: #e8c35a; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .6); }
 .rm-side .card > h3 { font-size: 17px; }
 .rm-search input { flex: 1; width: auto; }
 .rm-results { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; max-height: 260px; overflow-y: auto; }

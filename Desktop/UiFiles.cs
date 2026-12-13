@@ -7,14 +7,17 @@ namespace DayZAIO.Desktop;
 internal static class UiFiles
 {
     /// <summary>
-    /// The content security policy of the app's copy of the page: scripts, styles and pictures come only from the app's
-    /// own files (no inline scripts, nothing from the internet), and the page may only read the app's files and the 3D
-    /// editor's map files. A bug that let text from a map search or a project file into the page as HTML can't run code.
+    /// The content security policy of the app's copy of the page: scripts and styles come only from the app's own files
+    /// (no inline scripts, no code from the internet), and the page may only read the app's files, the 3D editor's map
+    /// files and the Real-world map page's map tiles: OpenFreeMap's street map, and the satellite pictures and heights,
+    /// which come through the app (https://tiles.dayzaio, see MapTiles). The street map's helper (a worker) is one of the
+    /// app's files too. A bug that let text from a map search or a project file into the page as HTML can't run code.
     /// The browser version (index.html opened on its own) doesn't have it, as browsers treat files on disk differently.
     /// </summary>
-    internal const string Csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
-        "connect-src 'self' https://map3d.dayzaio; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; " +
-        "base-uri 'none'; form-action 'none'";
+    internal const string Csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+        "img-src 'self' data: blob: https://tiles.dayzaio https://tiles.openfreemap.org; " +
+        "connect-src 'self' https://map3d.dayzaio https://tiles.dayzaio https://tiles.openfreemap.org; font-src 'self'; " +
+        "object-src 'none'; frame-src 'none'; worker-src 'self'; base-uri 'none'; form-action 'none'";
 
     /// <summary>index.html with the content security policy right after its charset.</summary>
     internal static string WithCsp(string html)

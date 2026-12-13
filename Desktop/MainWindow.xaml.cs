@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     internal static bool IsAppPage(string? uri) => uri != null && uri.StartsWith($"https://{Host}/", StringComparison.OrdinalIgnoreCase);
     private readonly string? _startupFile;
     private Bridge? _bridge;
+    private Core.RealMap.MapTiles? _tiles;
     private bool _dirty;
     private string _otherUnsaved = "";
     private bool _allowClose;
@@ -47,6 +48,13 @@ public partial class MainWindow : Window
             var ui = UiFiles.Extract(Path.Combine(App.LocalDir, "ui"));
             core.SetVirtualHostNameToFolderMapping(Host, ui, CoreWebView2HostResourceAccessKind.Deny);
 
+            // The Real-world map page's satellite pictures and heights come through the app, which keeps them on disk
+            // (https://tiles.dayzaio/..., see MapTiles: nothing else is downloaded for those addresses).
+            _tiles = new Core.RealMap.MapTiles(Path.Combine(Core.AppSettings.DefaultFolder, "map downloads"));
+            core.AddWebResourceRequestedFilter($"https://{Core.RealMap.MapTiles.Host}/*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, a) => OnTileRequested(core, a);
+
             // Links to other sites open in the normal browser, never inside the app.
             core.NewWindowRequested += (_, a) => { a.Handled = true; OpenExternal(a.Uri); };
             // Only the app's own pages load in the window; anything else opens in the browser (http and https only).
@@ -74,6 +82,29 @@ public partial class MainWindow : Window
             Status.Text = "DayZ AIO needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.\n\n" +
                           "It comes with Windows 10 and 11. Install it from Microsoft (search \"WebView2 Runtime\"), " +
                           "then open DayZ AIO again.";
+        }
+    }
+
+    private async void OnTileRequested(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs a)
+    {
+        if (_tiles == null || !a.Request.Uri.StartsWith($"https://{Core.RealMap.MapTiles.Host}/", StringComparison.OrdinalIgnoreCase)) return;
+        var deferral = a.GetDeferral();
+        try
+        {
+            var t = a.Request.Method == "GET" ? await _tiles.GetAsync(a.Request.Uri) : new(405, "Method Not Allowed", "text/plain", null);
+            var headers = $"Content-Type: {t.ContentType}\r\nAccess-Control-Allow-Origin: https://{Host}\r\n" +
+                $"Cache-Control: {(t.Status == 200 ? "max-age=604800" : "no-store")}";
+            a.Response = core.Environment.CreateWebResourceResponse(t.Body == null ? null : new MemoryStream(t.Body, false), t.Status, t.Reason, headers);
+        }
+        catch (Exception)
+        {
+            // the window is closing, or a problem with the copy on disk: the page just doesn't get this tile
+            try { a.Response = core.Environment.CreateWebResourceResponse(null, 500, "Internal Server Error", "Cache-Control: no-store"); }
+            catch (Exception) { /* gone */ }
+        }
+        finally
+        {
+            try { deferral.Complete(); } catch (Exception) { /* gone */ }
         }
     }
 

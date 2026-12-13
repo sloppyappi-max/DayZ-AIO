@@ -68,6 +68,18 @@ a new one from a real place) and **Finish** (build and test).
 1. **Where**: turn the globe and click where the middle of your map should be, or search for a town, mountain or
    island. Pick a size from 2.5 km to 20 km across (Chernarus is 15 km). **Look at the real heights** shows the
    square's hills, valleys and coast on the globe before anything is made.
+
+   The globe is a detailed map of the whole Earth that you can zoom right into a street:
+   - **Satellite**: satellite pictures (10 m per pixel, so fields, woods, rivers and towns show, single houses don't),
+     with every road, track and footpath from OpenStreetMap drawn on top (tracks and paths in bright dashes).
+   - **Street map**: the OpenStreetMap map, with roads, tracks, footpaths, railways, buildings, woods, water,
+     place names and shaded hills.
+   - **3D terrain** (on by default): the real hills and valleys in 3D. Drag with the right mouse button to tilt and
+     turn the view; the arrow at the top right turns it back to north.
+   - **Simple globe**: the plain globe with coasts and borders, which needs no internet. It's also shown when the
+     detailed one can't be (no internet, or graphics without WebGL 2), with a note saying why.
+
+   Click to pick the middle of your map, or press Enter to pick the middle of the view.
 2. **Name it**: the world name (also the mod `@Name` and the mission `dayzOffline.name`) and the name shown in game.
    Names DayZ itself uses (Chernarus, Enoch, Livonia, Sakhal and a few of its folders) are refused, so a new map can
    never replace an official one: a place called Enoch gets the name EnochMap.
@@ -175,7 +187,13 @@ Good to know:
   through NavMeshGenerator is done with Windows UI Automation on menus named as in Bohemia's guide; if a DayZ Tools
   update renames them, you click them yourself and the rest still happens by itself.
 - Map data © OpenStreetMap contributors, under the [ODbL](https://opendatacommons.org/licenses/odbl/): if you share
-  a map, say so in its description. Coastlines and borders on the globe are from Natural Earth (public domain).
+  a map, say so in its description. Coastlines and borders on the simple globe are from Natural Earth (public domain).
+- The detailed globe: the street map is [OpenFreeMap](https://openfreemap.org)'s (© OpenMapTiles, data from
+  OpenStreetMap), drawn with [MapLibre GL JS](https://maplibre.org) (BSD 3-Clause licence, `ui/js/vendor`). The
+  satellite pictures are [EOxCloudless 2024](https://cloudless.eox.at) by EOX IT Services GmbH (contains modified
+  Copernicus Sentinel data 2024), free for non-commercial use under
+  [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): don't sell pictures of them. The 3D terrain
+  is the same AWS Terrain Tiles the map maker uses. The credits show at the bottom left of the globe (the **i**).
 
 ## The in-game Test menu
 
@@ -366,11 +384,15 @@ Only when you click the button for it:
   ever puts back that file's own versions (the last 20 of each file are kept). Closing the app with a settings file
   or loot tiers not saved asks first.
 
-The app's window only ever shows its own page, which is built into the .exe; it doesn't load anything from the
-internet. Links open in your normal browser (web pages only), and the page can't open frames, start downloads or ask
+The app's window only ever shows its own page, which is built into the .exe; it doesn't load code from the
+internet. The one thing it downloads is the Real-world map page's globe: the street map from OpenFreeMap
+(`tiles.openfreemap.org`), and the satellite pictures (EOX) and heights (AWS), which the app downloads for the page
+and keeps in `%AppData%\DayZAIO\map downloads` (the heights for good, so a place you looked at is quicker to make;
+the pictures for 90 days). Like the place search, these requests carry only the app's name, no personal details.
+Links open in your normal browser (web pages only), and the page can't open frames, start downloads or ask
 for permissions such as the camera or your location. Under a strict content security policy it runs only its own
 scripts, so text from a map search or a project file can never run as code. The only things it reads besides its own
-files are the 3D editor's map files. The app takes requests only from that page, and every file it writes for the
+files are the 3D editor's map files and those map tiles. The app takes requests only from that page, and every file it writes for the
 page stays inside the folder it belongs in.
 
 ## Settings in game
@@ -429,7 +451,7 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
 
 | Folder | What it is |
 | --- | --- |
-| `ui/` | The editor (HTML/CSS/JS): mod generator, PBO and ZIP packer, the map view (`js/map.js`), the real-world map page with its globe and loot tier painter (`js/realmap.js`, coastlines in `js/earth.js`), the Mod settings page (`js/modsettings.js`), all pages. Built into the .exe. Also opens in a browser on its own, with zip download instead of the PC features. |
+| `ui/` | The editor (HTML/CSS/JS): mod generator, PBO and ZIP packer, the map view (`js/map.js`), the real-world map page with its globe and loot tier painter (`js/realmap.js`; the detailed globe in `js/streetmap.js` with MapLibre in `js/vendor`, the simple one's coastlines in `js/earth.js`), the Mod settings page (`js/modsettings.js`), all pages. Built into the .exe. Also opens in a browser on its own, with zip download instead of the PC features. |
 | `Desktop/` | The Windows program (WPF + WebView2). `Bridge.cs` handles the editor's requests: dialogs, files, Steam folders, DayZ Tools, launching DayZ; `RealMapBridge.cs` the real-world map, `NavMeshBridge.cs` the navmesh run (UI Automation for NavMeshGenerator), `ModSettingsBridge.cs` the Mod settings page. |
 | `Core/` | File, Steam, Workshop, server-config, mod settings files (`ModSettings`), signing and log logic, with no UI. |
 | `Core/RealMap/` | The real-world map maker: downloads (`GeoClient`), OpenStreetMap parsing, the world generator (`WorldGen*`), the terrain mod writer (`TerrainWriter`: world file, ground textures and materials, config), the mission (`MissionWriter`), loot tiers and `areaflags.map` (`LootTiers`), the building scan (`BuildingScan`), the navmesh server setup (`NavMesh`) and packing with DayZ Tools (`MapPacker`). |

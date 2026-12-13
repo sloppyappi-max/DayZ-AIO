@@ -529,12 +529,59 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
   const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
   assert(scripts.length > 5 && scripts.every((m) => /\ssrc="js\/[\w-]+\.js"/.test(m[1]) && !m[2].trim()), 'every script in index.html is one of the app\'s own files, none inline');
   assert(!/\son[a-z]+\s*=/i.test(html.replace(/<script[\s\S]*?<\/script>/g, '')), 'no onclick= style handlers in index.html');
-  for (const f of fs.readdirSync(path.join(root, 'ui/js'))) {
-    const src = fs.readFileSync(path.join(root, 'ui/js', f), 'utf8');
+  for (const f of fs.readdirSync(path.join(root, 'ui/js')).filter((f) => f.endsWith('.js'))) {
+    let src = fs.readFileSync(path.join(root, 'ui/js', f), 'utf8');
     assert(!/<[a-z][^>]*\son[a-z]+\s*=/i.test(src), f + ': no onclick= style handlers in the HTML it makes');
     assert(!/\beval\(|new Function\(|javascript:|setTimeout\(\s*['"`]/.test(src), f + ': no code made from text (eval, new Function, javascript: links)');
+    // the street map loads MapLibre (one of the app's files, js/vendor) as a module; links (<a href>) open in the browser
+    if (f === 'streetmap.js') src = src.replace("import(new URL('vendor/maplibre-gl.js', HERE).href)", '');
+    src = src.replace(/<a href="https:\/\/[^"]+" target="_blank" rel="noopener">/g, '');
     assert(!/(src|href)\s*=\s*['"`]https?:/.test(src) && !/\bfetch\(\s*['"`]https?:/.test(src) && !/\bimport\(/.test(src), f + ': loads nothing from the internet');
   }
+  assert(!/https?:\/\/(?!community\.bistudio\.com\/)/.test(fs.readFileSync(path.join(root, 'ui/js/realmap.js'), 'utf8')), 'realmap.js names no web address but the wiki\'s (the street map\'s are in streetmap.js)');
+
+  // The detailed globe: MapLibre is the package's own code (the hashes in js/vendor/README.txt), and the street map
+  // asks only for tiles the policy lets it have, from the same places the map maker downloads from.
+  const vendorDir = path.join(root, 'ui/js/vendor');
+  const manifest = fs.readFileSync(path.join(vendorDir, 'README.txt'), 'utf8');
+  const listed = [...manifest.matchAll(/^\s+(\S+)\s+from \S+\s+sha256 ([0-9a-f]{64})$/gm)];
+  assert(listed.length === 3, 'js/vendor/README.txt lists MapLibre\'s three files');
+  for (const [, rel, sum] of listed) {
+    const real = require('crypto').createHash('sha256').update(fs.readFileSync(path.join(root, 'ui', rel))).digest('hex');
+    assert(real === sum, rel + ' is the file js/vendor/README.txt names (sha256 ' + real + ')');
+  }
+  const named = new Set(listed.map((m) => path.basename(m[1])));
+  assert(fs.readdirSync(vendorDir).every((f) => named.has(f) || f === 'README.txt' || f === 'LICENSE-maplibre-gl.txt'), 'js/vendor has nothing README.txt doesn\'t name');
+  const worker = fs.readFileSync(path.join(vendorDir, 'maplibre-gl-worker.js'), 'utf8'), main = fs.readFileSync(path.join(vendorDir, 'maplibre-gl.js'), 'utf8');
+  // the worker's import()s are in MapLibre's plugin loader, which runs only for a plugin the page registers: none
+  const loader = /async function \w+\(e\)\{if\(e\.endsWith\(`\.mjs`\)\)\{await import\(/.exec(worker);
+  const workerImports = [...worker.matchAll(/\bimport\s*\(/g)].map((m) => m.index);
+  assert(!/^\s*import\s|\bimport\s*\(|sourceMappingURL/m.test(main) && !/sourceMappingURL|^\s*import\s/m.test(worker) && loader &&
+    workerImports.every((i) => i > loader.index && i < loader.index + 700) && /export\s*\{[^}]*setWorkerUrl/.test(main),
+    'MapLibre loads no other file (no imports but its plugin loader, no source maps) and lets the street map name its worker');
+  const sm = fs.readFileSync(path.join(root, 'ui/js/streetmap.js'), 'utf8');
+  assert(!/setRTLTextPlugin|importScriptInWorkers|addProtocol/.test(sm), 'the street map registers no MapLibre plugins (nothing more is loaded into its worker)');
+  const tilesCs = fs.readFileSync(path.join(root, 'Core/RealMap/MapTiles.cs'), 'utf8'), geoCs = fs.readFileSync(path.join(root, 'Core/RealMap/GeoClient.cs'), 'utf8');
+  const smConst = (n) => (sm.match(new RegExp('\\b' + n + " = '([^']+)'")) || [])[1];
+  const tilesHost = (tilesCs.match(/const string Host = "([^"]+)"/) || [])[1];
+  assert(tilesHost && smConst('APP_TILES') === 'https://' + tilesHost && rule('connect-src').includes('https://' + tilesHost) && rule('img-src').includes('https://' + tilesHost),
+    'the street map asks the app for its satellite pictures and heights (https://' + tilesHost + '), and the policy lets it');
+  assert(cs.includes('AddWebResourceRequestedFilter($"https://{Core.RealMap.MapTiles.Host}/*"') && /WebResourceRequested \+= .*OnTileRequested/.test(cs), 'the Windows app answers https://' + tilesHost + '/');
+  const styleHost = new URL(smConst('STYLE')).origin;
+  assert(rule('connect-src').includes(styleHost) && rule('img-src').includes(styleHost), 'the policy lets the street map read its style and tiles (' + styleHost + ')');
+  assert(rule('worker-src').join(' ') === "'self'" && sm.includes("setWorkerUrl(new URL('vendor/maplibre-gl-worker.js', HERE).href)"), 'MapLibre\'s worker is the app\'s own file, and the only kind the policy allows');
+  const csUrl = (src, n) => (src.match(new RegExp(n + ' = "([^"]+)"')) || [])[1];
+  assert(csUrl(tilesCs, 'SatelliteUrl').replace('{0}', '{z}').replace('{1}', '{y}').replace('{2}', '{x}') === smConst('SAT_WEB'), 'the browser version and the Windows app show the same satellite pictures');
+  assert(csUrl(geoCs, 'TerrainUrl').replace('{0}', '{z}').replace('{1}', '{x}').replace('{2}', '{y}') === smConst('DEM_WEB'), 'the globe\'s 3D terrain is the heights the map maker downloads');
+  assert(+(tilesCs.match(/SatelliteMaxZoom = (\d+)/) || [])[1] === +(sm.match(/SAT_MAX = (\d+)/) || [])[1] && +(tilesCs.match(/TerrainMaxZoom = (\d+)/) || [])[1] === +(sm.match(/DEM_MAX = (\d+)/) || [])[1],
+    'the street map asks for no deeper tiles than the app gives');
+  const hosts = new Set([...sm.matchAll(/https:\/\/([a-z0-9.-]+)/g)].map((m) => m[1]));
+  const allowedHosts = ['tiles.openfreemap.org', tilesHost, 'tiles.maps.eox.at', 's3.amazonaws.com', 'cloudless.eox.at', 'registry.opendata.aws'];
+  assert([...hosts].every((h) => allowedHosts.includes(h)), 'streetmap.js names only its tile services and their credits: ' + [...hosts].join(', '));
+  const links = html.match(/<link [^>]*>/g) || [];
+  assert(links.length > 0 && links.every((l) => /^<link rel="stylesheet" href="css\/[\w-]+\.css">$/.test(l) || l === '<link rel="icon" href="icon.png">') && links.some((l) => l.includes('css/maplibre-gl.css')), 'index.html loads only the app\'s own styles, MapLibre\'s among them');
+  const order = (n) => html.indexOf('src="js/' + n + '"');
+  assert(order('streetmap.js') > 0 && order('streetmap.js') < order('realmap.js'), 'index.html loads the street map before the Real-world map page');
 }
 console.log(failed ? `${failed} check(s) failed` : 'All checks passed');
 process.exit(failed ? 1 : 0);
