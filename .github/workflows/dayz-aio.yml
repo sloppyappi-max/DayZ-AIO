@@ -34,3 +34,26 @@ jobs:
         with:
           name: DayZAIO-windows-x64
           path: publish/DayZAIO
+
+  # a version tag (v2.9.0) publishes a GitHub release with the program attached
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DayZAIO-windows-x64
+          path: DayZAIO
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip_name="DayZAIO-${GITHUB_REF_NAME}-windows-x64.zip"
+          (cd DayZAIO && zip -r "../$zip_name" .)
+          notes="release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
+          gh release create "$GITHUB_REF_NAME" "$zip_name" --repo "$GITHUB_REPOSITORY" --title "DayZ AIO ${GITHUB_REF_NAME#v}" "$@"
