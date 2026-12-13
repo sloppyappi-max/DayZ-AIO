@@ -1212,6 +1212,34 @@
         <div class="row" style="margin-top:10px"><button data-act="add-rm">+ Add removal</button>${P.removals.length ? '<button class="danger small" data-act="clear-rm">Put everything back</button>' : ''}</div>
       </div>`;
   }
+  // the maps made on the Real-world map page (names), asked once on the desktop, for the Modded server's map check
+  let madeMaps = null;
+  function loadMadeMaps() {
+    if (!DESKTOP || madeMaps) return;
+    madeMaps = [];
+    call('realmap.state').then((st) => { madeMaps = ((st && st.maps) || []).map((m) => m.name).filter(Boolean); if (madeMaps.length && ui.sec === 'modded') renderEditor(); }).catch(() => {});
+  }
+  /**
+   * A modded map's mission only runs with the map's own mod loaded ("No world with name 'tuzla'" otherwise).
+   * The world is the part after the mission's last dot. Returns the warning's HTML, or ''.
+   */
+  function mapModWarning() {
+    const w = P.world;
+    if (w.map !== 'custom' || !w.mission) return '';
+    const world = String(w.mission).split('.').pop().toLowerCase();
+    const loaded = P.modded.mods.filter((m) => m.on && m.name);
+    const made = (madeMaps || []).find((n) => n.toLowerCase() === world);
+    if (made) {
+      const folder = '@' + made;
+      const row = P.modded.mods.find((m) => (m.name || '').toLowerCase() === folder.toLowerCase());
+      if (row && row.on) return '';
+      return `<div class="msg e" role="alert"><b>${esc(folder)} isn't loaded.</b> <code>${esc(w.mission)}</code> is the mission of your map ${esc(made)}, and DayZ Server stops with "No world with name '${esc(world)}'" unless the map's mod loads too.
+        <div class="row" style="margin-top:8px"><button class="primary small" data-act="mod-addmap" data-v="${esc(made)}">${row ? 'Load' : 'Add'} ${esc(folder)}</button><small class="hint">Then click <b>Set up my server</b> again. Pack and install the map on the Real-world map page first if you haven't.</small></div></div>`;
+    }
+    if (!loaded.length) return `<div class="msg w">A modded map needs its mod in the list below (the folder with the map, e.g. <code>@Namalsk Island</code>), or DayZ Server stops with "No world with name '${esc(world)}'".</div>`;
+    return '';
+  }
+
   function mapSelectHtml() {
     const w = P.world;
     return `<label class="field" style="width:220px"><span>Map</span><select data-on="map" aria-label="Map">${C.MAPS.map((m) => `<option value="${m.id}" ${m.id === w.map ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
@@ -1322,6 +1350,7 @@
 
   R.modded = () => {
     const md = P.modded, r = gen();
+    loadMadeMaps();
     const h = head('Modded server', 'Run a DayZ server with Workshop mods (Community Framework, admin tools, traders, vehicles, maps…) together with your own mod. Pick the map and the mods; ' +
       (DESKTOP ? 'DayZ AIO puts them in your server folder with their keys and writes a start_server.bat.' : 'your build gets a start_server.bat and step-by-step instructions.'));
     const on = `<div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start">${chk('modded.enabled', md.enabled, 'Make a modded server', 'Adds <code>server/start_server.bat</code> to your build' + (DESKTOP ? ' and loads these mods in Quick test.' : '.'), true)}
@@ -1370,7 +1399,7 @@
         <p class="hint" style="margin-top:10px">Friends joining over the internet: forward UDP ports ${port}–${port + 3} and 27016 on your router to this PC and allow DayZServer_x64.exe through Windows Firewall. If your server checks signatures (<code>verifySignatures = 2</code>), sign your mod on <b>Build &amp; export</b> first; Workshop mods are already signed.</p>
       </div>` : `<div class="card"><h3>Set it up</h3><p class="hint">Build, then follow <b>MODDED SERVER</b> in README.txt: copy each mod into your server folder with the folder names above, copy their .bikey files into <code>keys</code>, add your @${esc(r.mod)} and start_server.bat, then double-click start_server.bat. The desktop app does all of this for you.</p></div>`;
     return h + on +
-      `<div class="card"><h3>Map</h3><div class="row end">${mapSelectHtml()}</div>
+      `<div class="card"><h3>Map</h3><div class="row end">${mapSelectHtml()}</div><div id="mapWarn">${mapModWarning()}</div>
         <p class="hint" style="margin-top:8px">Sets <code>template = "${esc(P.world.mission || '…')}";</code> in serverDZ.cfg. A modded map (Namalsk, Deer Isle…) also needs its mod in the list below and its mission folder in the server's mpmissions: pick <b>Another map</b> and type that folder's name.</p></div>
       <div class="card wide"><h3>Mods, in load order</h3>
         <div class="scroll"><table class="mods"><thead><tr><th></th><th>Folder</th><th>Workshop ID</th><th class="c">Players need it</th><th class="c">Load</th><th></th></tr></thead><tbody>${rows}${own}</tbody></table></div>
@@ -1926,6 +1955,15 @@
     },
     // modded server
     'mod-add': () => { P.modded.mods.push({ name: '', id: '', client: true, on: true }); renderEditor(); const ins = editor.querySelectorAll('[data-k$=".name"]'); if (ins.length) ins[ins.length - 1].focus(); },
+    // a map made on the Real-world map page: its @mod first in the load order (maps load before the mods that use them)
+    'mod-addmap': (v) => {
+      const folder = '@' + v, l = P.modded.mods;
+      const i = l.findIndex((m) => (m.name || '').toLowerCase() === folder.toLowerCase());
+      const row = i >= 0 ? l.splice(i, 1)[0] : { name: folder, id: '', client: true };
+      row.on = true; row.client = true;
+      l.unshift(row);
+      renderEditor(); toast(`Added ${folder}. Click Set up my server again.`);
+    },
     'mod-del': (v) => { P.modded.mods.splice(+v, 1); renderEditor(); },
     'mod-up': (v) => { const l = P.modded.mods, n = +v; if (n > 0) { [l[n - 1], l[n]] = [l[n], l[n - 1]]; renderEditor(); } },
     'mod-down': (v) => { const l = P.modded.mods, n = +v; if (n < l.length - 1) { [l[n + 1], l[n]] = [l[n], l[n + 1]]; renderEditor(); } },
@@ -2195,6 +2233,7 @@
     } else v = el.value;
     setPath(P, k, v);
     if (ui.sec === 'world' && el.type !== 'checkbox') { syncInputs(k, v, el); if (mapCtl) mapCtl.draw(); }
+    if (ui.sec === 'modded' && (k === 'world.mission' || k.startsWith('modded.mods'))) { const w = editor.querySelector('#mapWarn'); if (w) w.innerHTML = mapModWarning(); }
     if (ui.sec === 'admin' && k === 'admin.ids') { const c = editor.querySelector('#adminCount'); if (c) c.innerHTML = adminCountHtml(); }
     if (el.dataset.rr) renderEditor();
     else if (el.dataset.rl) renderList();
