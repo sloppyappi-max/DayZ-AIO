@@ -27,6 +27,11 @@ internal sealed partial class Bridge
         var generator = NavMesh.FindGenerator(toolsDir) ?? throw new FileNotFoundException(
             "NavMeshGenerator wasn't found in DayZ Tools (Bin\\NavMeshGenerator). Update DayZ Tools in Steam, then try again.");
         if (MapPacker.WorkDriveProblem() is string why) throw new InvalidOperationException(why);
+        // the map is packed and installed again at the end: never over a mission (and saved world) that isn't this map's
+        var server = SteamLocator.IsServerDir(_settings.ServerDir) ? _settings.ServerDir : null;
+        if (server != null && info.Mission is string mission && !MissionWriter.MayReplace(server, mission, name))
+            throw new InvalidOperationException(NotOurMission(server, mission));
+        RequireOwnModFolders(name, server, game);
         if (Process.GetProcessesByName("DayZDiag_x64").Length > 0) throw new InvalidOperationException("DayZDiag is already running. Close it first.");
         if (Process.GetProcessesByName(Path.GetFileNameWithoutExtension(generator)).Length > 0) throw new InvalidOperationException("NavMeshGenerator is already open. Close it first.");
 
@@ -37,7 +42,6 @@ internal sealed partial class Bridge
             Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"), MapPacker.WorkDrive,
         };
-        var server = SteamLocator.IsServerDir(_settings.ServerDir) ? _settings.ServerDir : null;
         var keys = Path.Combine(AppSettings.DefaultFolder, "keys");
         var ct = StartJob(name);
         var progress = MapProgress("navmesh");

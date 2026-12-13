@@ -6,7 +6,7 @@
   let list = null;          // modsettings.list result
   let listErr = '';
   let fileFilter = '';
-  let cur = null;           // the open file: { root, rel, name, kind, orig, text, data, mode, backups, dirty, problem, path, why }
+  let cur = null;           // the open file: { root, rel, name, kind, orig, text, data, mode, backups, dirty, problem, path, why, note }
   let search = '';
   let busy = false;
   let paths = [];           // data-p index → path in cur.data
@@ -243,6 +243,7 @@
       <div class="row">${cur.kind === 'json' ? `<button class="small" data-ms="mode" data-v="form" aria-pressed="${cur.mode === 'form'}" ${canForm ? '' : 'disabled'}>Form</button><button class="small" data-ms="mode" data-v="text" aria-pressed="${cur.mode === 'text'}">Text</button>` : ''}</div></div>
       ${running ? `<div class="msg w">Your DayZ Server is running. Stop it before saving: mods write their settings when it stops. <button class="small" data-ms="stop">Stop server</button></div>` : ''}
       ${cur.why ? `<div class="msg w">${esc(cur.why)}</div>` : ''}
+      ${cur.note ? `<p class="hint">${esc(cur.note)}</p>` : ''}
       ${cur.root === 'mission' && cur.rel === 'cfggameplay.json' ? '<p class="hint">DayZ only reads cfggameplay.json when your serverDZ.cfg has <code>enableCfgGameplayFile = 1;</code></p>' : ''}`;
     const body = cur.mode === 'form' && canForm
       ? `<input id="msSearch" class="ms-filter" type="search" placeholder="Find a setting (name or value)" value="${esc(search)}" aria-label="Find a setting">
@@ -272,6 +273,7 @@
     if (h) h.innerHTML = `${esc(cur.name)}${cur.dirty ? ' <span class="status">● not saved</span>' : ''}`;
     const sv = el.querySelector('[data-ms="save"]'); if (sv) sv.disabled = !cur.dirty || busy;
     const rv = el.querySelector('[data-ms="revert"]'); if (rv) rv.disabled = !cur.dirty;
+    const un = el.querySelector('[data-ms="undo"]'); if (un) un.disabled = !cur.backups || busy;
   }
 
   async function load() {
@@ -286,7 +288,7 @@
     try {
       const r = await ctx.call('modsettings.read', { root: rootId, rel });
       const p = r.kind === 'json' ? parse(r.text) : {};
-      cur = { root: rootId, rel, group, name: rel.split('/').pop(), kind: r.kind, orig: r.text, text: r.text, data: p.data, why: p.why || '', mode: p.data !== undefined ? 'form' : 'text', backups: r.backups, dirty: false, problem: '', path: r.path };
+      cur = { root: rootId, rel, group, name: rel.split('/').pop(), kind: r.kind, orig: r.text, text: r.text, data: p.data, why: p.why || '', note: r.note || '', mode: p.data !== undefined ? 'form' : 'text', backups: r.backups, dirty: false, problem: '', path: r.path };
       search = ''; opened.clear();
       paintFiles(); paintEdit();
     } catch (e) { ctx.notify(e.message, 'e'); }
@@ -321,6 +323,7 @@
       }
       const text = currentText(), bad = problemOf(text);
       if (bad) { cur.problem = bad; paintEdit(); ctx.notify(bad, 'e'); return; }
+      if (busy) return;
       busy = true; paintState();
       try {
         const r = await ctx.call('modsettings.save', { root: cur.root, rel: cur.rel, text });
@@ -330,8 +333,8 @@
       busy = false; paintEdit();
     },
     undo: async () => {
-      if (!(await ctx.ask(`Put back ${cur.name} as it was before your last save here?${cur.dirty ? ' Your unsaved changes are lost.' : ''}`))) return;
-      busy = true;
+      if (busy || !(await ctx.ask(`Put back ${cur.name} as it was before your last save here?${cur.dirty ? ' Your unsaved changes are lost.' : ''}`))) return;
+      busy = true; paintState();
       try {
         const r = await ctx.call('modsettings.undo', { root: cur.root, rel: cur.rel });
         r.log.forEach((t) => ctx.notify(t));
@@ -433,5 +436,8 @@
     load();
   }
 
-  window.DZModSettings = { html, mount, label, isSwitch, serialize, parse, isOurs, kindOf };
+  /** What isn't saved on this page, for the warning when the app closes ('' when nothing). */
+  const unsaved = () => (cur && cur.dirty ? `your changes to ${cur.name} on the Mod settings page` : '');
+
+  window.DZModSettings = { html, mount, label, isSwitch, serialize, parse, isOurs, kindOf, unsaved };
 })();

@@ -9,7 +9,8 @@ public static class ConfigPatcher
     /// Makes sure cfgeconomycore.xml has &lt;ce folder="..."&gt; listing each file (types.xml, cfgspawnabletypes.xml…).
     /// Adds the block just before &lt;/economycore&gt;, or adds missing &lt;file&gt; lines to an existing block.
     /// </summary>
-    public static (string Text, bool Changed) EnsureCeFolder(string xml, string folder, IReadOnlyList<(string Name, string Type)> files)
+    /// <param name="drop">Files whose entries go when they aren't in <paramref name="files"/> (a mod's own files it no longer has).</param>
+    public static (string Text, bool Changed) EnsureCeFolder(string xml, string folder, IReadOnlyList<(string Name, string Type)> files, IEnumerable<string>? drop = null)
     {
         var nl = xml.Contains("\r\n") ? "\r\n" : "\n";
         string FileLine((string Name, string Type) f) => $"\t\t<file name=\"{f.Name}\" type=\"{f.Type}\" />{nl}";
@@ -17,9 +18,11 @@ public static class ConfigPatcher
         var m = block.Match(xml);
         if (m.Success)
         {
-            var missing = files.Where(f => !Regex.IsMatch(m.Groups[2].Value, $"name\\s*=\\s*\"{Regex.Escape(f.Name)}\"", RegexOptions.IgnoreCase)).ToList();
-            if (missing.Count == 0) return (xml, false);
             var inner = m.Groups[2].Value;
+            foreach (var gone in (drop ?? Enumerable.Empty<string>()).Where(d => !files.Any(f => f.Name.Equals(d, StringComparison.OrdinalIgnoreCase))))
+                inner = Regex.Replace(inner, $"[ \\t]*<file\\s+name\\s*=\\s*\"{Regex.Escape(gone)}\"[^>]*>[ \\t]*(\\r?\\n)?", "", RegexOptions.IgnoreCase);
+            var missing = files.Where(f => !Regex.IsMatch(inner, $"name\\s*=\\s*\"{Regex.Escape(f.Name)}\"", RegexOptions.IgnoreCase)).ToList();
+            if (missing.Count == 0 && inner == m.Groups[2].Value) return (xml, false);
             var closeLineStart = inner.LastIndexOf('\n') + 1;
             var insert = string.Concat(missing.Select(FileLine));
             var newInner = inner[..closeLineStart] + insert + inner[closeLineStart..];
@@ -33,6 +36,14 @@ public static class ConfigPatcher
         bool onlyWhitespaceBefore = xml.Substring(lineStart, close - lineStart).Trim().Length == 0;
         var insertAt = onlyWhitespaceBefore ? lineStart : close;
         return (xml.Insert(insertAt, (onlyWhitespaceBefore ? "" : nl) + text), true);
+    }
+
+    /// <summary>Takes a folder's &lt;ce&gt; block out of cfgeconomycore.xml.</summary>
+    public static (string Text, bool Changed) RemoveCeFolder(string xml, string folder)
+    {
+        var block = new Regex($"[ \\t]*<ce\\s+folder\\s*=\\s*\"{Regex.Escape(folder)}\"\\s*>[\\s\\S]*?</ce>[ \\t]*(\\r?\\n)?", RegexOptions.IgnoreCase);
+        var text = block.Replace(xml, "", 1);
+        return (text, text != xml);
     }
 
     static readonly Regex GlobalVar = new("<var\\s+name\\s*=\\s*\"([A-Za-z0-9_]+)\"\\s+type\\s*=\\s*\"(\\d+)\"\\s+value\\s*=\\s*\"([^\"]*)\"\\s*/>", RegexOptions.IgnoreCase);

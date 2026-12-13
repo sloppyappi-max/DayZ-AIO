@@ -21,7 +21,7 @@ internal sealed partial class Bridge
         return (server, Path.Combine(server, "profiles"), missionDir != null && Directory.Exists(missionDir) ? missionDir : null);
     }
 
-    private (string File, string Root, string Rel) SettingsFileArg(JsonElement a)
+    private (string File, string Key, string Rel) SettingsFileArg(JsonElement a)
     {
         var (_, profiles, mission) = SettingsRoots();
         var root = Str(a, "root") ?? "";
@@ -32,7 +32,8 @@ internal sealed partial class Bridge
             ModSettings.Mission => mission ?? throw new InvalidOperationException("Pick your server's mission on the Test in DayZ page first."),
             _ => throw new ArgumentException("That isn't a settings file."),
         };
-        return (ModSettings.Resolve(dir, rel), root, rel);
+        // backups are kept per folder (this server's profiles, this mission), so Undo never puts back another one's file
+        return (ModSettings.Resolve(dir, rel), ModSettings.BackupKey(root, dir), rel);
     }
 
     private void RequireServerStopped(string server)
@@ -61,39 +62,43 @@ internal sealed partial class Bridge
             }
             case "modsettings.read":
             {
-                var (file, root, rel) = SettingsFileArg(a);
+                var (file, key, rel) = SettingsFileArg(a);
                 if (!File.Exists(file)) throw new FileNotFoundException("That file isn't there any more. Click Look again.", file);
                 var fi = new FileInfo(file);
                 if (fi.Length > ModSettings.MaxSize) throw new InvalidDataException("That file is too big to edit here.");
+                var (text, encoding) = await Task.Run(() => ModSettings.ReadText(file));
                 return new
                 {
-                    text = await File.ReadAllTextAsync(file), kind = ModSettings.KindOf(file), size = fi.Length, changed = fi.LastWriteTime, path = file,
-                    backups = ModSettings.Backups(SettingsBackups, root, rel).Count,
+                    text, kind = ModSettings.KindOf(file), size = fi.Length, changed = fi.LastWriteTime, path = file,
+                    backups = ModSettings.Backups(SettingsBackups, key, rel).Count,
+                    note = ModSettings.IsOldCodePage(encoding)
+                        ? "This file is saved in an old Windows text format, so letters with accents may look odd here. Saving keeps the ones you don't change exactly as they were; type new text in plain English letters."
+                        : "",
                 };
             }
             case "modsettings.save":
             {
-                var (file, root, rel) = SettingsFileArg(a);
+                var (file, key, rel) = SettingsFileArg(a);
                 RequireServerStopped(SettingsRoots().Server);
                 var text = Str(a, "text") ?? throw new ArgumentException("Nothing to save.");
-                var backup = await Task.Run(() => ModSettings.Save(file, text, SettingsBackups, root, rel));
+                var backup = await Task.Run(() => ModSettings.Save(file, text, SettingsBackups, key, rel));
                 return new
                 {
                     log = new[] { $"Saved {Path.GetFileName(file)}." + (backup.Length > 0 ? " The old version is kept: \"Undo my last save\" puts it back." : ""), "Start the server for the mod to use it." },
                     changed = File.GetLastWriteTime(file),
-                    backups = ModSettings.Backups(SettingsBackups, root, rel).Count,
+                    backups = ModSettings.Backups(SettingsBackups, key, rel).Count,
                 };
             }
             case "modsettings.undo":
             {
-                var (file, root, rel) = SettingsFileArg(a);
+                var (file, key, rel) = SettingsFileArg(a);
                 RequireServerStopped(SettingsRoots().Server);
-                var text = await Task.Run(() => ModSettings.Restore(file, SettingsBackups, root, rel));
+                var text = await Task.Run(() => ModSettings.Restore(file, SettingsBackups, key, rel));
                 return new
                 {
                     text, log = new[] { $"Put back {Path.GetFileName(file)} as it was before your last save here." },
                     changed = File.GetLastWriteTime(file),
-                    backups = ModSettings.Backups(SettingsBackups, root, rel).Count,
+                    backups = ModSettings.Backups(SettingsBackups, key, rel).Count,
                 };
             }
             default:

@@ -12,6 +12,7 @@ public partial class MainWindow : Window
     private readonly string? _startupFile;
     private Bridge? _bridge;
     private bool _dirty;
+    private string _otherUnsaved = "";
     private bool _allowClose;
     private string _docTitle = "Untitled";
 
@@ -71,11 +72,15 @@ public partial class MainWindow : Window
             Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
     }
 
-    /// <summary>Called by the editor whenever the project's name or saved state changes.</summary>
-    public void SetDocState(string title, bool dirty)
+    /// <summary>
+    /// Called by the editor whenever the project's name or saved state changes. other: unsaved work outside the
+    /// project (a mod's settings file, loot tiers), which closing would lose.
+    /// </summary>
+    public void SetDocState(string title, bool dirty, string other = "")
     {
         _docTitle = string.IsNullOrWhiteSpace(title) ? "Untitled" : title;
         _dirty = dirty;
+        _otherUnsaved = other.Length > 300 ? other[..300] : other;
         Title = $"{(dirty ? "● " : "")}{_docTitle} – DayZ AIO";
     }
 
@@ -87,7 +92,15 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (_allowClose || !_dirty || _bridge == null) return;
+        if (_allowClose || _bridge == null) return;
+        if (_otherUnsaved.Length > 0)
+        {
+            // these are saved on their own pages, so the question is only whether to lose them
+            var lose = MessageBox.Show(this, $"You haven't saved {_otherUnsaved}. Close DayZ AIO anyway? Those changes are lost.", "DayZ AIO",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (lose != MessageBoxResult.Yes) { e.Cancel = true; return; }
+        }
+        if (!_dirty) return;
         var r = MessageBox.Show(this, $"Save changes to {_docTitle} before closing?", "DayZ AIO",
             MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
         if (r == MessageBoxResult.No) return;

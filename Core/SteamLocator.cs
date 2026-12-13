@@ -113,9 +113,13 @@ public static partial class SteamLocator
     {
         var dir = Path.Combine(serverDir, "mpmissions");
         if (!Directory.Exists(dir)) return new();
-        return Directory.GetDirectories(dir)
-            .Where(d => File.Exists(Path.Combine(d, "cfgeconomycore.xml")))
-            .Select(Path.GetFileName).OfType<string>()
-            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+        try
+        {
+            return Directory.GetDirectories(dir)
+                .Where(d => File.Exists(Path.Combine(d, "cfgeconomycore.xml")))
+                .Select(Path.GetFileName).OfType<string>()
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(); } // a folder Windows won't let us read
     }
 }

@@ -555,3 +555,177 @@ public class AppFoldersTests
         Assert.Equal(Path.Combine(t.Path, "DayZ AIO"), AppFolders.Keep(t.Path, "DayZ AIO", AppFolders.OldDocuments));
     }
 }
+
+public class ServerFolderSafetyTests
+{
+    private static byte[] B(string s) => Encoding.UTF8.GetBytes(s);
+
+    private static (TempDir T, string Server, string Mission) Server()
+    {
+        var t = new TempDir();
+        var server = t.Sub("server");
+        var mission = System.IO.Path.Combine(server, "mpmissions", "dayzOffline.chernarusplus");
+        Directory.CreateDirectory(mission);
+        File.WriteAllText(System.IO.Path.Combine(mission, "cfgeconomycore.xml"), "<economycore>\n</economycore>\n");
+        return (t, server, mission);
+    }
+
+    private static string Build(TempDir t, string mod, params string[] ceFiles) =>
+        ModFiles.WriteBuild(t.Sub("out"), mod, new[] { ($"@{mod}/addons/{mod}.pbo", B("pbo")) }
+            .Concat(ceFiles.Select(f => ($"server/{f}", B($"<{f}/>")))).ToArray());
+
+    [Fact]
+    public void LeavesAnotherModsCeFolderAlone()
+    {
+        var (t, server, mission) = Server();
+        using var _ = t;
+        // DayZ Expansion keeps its loot in expansion_ce: a mod named Expansion must not touch it
+        var theirs = System.IO.Path.Combine(mission, "expansion_ce");
+        Directory.CreateDirectory(theirs);
+        File.WriteAllText(System.IO.Path.Combine(theirs, "expansion_types.xml"), "theirs");
+        File.WriteAllText(System.IO.Path.Combine(theirs, "types.xml"), "theirs too");
+        var log = ModFiles.InstallToServer(Build(t, "Expansion", "types.xml"), "Expansion", server, "dayzOffline.chernarusplus");
+        Assert.Contains(log, l => l.Contains("another mod uses that folder"));
+        Assert.Equal("theirs too", File.ReadAllText(System.IO.Path.Combine(theirs, "types.xml")));
+        Assert.True(File.Exists(System.IO.Path.Combine(theirs, "expansion_types.xml")));
+        Assert.False(File.Exists(System.IO.Path.Combine(theirs, ModFiles.CeMarker)));
+        Assert.Equal("<economycore>\n</economycore>\n", File.ReadAllText(System.IO.Path.Combine(mission, "cfgeconomycore.xml")));
+        // a build without loot settings doesn't remove it either
+        ModFiles.InstallToServer(Build(t, "Expansion"), "Expansion", server, "dayzOffline.chernarusplus");
+        Assert.True(File.Exists(System.IO.Path.Combine(theirs, "expansion_types.xml")));
+    }
+
+    [Fact]
+    public void KeepsTheCeFolderAndItsListInStepWithTheBuild()
+    {
+        var (t, server, mission) = Server();
+        using var _ = t;
+        var ce = System.IO.Path.Combine(mission, "mymod_ce");
+        var coreFile = System.IO.Path.Combine(mission, "cfgeconomycore.xml");
+        ModFiles.InstallToServer(Build(t, "MyMod", "types.xml", "events.xml"), "MyMod", server, "dayzOffline.chernarusplus");
+        Assert.True(File.Exists(System.IO.Path.Combine(ce, ModFiles.CeMarker)));
+        Assert.Contains("events.xml", File.ReadAllText(coreFile));
+
+        // events changes undone: the file and its entry go, types stays
+        var log = ModFiles.InstallToServer(Build(t, "MyMod", "types.xml"), "MyMod", server, "dayzOffline.chernarusplus");
+        Assert.False(File.Exists(System.IO.Path.Combine(ce, "events.xml")));
+        Assert.True(File.Exists(System.IO.Path.Combine(ce, "types.xml")));
+        var core = File.ReadAllText(coreFile);
+        Assert.DoesNotContain("events.xml", core);
+        Assert.Contains("<file name=\"types.xml\" type=\"types\" />", core);
+        Assert.Contains(log, l => l.Contains("Registered"));
+
+        // something the server owner put in the folder stays
+        File.WriteAllText(System.IO.Path.Combine(ce, "notes.txt"), "mine");
+        // no loot settings at all: the folder's files and its entry go
+        log = ModFiles.InstallToServer(Build(t, "MyMod"), "MyMod", server, "dayzOffline.chernarusplus");
+        Assert.Contains(log, l => l.Contains("were removed"));
+        Assert.False(File.Exists(System.IO.Path.Combine(ce, "types.xml")));
+        Assert.True(File.Exists(System.IO.Path.Combine(ce, "notes.txt")));
+        Assert.DoesNotContain("mymod_ce", File.ReadAllText(coreFile));
+        Assert.Contains("</economycore>", File.ReadAllText(coreFile));
+    }
+
+    [Fact]
+    public void TakesOverACeFolderFromBeforeTheMarker()
+    {
+        var (t, server, mission) = Server();
+        using var _ = t;
+        // installed by an older version: only our files, no marker
+        var ce = System.IO.Path.Combine(mission, "mymod_ce");
+        Directory.CreateDirectory(ce);
+        File.WriteAllText(System.IO.Path.Combine(ce, "types.xml"), "old");
+        File.WriteAllText(System.IO.Path.Combine(ce, "cfgspawnabletypes.xml"), "old");
+        Assert.True(ModFiles.CeFolderIsOurs(ce));
+        ModFiles.InstallToServer(Build(t, "MyMod", "types.xml"), "MyMod", server, "dayzOffline.chernarusplus");
+        Assert.Equal("<types.xml/>", File.ReadAllText(System.IO.Path.Combine(ce, "types.xml")));
+        Assert.False(File.Exists(System.IO.Path.Combine(ce, "cfgspawnabletypes.xml")));
+        Assert.True(File.Exists(System.IO.Path.Combine(ce, ModFiles.CeMarker)));
+    }
+
+    [Fact]
+    public void ACeBlockCanBeTakenOut()
+    {
+        var xml = "<economycore>\r\n\t<ce folder=\"a_ce\">\r\n\t\t<file name=\"types.xml\" type=\"types\" />\r\n\t</ce>\r\n\t<ce folder=\"b_ce\">\r\n\t</ce>\r\n</economycore>\r\n";
+        var (text, changed) = ConfigPatcher.RemoveCeFolder(xml, "a_ce");
+        Assert.True(changed);
+        Assert.Equal("<economycore>\r\n\t<ce folder=\"b_ce\">\r\n\t</ce>\r\n</economycore>\r\n", text);
+        Assert.False(ConfigPatcher.RemoveCeFolder(text, "a_ce").Changed);
+    }
+
+    [Fact]
+    public void NeverReplacesAMissionItDidntMake()
+    {
+        using var t = new TempDir();
+        var server = t.Sub("server");
+        var missions = System.IO.Path.Combine(server, "mpmissions");
+        // DayZ's own maps can't be map names at all
+        foreach (var n in new[] { "chernarusplus", "Enoch", "SAKHAL", "livonia" }) Assert.Contains(n, RealMap.MissionWriter.ReservedNames);
+        // not there yet: fine
+        Assert.True(RealMap.MissionWriter.MayReplace(server, "dayzOffline.bled", "Bled"));
+        // someone else's mission of that name (say, a modded map's): never
+        var other = System.IO.Path.Combine(missions, "dayzOffline.bled");
+        Directory.CreateDirectory(System.IO.Path.Combine(other, "storage_1"));
+        Assert.False(RealMap.MissionWriter.MayReplace(server, "dayzOffline.bled", "Bled"));
+        // a server cfg of ours that starts another mission doesn't make it ours
+        File.WriteAllText(System.IO.Path.Combine(server, RealMap.MissionWriter.ServerCfg("Bled")), "template = \"dayzOffline.chernarusplus\";\n");
+        Assert.False(RealMap.MissionWriter.MayReplace(server, "dayzOffline.bled", "Bled"));
+        // packed by a version before the marker: our cfg starts it
+        File.WriteAllText(System.IO.Path.Combine(server, RealMap.MissionWriter.ServerCfg("Bled")), "hostname = \"x\";\ntemplate = \"dayzOffline.bled\";\n");
+        Assert.True(RealMap.MissionWriter.MayReplace(server, "dayzOffline.bled", "Bled"));
+        // marked
+        File.Delete(System.IO.Path.Combine(server, RealMap.MissionWriter.ServerCfg("Bled")));
+        RealMap.MissionWriter.Mark(other, "Bled");
+        Assert.True(RealMap.MissionWriter.MayReplace(server, "dayzOffline.bled", "Bled"));
+    }
+
+    [Fact]
+    public void NeverReplacesAnotherModsFolder()
+    {
+        var (t, server, _) = Server();
+        using var _t = t;
+        // the server already runs the Trader mod: a mod of yours named Trader mustn't delete it
+        var theirs = System.IO.Path.Combine(server, "@Trader");
+        Directory.CreateDirectory(System.IO.Path.Combine(theirs, "addons"));
+        File.WriteAllText(System.IO.Path.Combine(theirs, "addons", "Trader.pbo"), "someone else's mod");
+        File.WriteAllText(System.IO.Path.Combine(theirs, "mod.cpp"), "name = \"Trader\";");
+        var build = Build(t, "Trader");
+        var e = Assert.Throws<InvalidOperationException>(() => ModFiles.InstallToServer(build, "Trader", server, "dayzOffline.chernarusplus"));
+        Assert.Contains("another mod's folder", e.Message);
+        Assert.Equal("someone else's mod", File.ReadAllText(System.IO.Path.Combine(theirs, "addons", "Trader.pbo")));
+        Assert.False(File.Exists(System.IO.Path.Combine(theirs, ModFiles.InstallMarker)));
+
+        // a Workshop mod linked into the server folder isn't replaced either
+        var workshop = t.Sub("workshop", "1559212036");
+        Directory.CreateDirectory(workshop);
+        File.WriteAllText(System.IO.Path.Combine(workshop, "meta.cpp"), "cf");
+        Directory.CreateSymbolicLink(System.IO.Path.Combine(server, "@CF"), workshop);
+        Assert.Throws<InvalidOperationException>(() => ModFiles.InstallModFolder(Build(t, "CF"), "CF", server));
+        Assert.Equal("cf", File.ReadAllText(System.IO.Path.Combine(workshop, "meta.cpp")));
+    }
+
+    [Fact]
+    public void ReplacesItsOwnInstallsOldAndNew()
+    {
+        var (t, server, _) = Server();
+        using var _t = t;
+        // installed now: marked, and replaced the next time
+        var build = Build(t, "MyMod");
+        ModFiles.InstallModFolder(build, "MyMod", server);
+        Assert.True(File.Exists(System.IO.Path.Combine(server, "@MyMod", ModFiles.InstallMarker)));
+        File.WriteAllText(System.IO.Path.Combine(build, "@MyMod", "addons", "MyMod.pbo"), "new build");
+        ModFiles.InstallModFolder(build, "MyMod", server);
+        Assert.Equal("new build", File.ReadAllText(System.IO.Path.Combine(server, "@MyMod", "addons", "MyMod.pbo")));
+
+        // installed by a version before the marker: its PBO says DayZ Mod Maker (or DayZ AIO) made it
+        foreach (var (mod, pbo) in new[] { ("OldMod", "\0prefix\0OldMod\0config.cpp\0// OldMod - made with DayZ Mod Maker\n"), ("Bled", "\0prefix\0Bled\0dzmm_map.txt\0world.wrp\0") })
+        {
+            var old = System.IO.Path.Combine(server, "@" + mod, "addons");
+            Directory.CreateDirectory(old);
+            File.WriteAllText(System.IO.Path.Combine(old, mod + ".pbo"), pbo);
+            Assert.True(ModFiles.ModFolderIsOurs(System.IO.Path.Combine(server, "@" + mod), mod));
+            ModFiles.InstallModFolder(Build(t, mod), mod, server);
+            Assert.Equal("pbo", File.ReadAllText(System.IO.Path.Combine(old, mod + ".pbo")));
+        }
+    }
+}

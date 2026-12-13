@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -151,18 +152,52 @@ public static class ModSettings
         catch (System.Xml.XmlException e) { return $"It isn't valid XML (line {e.LineNumber}): {e.Message}"; }
     }
 
-    /// <summary>Where the backups of one file go: backupsDir\root\rel.</summary>
+    /// <summary>
+    /// The backup folder name of one settings folder: its kind and a short code of its full path, so two servers or
+    /// two missions never share backups ("mission-dayzOffline.enoch-1a2b3c4d"). Undo then only puts back a file's own versions.
+    /// </summary>
+    public static string BackupKey(string root, string dir)
+    {
+        var full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var code = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(full.ToLowerInvariant())))[..8].ToLowerInvariant();
+        var name = root == Mission ? Regex.Replace(Path.GetFileName(full), @"[^\w.-]", "_") + "-" : "";
+        return $"{root}-{name}{code}";
+    }
+
+    /// <summary>Where the backups of one file go: backupsDir\key\rel.</summary>
     public static string BackupFolder(string backupsDir, string root, string rel) =>
         Path.Combine(backupsDir, root, Path.GetDirectoryName(rel.Replace('/', Path.DirectorySeparatorChar)) ?? "");
 
-    /// <summary>The backups of a file, newest first.</summary>
+    /// <summary>The backups of a file, newest first (only its own: "a.json" doesn't pick up those of "a.json.old.json").</summary>
     public static List<string> Backups(string backupsDir, string root, string rel)
     {
         var dir = BackupFolder(backupsDir, root, rel);
         if (!Directory.Exists(dir)) return new List<string>();
         var name = Path.GetFileName(rel);
-        return Directory.GetFiles(dir, name + ".*.bak").OrderByDescending(f => f, StringComparer.Ordinal).ToList();
+        var own = new Regex("^" + Regex.Escape(name) + @"\.\d{8}-\d{6}-\d{3}\.bak$", RegexOptions.IgnoreCase);
+        return Directory.GetFiles(dir, name + ".*.bak").Where(f => own.IsMatch(Path.GetFileName(f)))
+            .OrderByDescending(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase).ToList();
     }
+
+    /// <summary>A settings file's text and how it is stored (see Decode).</summary>
+    public static (string Text, Encoding Encoding) ReadText(string file) => Decode(File.ReadAllBytes(file));
+
+    /// <summary>
+    /// Text from a file's bytes, and the encoding to save it back with: UTF-8 (with a byte order mark only if it had one),
+    /// UTF-16 when it starts with that mark, and otherwise (an old Windows code page) Latin-1, which gives back every byte
+    /// that wasn't changed exactly, so accented letters in such files aren't lost by saving.
+    /// </summary>
+    public static (string Text, Encoding Encoding) Decode(byte[] b)
+    {
+        if (b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) return (new UTF8Encoding(false).GetString(b, 3, b.Length - 3), new UTF8Encoding(true));
+        if (b.Length >= 2 && b[0] == 0xFF && b[1] == 0xFE) return (Encoding.Unicode.GetString(b, 2, b.Length - 2), new UnicodeEncoding(false, true));
+        if (b.Length >= 2 && b[0] == 0xFE && b[1] == 0xFF) return (Encoding.BigEndianUnicode.GetString(b, 2, b.Length - 2), new UnicodeEncoding(true, true));
+        try { return (new UTF8Encoding(false, true).GetString(b), new UTF8Encoding(false)); }
+        catch (DecoderFallbackException) { return (Encoding.Latin1.GetString(b), Encoding.Latin1); }
+    }
+
+    /// <summary>True for a file kept in an old Windows code page (read as Latin-1).</summary>
+    public static bool IsOldCodePage(Encoding e) => e.CodePage == Encoding.Latin1.CodePage;
 
     /// <summary>Saves a settings file after checking it; the old version goes to the backups first (the last 20 are kept).</summary>
     public static string Save(string file, string text, string backupsDir, string root, string rel)
@@ -170,20 +205,20 @@ public static class ModSettings
         var kind = KindOf(file);
         if (Problem(kind, text) is string why) throw new InvalidDataException(why + " Nothing was saved.");
         string? backup = null;
-        bool bom = false;
+        Encoding encoding = new UTF8Encoding(false);
         if (File.Exists(file))
         {
             var old = File.ReadAllBytes(file);
-            bom = old.Length >= 3 && old[0] == 0xEF && old[1] == 0xBB && old[2] == 0xBF;
+            encoding = Decode(old).Encoding;
             var dir = BackupFolder(backupsDir, root, rel);
             Directory.CreateDirectory(dir);
             backup = Path.Combine(dir, $"{Path.GetFileName(rel)}.{DateTime.Now:yyyyMMdd-HHmmss-fff}.bak");
             File.WriteAllBytes(backup, old);
             foreach (var extra in Backups(backupsDir, root, rel).Skip(20)) File.Delete(extra);
         }
-        // with a byte order mark only if the file had one
+        // stored the way the file was (a byte order mark only if it had one)
         var tmp = file + ".dzmm-tmp";
-        File.WriteAllText(tmp, text, new UTF8Encoding(bom));
+        File.WriteAllText(tmp, text, encoding);
         File.Move(tmp, file, true);
         return backup ?? "";
     }
@@ -195,6 +230,6 @@ public static class ModSettings
         var bytes = File.ReadAllBytes(last);
         File.WriteAllBytes(file, bytes);
         File.Delete(last);
-        return File.ReadAllText(file);
+        return ReadText(file).Text;
     }
 }

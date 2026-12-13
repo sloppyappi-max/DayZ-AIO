@@ -13,6 +13,8 @@
     if (!s) s = 'MyMod';
     if (!/^[A-Za-z]/.test(s)) s = 'M' + s;
     if (RESERVED.has(s.toLowerCase())) s += 'Mod';
+    // the game's own file prefixes (dz\…, scripts\…, core\…, bin\…): a mod named like one would load over the game's files
+    if (/^(dz|scripts|core|bin)$/i.test(s)) s += 'Mod';
     // DZ_ is DayZ's own prefix (DZ_Data, DZ_Scripts...): a mod with one of those names would replace part of the game
     if (/^DZ_/i.test(s)) s = 'My' + s;
     return s;

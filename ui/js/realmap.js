@@ -61,9 +61,15 @@
     if (!n) return 'RealMap';
     if (!/^[A-Za-z]/.test(n)) n = 'Map' + n;
     n = n.slice(0, 32);
-    return /^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(n) && !/^(dz|bin|core|temp|scripts|a3|ca|mods|missions)$/i.test(n) ? n : 'RealMap';
+    if (RESERVED.test(n)) n = n + 'Map';
+    return validName(n) ? n : 'RealMap';
   }
-  const validName = (n) => /^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(n) && !/^(dz|bin|core|temp|scripts|a3|ca|mods|missions)$/i.test(n);
+  // DayZ's own maps (a map's mission, dayzOffline.<name>, would replace theirs) and folder names DayZ uses: as MissionWriter.ReservedNames
+  const RESERVED = /^(chernarusplus|chernarus|enoch|livonia|sakhal|empty|dz|bin|core|temp|scripts|a3|ca|mods|missions)$/i;
+  const validName = (n) => /^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(n) && !RESERVED.test(n);
+  const nameHint = (n) => validName(n) ? 'The mod (@' + esc(n) + '), world and mission name. Letters, numbers and _.'
+    : RESERVED.test(n) ? '<span class="bad">DayZ itself uses that name (one of its maps, or a folder of the game). Pick another, like ' + esc(n) + 'Map.</span>'
+      : '<span class="bad">Start with a letter; use only letters, numbers and _ (32 at most).</span>';
 
   // ------------------------------------------------------------ globe data (Natural Earth, delta-encoded)
   let LAND = null, BORDERS = null;
@@ -422,7 +428,7 @@
       <div class="card">
         <h3>2. Name it</h3>
         <div class="grid two">
-          <label class="field"><span>World name</span><input type="text" data-rmk="name" value="${esc(S.name)}" spellcheck="false" maxlength="32"><small class="hint" id="rmNameHint">${validName(S.name) ? 'The mod (@' + esc(S.name) + '), world and mission name. Letters, numbers and _.' : '<span class="bad">Start with a letter; use only letters, numbers and _ (32 at most).</span>'}</small></label>
+          <label class="field"><span>World name</span><input type="text" data-rmk="name" value="${esc(S.name)}" spellcheck="false" maxlength="32"><small class="hint" id="rmNameHint">${nameHint(S.name)}</small></label>
           <label class="field"><span>Name shown in game</span><input type="text" data-rmk="title" value="${esc(S.title)}" maxlength="60" placeholder="${esc(S.name)}"></label>
         </div>
       </div>
@@ -1298,7 +1304,7 @@
       else if (k === 'name') {
         S.name = el.value.trim(); S.nameEdited = true;
         const h = $('#rmNameHint');
-        if (h) h.innerHTML = validName(S.name) ? 'The mod (@' + esc(S.name) + '), world and mission name. Letters, numbers and _.' : '<span class="bad">Start with a letter; use only letters, numbers and _ (32 at most).</span>';
+        if (h) h.innerHTML = nameHint(S.name);
         const b = root.querySelector('[data-rm="build"]'); if (b) b.disabled = !(S.place && validName(S.name) && !busy());
       } else if (k === 'title') { S.title = el.value; S.nameEdited = true; }
       else if (k === 'size') { S.size = +el.value; if (S.size < 10240) S.highDetail = false; paintSide(); redraw(); }
@@ -1346,5 +1352,8 @@
     else paintJob();
   }
 
-  window.DZRealMap = { html, mount, progress, nameFrom };
+  /** What isn't saved on this page, for the warning when the app closes ('' when nothing). */
+  const unsaved = () => (loot && loot.dirty ? `the loot tiers of ${loot.name} on the Real-world map page` : '');
+
+  window.DZRealMap = { html, mount, progress, nameFrom, unsaved };
 })();

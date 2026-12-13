@@ -15,6 +15,37 @@ public static class MissionWriter
 
     public static string MissionName(string mapName) => "dayzOffline." + mapName.ToLowerInvariant();
 
+    /// <summary>
+    /// World names a map can't have: DayZ's own maps (their missions are dayzOffline.&lt;name&gt;, which a map's mission
+    /// would replace) and folder names DayZ itself uses.
+    /// </summary>
+    public static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chernarusplus", "chernarus", "enoch", "livonia", "sakhal", "empty",
+        "DZ", "Bin", "Core", "Temp", "Scripts", "A3", "CA", "Mods", "Missions",
+    };
+
+    /// <summary>The copy of serverDZ.cfg that starts the server on a map (in the server folder).</summary>
+    public static string ServerCfg(string mapName) => "dzmm_" + mapName.ToLowerInvariant() + ".cfg";
+
+    /// <summary>
+    /// Whether serverDir\mpmissions\mission may be replaced by a map's mission: it isn't there, or DayZ AIO put it there
+    /// (its marker, or for maps packed before the marker, the server .cfg written with it that starts that mission).
+    /// Any other mission of that name, with its saved world, is someone else's and must be left alone.
+    /// </summary>
+    public static bool MayReplace(string serverDir, string mission, string mapName)
+    {
+        var dest = Path.Combine(serverDir, "mpmissions", mission);
+        if (!Directory.Exists(dest) || File.Exists(Path.Combine(dest, MapPacker.Marker))) return true;
+        var cfg = Path.Combine(serverDir, ServerCfg(mapName));
+        return File.Exists(cfg) && string.Equals(ConfigPatcher.GetCfgValue(File.ReadAllText(cfg), "template")?.Trim('"'), mission, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Marks a mission folder as one of DayZ AIO's map missions (see <see cref="MayReplace"/>).</summary>
+    public static void Mark(string missionDir, string mapName) =>
+        File.WriteAllText(Path.Combine(missionDir, MapPacker.Marker),
+            $"The server mission of the map {mapName}, made by DayZ AIO's real-world map maker. Packing the map again replaces this folder.\r\n");
+
     private static string F(double v) => v.ToString("0.000000", CultureInfo.InvariantCulture);
     private static string F1(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
 
@@ -23,6 +54,7 @@ public static class MissionWriter
     {
         var log = new List<string>();
         CopyMission(baseMission, outDir);
+        Mark(outDir, w.Options.Name);
         log.Add($"Copied the {Path.GetFileName(baseMission)} mission (loot, items and events stay as they are).");
 
         // fruit trees, bushes and other loot clusters sit on Chernarus' own objects

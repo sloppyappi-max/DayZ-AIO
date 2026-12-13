@@ -38,6 +38,7 @@
         const p = pending.get(m.id);
         pending.delete(m.id);
         if (m.ok) p.resolve(m.result); else p.reject(new Error(m.error || 'Something went wrong'));
+        setTimeout(otherWork, 0); // a save on another page may have just finished
       } else if (m.event === 'realmap.progress') {
         if (window.DZRealMap) window.DZRealMap.progress(m);
       } else if (m.event === 'saveAndClose') {
@@ -58,9 +59,16 @@
     updateTitle();
   }
   function fileName(p) { return p ? p.split(/[\\/]/).pop() : ''; }
+  // unsaved work outside the project (a settings file, loot tiers): the window warns before closing
+  let otherUnsaved = '';
+  function otherWork() {
+    const s = [window.DZModSettings, window.DZRealMap].map((m) => (m && m.unsaved ? m.unsaved() : '')).filter(Boolean).join(' and ');
+    if (s !== otherUnsaved) { otherUnsaved = s; updateTitle(); }
+  }
+  if (DESKTOP) ['input', 'change', 'click', 'pointerup', 'keyup'].forEach((t) => document.addEventListener(t, () => setTimeout(otherWork, 0), true));
   function updateTitle() {
     const name = doc.path ? fileName(doc.path).replace(/\.dzmod(\.json)?$|\.json$/i, '') : (P.meta.name || 'Untitled') + ' (not saved)';
-    if (DESKTOP) call('app.state', { title: name, dirty: doc.dirty }).catch(() => {});
+    if (DESKTOP) call('app.state', { title: name, dirty: doc.dirty, other: otherUnsaved }).catch(() => {});
     else document.title = (doc.dirty ? '● ' : '') + name + ' – DayZ AIO';
   }
   let paths = null;   // DayZ / server / tools folders (desktop)
@@ -2562,6 +2570,7 @@
         paths = s.paths;
         associated = s.associated !== false;
         steamId = s.steamId || null;
+        if (s.openError) notify(s.openError, 'e');
         // a double-clicked .dzmod file; don't silently replace unsaved work from last time
         if (s.open && (!doc.dirty || (await ask(`Your last project has unsaved changes. Open ${s.open.name} anyway? Choose No to keep working on the last project.`)))) {
           try { openProject(s.open.text, s.open.path); return; } catch (err) { notify('Could not open ' + s.open.name, 'e'); }

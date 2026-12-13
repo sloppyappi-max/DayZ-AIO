@@ -98,5 +98,79 @@ public class ModSettingsTests
         Assert.False(File.Exists(file + ".dzmm-tmp"));
     }
 
+    [Fact]
+    public void KeepsEachFoldersBackupsApart()
+    {
+        using var t = new TempDir();
+        var chernarus = Path.Combine(t.Path, "server", "mpmissions", "dayzOffline.chernarusplus");
+        var livonia = Path.Combine(t.Path, "server", "mpmissions", "dayzOffline.enoch");
+        var a = ModSettings.BackupKey(ModSettings.Mission, chernarus);
+        var b = ModSettings.BackupKey(ModSettings.Mission, livonia);
+        Assert.NotEqual(a, b);
+        Assert.StartsWith("mission-dayzOffline.chernarusplus-", a);
+        Assert.Equal(a, ModSettings.BackupKey(ModSettings.Mission, chernarus + Path.DirectorySeparatorChar));
+        Assert.NotEqual(ModSettings.BackupKey(ModSettings.Profiles, Path.Combine(t.Path, "one", "profiles")),
+                        ModSettings.BackupKey(ModSettings.Profiles, Path.Combine(t.Path, "two", "profiles")));
+
+        // a save in one mission can't be put back into the other
+        var backups = Path.Combine(t.Path, "backups");
+        var fa = Path.Combine(chernarus, "cfggameplay.json");
+        var fb = Path.Combine(livonia, "cfggameplay.json");
+        Write(fa, "{\"x\": 1}");
+        Write(fb, "{\"x\": 5}");
+        ModSettings.Save(fa, "{\"x\": 2}", backups, a, "cfggameplay.json");
+        Assert.Single(ModSettings.Backups(backups, a, "cfggameplay.json"));
+        Assert.Empty(ModSettings.Backups(backups, b, "cfggameplay.json"));
+        Assert.Throws<FileNotFoundException>(() => ModSettings.Restore(fb, backups, b, "cfggameplay.json"));
+        Assert.Contains("5", File.ReadAllText(fb));
+    }
+
+    [Fact]
+    public void ABackupIsOnlyItsOwnFiles()
+    {
+        using var t = new TempDir();
+        var backups = Path.Combine(t.Path, "backups");
+        var dir = Path.Combine(t.Path, "profiles", "Mod");
+        Write(Path.Combine(dir, "a.json"), "{\"v\": 1}");
+        Write(Path.Combine(dir, "a.json.old.json"), "{\"v\": 9}");
+        ModSettings.Save(Path.Combine(dir, "a.json.old.json"), "{\"v\": 10}", backups, "profiles", "Mod/a.json.old.json");
+        Assert.Empty(ModSettings.Backups(backups, "profiles", "Mod/a.json"));
+        Assert.Single(ModSettings.Backups(backups, "profiles", "Mod/a.json.old.json"));
+    }
+
+    [Fact]
+    public void SavesAFileTheWayItWasStored()
+    {
+        using var t = new TempDir();
+        var backups = Path.Combine(t.Path, "backups");
+
+        // an old Windows code page: "café" in Windows-1252 isn't UTF-8, and the bytes that weren't changed come back exactly
+        var cfg = Path.Combine(t.Path, "profiles", "Mod", "messages.txt");
+        var oldBytes = new byte[] { (byte)'c', (byte)'a', (byte)'f', 0xE9, (byte)'\n', 0x80, (byte)'5', (byte)'\n' };
+        File.WriteAllBytes(EnsureDir(cfg), oldBytes);
+        var (text, enc) = ModSettings.ReadText(cfg);
+        Assert.True(ModSettings.IsOldCodePage(enc));
+        Assert.DoesNotContain('\uFFFD', text);
+        ModSettings.Save(cfg, text + "more\n", backups, "profiles", "Mod/messages.txt");
+        Assert.Equal(oldBytes.Concat("more\n"u8.ToArray()).ToArray(), File.ReadAllBytes(cfg));
+
+        // UTF-8 without a mark stays without one, and its letters stay UTF-8
+        var json = Path.Combine(t.Path, "profiles", "Mod", "s.json");
+        File.WriteAllBytes(json, "{\"name\": \"café\"}"u8.ToArray());
+        var (jt, je) = ModSettings.ReadText(json);
+        Assert.False(ModSettings.IsOldCodePage(je));
+        ModSettings.Save(json, jt.Replace("café", "crème"), backups, "profiles", "Mod/s.json");
+        Assert.Equal("{\"name\": \"crème\"}"u8.ToArray(), File.ReadAllBytes(json));
+
+        // UTF-16 keeps its mark and stays UTF-16
+        var xml = Path.Combine(t.Path, "profiles", "Mod", "s.xml");
+        File.WriteAllBytes(xml, new byte[] { 0xFF, 0xFE }.Concat(System.Text.Encoding.Unicode.GetBytes("<a>é</a>")).ToArray());
+        var (xt, _) = ModSettings.ReadText(xml);
+        Assert.Equal("<a>é</a>", xt);
+        ModSettings.Save(xml, "<a>ü</a>", backups, "profiles", "Mod/s.xml");
+        Assert.Equal(new byte[] { 0xFF, 0xFE }.Concat(System.Text.Encoding.Unicode.GetBytes("<a>ü</a>")).ToArray(), File.ReadAllBytes(xml));
+        Assert.Equal("<a>é</a>", ModSettings.Restore(xml, backups, "profiles", "Mod/s.xml"));
+    }
+
     private static string EnsureDir(string file) { Directory.CreateDirectory(Path.GetDirectoryName(file)!); return file; }
 }

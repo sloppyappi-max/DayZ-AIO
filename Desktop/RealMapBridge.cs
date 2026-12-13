@@ -19,7 +19,6 @@ internal sealed partial class Bridge
     private bool _scanLoaded;
 
     /// <summary>Folder names on P: that belong to DayZ or DayZ Tools.</summary>
-    private static readonly HashSet<string> ReservedMapNames = new(StringComparer.OrdinalIgnoreCase) { "DZ", "Bin", "Core", "Temp", "Scripts", "A3", "CA", "Mods", "Missions" };
 
     private const string MapFile = "map.json";
 
@@ -363,6 +362,20 @@ internal sealed partial class Bridge
     }
 
     // ------------------------------------------------------------------ packing and installing
+    /// <summary>
+    /// Before a long pack: the map's @Name folder in the server and game folders must be the map's own (or not there yet).
+    /// Installing refuses another mod's folder anyway, but only after the packing.
+    /// </summary>
+    private static void RequireOwnModFolders(string name, params string?[] targets)
+    {
+        foreach (var target in targets.OfType<string>())
+        {
+            var folder = Path.Combine(target, "@" + name);
+            if (!ModFiles.ModFolderIsOurs(folder, name))
+                throw new InvalidOperationException($"{folder} is another mod's folder (DayZ AIO didn't put it there), so nothing was changed. Make this map again under another name.");
+        }
+    }
+
     private async Task<object> PackMap(string name)
     {
         var dir = MapDir(name);
@@ -372,6 +385,10 @@ internal sealed partial class Bridge
         var server = SteamLocator.IsServerDir(_settings.ServerDir) ? _settings.ServerDir : null;
         var game = SteamLocator.IsGameDir(_settings.DayZDir) ? _settings.DayZDir : null;
         var keys = Path.Combine(AppSettings.DefaultFolder, "keys");
+        // before the long part: never replace a mission (and its saved world) that isn't this map's
+        if (server != null && ReadInfo(dir)?.Mission is string mission && !MissionWriter.MayReplace(server, mission, name))
+            throw new InvalidOperationException(NotOurMission(server, mission));
+        RequireOwnModFolders(name, server, game);
         var ct = StartJob(name);
         var progress = MapProgress("pack");
         try
@@ -408,8 +425,10 @@ internal sealed partial class Bridge
             if (missionSrc != null && Directory.Exists(missionSrc))
             {
                 var dest = Path.Combine(server, "mpmissions", mission!);
+                if (!MissionWriter.MayReplace(server, mission!, name)) throw new InvalidOperationException(NotOurMission(server, mission!));
                 if (Directory.Exists(dest)) Directory.Delete(dest, true); // a new map: the old saved world doesn't fit it
                 ModFiles.CopyDirectory(missionSrc, dest);
+                MissionWriter.Mark(dest, name);
                 l.Add($"Copied the mission to {dest}.");
                 l.Add(WriteMapCfg(server, name, mission!));
             }
@@ -437,7 +456,11 @@ internal sealed partial class Bridge
         return $"Wrote {cfg} (your serverDZ.cfg with this map's mission). serverDZ.cfg itself is unchanged.";
     }
 
-    private static string MapCfg(string name) => "dzmm_" + name.ToLowerInvariant() + ".cfg";
+    private static string MapCfg(string name) => MissionWriter.ServerCfg(name);
+
+    private static string NotOurMission(string server, string mission) =>
+        $"Your server already has a mission named {mission} ({Path.Combine(server, "mpmissions", mission)}) that DayZ AIO didn't make. " +
+        "Packing would replace it and its saved world, so nothing was changed. Make this map again under another name.";
 
     // ------------------------------------------------------------------ state
     private object MapState()
@@ -539,7 +562,8 @@ internal sealed partial class Bridge
     {
         var name = Str(a, "name") ?? "";
         if (!TerrainWriter.ValidName(name)) throw new ArgumentException("The map name must start with a letter and use only letters, numbers and _ (32 at most).");
-        if (ReservedMapNames.Contains(name)) throw new ArgumentException($"\"{name}\" is a folder name DayZ itself uses. Pick another map name.");
+        if (MissionWriter.ReservedNames.Contains(name))
+            throw new ArgumentException($"\"{name}\" is a name DayZ itself uses (one of its own maps, or a folder of the game). Pick another map name, like {name}Map.");
         return name;
     }
 

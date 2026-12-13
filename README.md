@@ -67,6 +67,8 @@ a new one from a real place) and **Finish** (build and test).
    island. Pick a size from 2.5 km to 20 km across (Chernarus is 15 km). **Look at the real heights** shows the
    square's hills, valleys and coast on the globe before anything is made.
 2. **Name it**: the world name (also the mod `@Name` and the mission `dayzOffline.name`) and the name shown in game.
+   Names DayZ itself uses (Chernarus, Enoch, Livonia, Sakhal and a few of its folders) are refused, so a new map can
+   never replace an official one: a place called Enoch gets the name EnochMap.
 3. **What goes on it**: roads, trails, buildings, forests, water, walls and fences, power lines; how thick the woods
    are, how steep the hills, and a number that varies trees and look-alike buildings.
 4. **Make the map**: downloads the real heights ([AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/))
@@ -256,8 +258,11 @@ Only when you click the button for it:
 - **Install on server**: copies `@YourMod` and its key into the DayZ Server folder, copies the loot files
   (`types.xml`, `cfgspawnabletypes.xml`, `events.xml`) into `mpmissions\<mission>\yourmod_ce`, registers them in the
   mission's `cfgeconomycore.xml`, and changes the economy values you set in `mpmissions\<mission>\db\globals.xml`
-  (a dated backup of each file is made first).
-- **Copy to DayZ**: copies `@YourMod` into the DayZ game folder.
+  (a dated backup of each file is made first). Loot files you take out of the mod are taken off the server too.
+  It only ever replaces folders it put there itself (it leaves a small `dzmm_installed.txt` / `dzmm_ce.txt` in them):
+  if another mod already has an `@YourMod` or `yourmod_ce` folder (say your mod is called Trader and the server runs
+  the Trader mod), that folder is left alone and the app asks you to give your mod another name.
+- **Copy to DayZ**: copies `@YourMod` into the DayZ game folder (by the same rule: only its own folder is replaced).
 - **Set up for local testing** (also part of Quick test): sets `verifySignatures = 0` in `serverDZ.cfg`, so an
   unsigned test mod can join (a dated backup is made first). Undo this before letting other players join that server.
 - **Play** starts DayZ with BattlEye the same way the DayZ Launcher does: `DayZ_BE.exe 0 1 1 -exe DayZ_x64.exe ...`
@@ -285,14 +290,18 @@ Only when you click the button for it:
   and removes both when it's done (the results are kept in `%AppData%\DayZAIO\dayz_buildings.json`, the
   server's logs of the run in `dzmm_scan_profiles`). **Pack and install** copies the map's files to `P:\<Name>`
   (a folder of that name that this app didn't make is never replaced), puts `@Name` and its key on the server and
-  in the game folder, replaces `mpmissions\dayzOffline.<name>` (so a new map starts with a fresh world), and writes
+  in the game folder, replaces `mpmissions\dayzOffline.<name>` (so a new map starts with a fresh world; only a mission
+  this app made: a map can't be named like one of DayZ's own, such as Enoch or Chernarus), and writes
   `dzmm_<name>.cfg`, a copy of your `serverDZ.cfg` with the map's mission. `serverDZ.cfg` itself isn't changed.
   **Save loot tiers** replaces `areaflags.map` in the map's mission and in `mpmissions\dayzOffline.<name>`.
   **Make navmesh** writes `mpmissions\empty.<name>` and `dzmm_navmesh.cfg` into the **game** folder, runs
   `DayZDiag_x64.exe` with them (profile in `dzmm_navmesh_profile`) and NavMeshGenerator, saves the navmesh to
   `P:\<Name>\navmesh`, and removes the mission, config and profile when it's done.
-- **Mod settings**: only changes the files you save. Before each save the old version goes to
-  `%AppData%\DayZAIO\settings backups` (the last 20 of each file are kept).
+- **Mod settings**: only changes the files you save, and keeps each in its own text format (UTF-8 with or without a
+  byte order mark, UTF-16, or an old Windows code page). Before each save the old version goes to
+  `%AppData%\DayZAIO\settings backups`, kept apart for each server folder and mission, so **Undo my last save** only
+  ever puts back that file's own versions (the last 20 of each file are kept). Closing the app with a settings file
+  or loot tiers not saved asks first.
 
 ## Settings in game
 

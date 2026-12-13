@@ -65,15 +65,19 @@ internal sealed partial class Bridge
             case "app.startup":
             {
                 object? open = null;
+                string? openError = null;
                 if (_startupFile != null)
                 {
-                    open = ReadProject(_startupFile);
+                    // a double-clicked file that can't be read mustn't stop the rest of the start (folders, Steam ID)
+                    try { open = ReadProject(_startupFile); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                    { openError = $"Couldn't open {Path.GetFileName(_startupFile)}: {ex.Message}"; }
                     _startupFile = null;
                 }
-                return new { version = typeof(Bridge).Assembly.GetName().Version?.ToString(3), paths = PathsInfo(), open, associated = IsAssociated(), steamId = SteamLocator.CurrentUserId(SteamPath()) };
+                return new { version = typeof(Bridge).Assembly.GetName().Version?.ToString(3), paths = PathsInfo(), open, openError, associated = IsAssociated(), steamId = SteamLocator.CurrentUserId(SteamPath()) };
             }
             case "app.state":
-                _win.SetDocState(Str(a, "title") ?? "Untitled", a.TryGetProperty("dirty", out var d) && d.GetBoolean());
+                _win.SetDocState(Str(a, "title") ?? "Untitled", a.TryGetProperty("dirty", out var d) && d.ValueKind == JsonValueKind.True, Str(a, "other") ?? "");
                 return null;
             case "app.close":
                 _win.CloseWithoutAsking();

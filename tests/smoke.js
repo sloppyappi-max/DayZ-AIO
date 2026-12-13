@@ -311,6 +311,8 @@ const mcfg = G.generate(mp2, new Map()).pboFiles.find((f) => f.path === 'config.
 assert(mcfg.includes('class AKM: Rifle_Base') && mcfg.includes('weight = 2600;') && mcfg.includes('"DZ_Weapons_Firearms_AKM"') && mcfg.includes('varStackMax = 5;'), 'merged changes reach config.cpp');
 assert(TB.mergeChanges(mp2, save, { mod: G.modId(mp2), newOverride: newOv, last: { session: 's1', seq: 7 } }).count === 0, 'the same save is not added twice');
 assert(!TB.mergeChanges(mp2, Object.assign({}, save, { mod: 'Other' }), { mod: G.modId(mp2), newOverride: newOv }).ok, 'another mod\'s save file is refused');
+for (const [name, want] of [['scripts', 'scriptsMod'], ['DZ', 'DZMod'], ['Core', 'CoreMod'], ['bin', 'binMod'], ['class', 'classMod'], ['DZ_Data', 'MyDZ_Data'], ['Trader', 'Trader'], ['MyScripts', 'MyScripts']])
+  assert(G.modId({ meta: { name } }) === want, `mod name ${name} is used as ${G.modId({ meta: { name } })} (want ${want})`);
 assert(TB.setLine('a = 1;\nweight = 3;', 'weight', '4') === 'a = 1;\nweight = 4;' && TB.setLine('', 'itemSize[]', '{1,2}') === 'itemSize[] = {1,2};', 'config line helper');
 // a value set in extra config replaces the one made from the fields
 const dup = C.TEMPLATES['Clothing pack (retextures)']();
@@ -400,8 +402,9 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
   vm.runInContext(fs.readFileSync(path.join(ui, 'js', 'realmap.js'), 'utf8'), sandbox);
   const R = sandbox.window.DZRealMap;
   assert(R && typeof R.html === 'function' && typeof R.mount === 'function' && typeof R.progress === 'function', 'realmap.js sets up window.DZRealMap');
+  assert(typeof R.unsaved === 'function' && R.unsaved() === '', 'the map page says when it has unsaved loot tiers (nothing yet)');
   const names = [['Bled, Upravna enota Radovljica, Slovenija', 'Bled'], ['São Tomé', 'SaoTome'], ['Kraków', 'Krakow'], ['München, Bayern', 'Munchen'],
-    ['Ærø', 'Aero'], ['12 Apostles', 'Map12Apostles'], ['北京', 'RealMap'], ['', 'RealMap'], ['DZ', 'RealMap'], ['Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch', 'Llanfairpwllgwyngyllgogerychwyrn']];
+    ['Ærø', 'Aero'], ['12 Apostles', 'Map12Apostles'], ['北京', 'RealMap'], ['', 'RealMap'], ['DZ', 'DZMap'], ['Enoch, Utah', 'EnochMap'], ['Livonia, Michigan', 'LivoniaMap'], ['Chernarus', 'ChernarusMap'], ['Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch', 'Llanfairpwllgwyngyllgogerychwyrn']];
   for (const [label, want] of names) assert(R.nameFrom(label) === want, `map name from "${label}": ${R.nameFrom(label)} (want ${want})`);
   for (const [label] of names) assert(/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(R.nameFrom(label)), `map name from "${label}" is a valid world name`);
   const page = R.html({ DESKTOP: false, call: () => Promise.reject(new Error('no')), notify() {}, toast() {}, ask: async () => true });
@@ -419,6 +422,7 @@ assert(/^<!--[\s\S]*?-->\n<variables>\n(\t<var name="\w+" type="[01]" value="[\d
   vm.runInContext(fs.readFileSync(path.join(ui, 'js', 'modsettings.js'), 'utf8'), sandbox);
   const M = sandbox.window.DZModSettings;
   assert(M && typeof M.html === 'function' && typeof M.mount === 'function', 'modsettings.js sets up window.DZModSettings');
+  assert(typeof M.unsaved === 'function' && M.unsaved() === '', 'the settings page says when it has unsaved work (nothing yet)');
   for (const [k, want] of [['m_MaxPlayerCount', 'Max player count'], ['enableAI', 'Enable AI'], ['loot_tier', 'Loot tier'], ['HTTPPort', 'HTTP port'], ['x', 'X'], [3, '#4']])
     assert(M.label(k) === want, `label of ${k}: ${M.label(k)} (want ${want})`);
   assert(M.isSwitch('EnableTraders', 1) && M.isSwitch('UseCooldown', 0) && M.isSwitch('anything', true), '0/1 switches are switches');
