@@ -486,7 +486,6 @@
         </div>
         <div id="rmSide" class="rm-side"></div>
       </div>
-      <div id="rmJob"></div>
       <div id="rmResult"></div>
       <div id="rmLoot"></div>
       <div id="rmSteps"></div>
@@ -540,8 +539,10 @@
     if (!job) return '';
     const pct = Math.round((job.fraction || 0) * 100);
     const what = { build: 'Making the map', pack: 'Packing the map', scan: 'Measuring DayZ\'s buildings', navmesh: 'Making the navigation mesh' }[job.job] || 'Working';
-    return `<div class="card wide rm-job"><div class="row"><b>${what}</b><span class="hint" id="rmJobText">${esc(job.text || '')}</span><span style="flex:1"></span><button class="small" data-rm="cancel">Stop</button></div>
-      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i id="rmBar" style="width:${pct}%"></i></div></div>`;
+    // shown in the top bar, so it stays in view while the page scrolls (and on other pages)
+    return `<div class="tj-row"><b>${what}</b><span class="tj-pct" id="rmJobPct">${pct}%</span><span class="tj-text" id="rmJobText" title="${esc(job.text || '')}">${esc(job.text || '')}</span>
+      <button class="small" data-tj="cancel" data-tip="Stops what's running. Anything it had finished is kept.">Stop</button></div>
+      <div class="bar" role="progressbar" aria-label="${what}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i id="rmBar" style="width:${pct}%"></i></div>`;
   }
 
   const STAT_TILES = [['buildings placed', 'buildings'], ['trees', 'trees'], ['bushes', 'bushes'], ['road pieces', 'road pieces'], ['rivers and streams km', 'km of rivers'],
@@ -1169,7 +1170,16 @@
   }
 
   function paintSide() { const el = $('#rmSide'); if (el) el.innerHTML = sideHtml(); }
-  function paintJob() { const el = $('#rmJob'); if (el) el.innerHTML = jobHtml(); }
+  function paintJob() {
+    const el = document.getElementById('topJob');
+    if (!el) return;
+    el.hidden = !job;
+    el.innerHTML = jobHtml();
+    if (!el.dataset.bound) {
+      el.dataset.bound = '1';
+      el.addEventListener('click', (e) => { if (e.target.closest('[data-tj="cancel"]')) ACT.cancel(); });
+    }
+  }
   function paintRest() {
     const r = $('#rmResult'); if (r) r.innerHTML = resultHtml();
     paintLoot();
@@ -1471,8 +1481,9 @@
   function progress(m) {
     if (!job) job = { job: m.job, fraction: 0, text: '' };
     job.job = m.job; job.fraction = m.fraction; job.text = m.text;
-    const bar = $('#rmBar'), t = $('#rmJobText');
-    if (bar && t) { bar.style.width = Math.round(m.fraction * 100) + '%'; bar.parentElement.setAttribute('aria-valuenow', Math.round(m.fraction * 100)); t.textContent = m.text; }
+    const bar = document.getElementById('rmBar'), t = document.getElementById('rmJobText'), p = document.getElementById('rmJobPct');
+    const pct = Math.round((m.fraction || 0) * 100);
+    if (bar && t && p) { bar.style.width = pct + '%'; bar.parentElement.setAttribute('aria-valuenow', pct); t.textContent = m.text; t.title = m.text; p.textContent = pct + '%'; }
     else paintJob();
   }
 
