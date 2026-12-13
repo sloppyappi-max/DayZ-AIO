@@ -128,6 +128,19 @@ public class RealMapTests
     }
 
     [Fact]
+    public void ReadsTheMapSizeFromAreaflags()
+    {
+        using var t = new TempDir();
+        var f = Path.Combine(t.Path, "areaflags.map");
+        using (var bw = new BinaryWriter(File.Create(f)))
+            foreach (var v in new uint[] { 4096, 4096, 20480, 20480, 32, 0, 0, 0 }) bw.Write(v);
+        Assert.Equal(20480, LootTiers.WorldSizeOf(f));
+        File.WriteAllText(f, "not a map");
+        Assert.Null(LootTiers.WorldSizeOf(f));
+        Assert.Null(LootTiers.WorldSizeOf(Path.Combine(t.Path, "missing.map")));
+    }
+
+    [Fact]
     public void SwitchesOffEventsWithNoSpotsInOldMissions()
     {
         using var t = new TempDir();

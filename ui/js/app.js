@@ -1212,13 +1212,40 @@
         <div class="row" style="margin-top:10px"><button data-act="add-rm">+ Add removal</button>${P.removals.length ? '<button class="danger small" data-act="clear-rm">Put everything back</button>' : ''}</div>
       </div>`;
   }
-  // the maps made on the Real-world map page (names), asked once on the desktop, for the Modded server's map check
+  // the maps made on the Real-world map page ({ name, title, size, mission }), asked once on the desktop, for the map
+  // list and the Modded server's map check
   let madeMaps = null;
   function loadMadeMaps() {
     if (!DESKTOP || madeMaps) return;
     madeMaps = [];
-    call('realmap.state').then((st) => { madeMaps = ((st && st.maps) || []).map((m) => m.name).filter(Boolean); if (madeMaps.length && ui.sec === 'modded') renderEditor(); }).catch(() => {});
+    call('realmap.state').then((st) => {
+      madeMaps = ((st && st.maps) || []).filter((m) => m && m.name);
+      if (madeMaps.length && (ui.sec === 'modded' || editor.querySelector('[data-on="map"]'))) renderEditor();
+    }).catch(() => {});
   }
+  /**
+   * Maps besides the built-in ones whose size is known, so picking one fills in its mission and size: your own made maps,
+   * then the other missions on your server (their size comes from their areaflags.map).
+   */
+  function otherMaps() {
+    const builtin = new Set(C.MAPS.map((m) => (m.mission || '').toLowerCase()).filter(Boolean));
+    const out = new Map();
+    for (const m of madeMaps || []) {
+      const key = String(m.mission || '').toLowerCase();
+      if (key && m.size > 0 && !out.has(key)) out.set(key, { mission: m.mission, size: m.size, name: `${m.title || m.name} (your map)` });
+    }
+    for (const [mission, size] of Object.entries((paths && paths.missionSizes) || {})) {
+      const key = mission.toLowerCase();
+      if (builtin.has(key) || out.has(key) || key.startsWith('dzaio_') || !(size > 0)) continue;
+      out.set(key, { mission, size, name: mission });
+    }
+    return [...out.values()];
+  }
+  function knownMap(mission) {
+    const k = String(mission || '').trim().toLowerCase();
+    return k ? otherMaps().find((m) => m.mission.toLowerCase() === k) || null : null;
+  }
+  const kmText = (size) => `${+(size / 1000).toFixed(2)} km`;
   /**
    * A modded map's mission only runs with the map's own mod loaded ("No world with name 'tuzla'" otherwise).
    * The world is the part after the mission's last dot. Returns the warning's HTML, or ''.
@@ -1228,7 +1255,7 @@
     if (w.map !== 'custom' || !w.mission) return '';
     const world = String(w.mission).split('.').pop().toLowerCase();
     const loaded = P.modded.mods.filter((m) => m.on && m.name);
-    const made = (madeMaps || []).find((n) => n.toLowerCase() === world);
+    const made = (madeMaps || []).map((m) => m.name).find((n) => n.toLowerCase() === world);
     if (made) {
       const folder = '@' + made;
       const row = P.modded.mods.find((m) => (m.name || '').toLowerCase() === folder.toLowerCase());
@@ -1241,9 +1268,22 @@
   }
 
   function mapSelectHtml() {
+    loadMadeMaps();
     const w = P.world;
-    return `<label class="field" style="width:220px"><span>Map</span><select data-on="map" aria-label="Map">${C.MAPS.map((m) => `<option value="${m.id}" ${m.id === w.map ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
-      ${w.map === 'custom' ? `${fld('Mission folder', 'world.mission', w.mission, { ph: 'dayzOffline.namalsk' })}${fld('Map size (metres)', 'world.size', w.size, { num: 1 })}` : ''}`;
+    const others = otherMaps();
+    const cur = w.map === 'custom' ? knownMap(w.mission) : null;
+    const value = cur ? 'm:' + cur.mission : w.map;
+    const opt = (v, l) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`;
+    const list = C.MAPS.filter((m) => m.id !== 'custom').map((m) => opt(m.id, `${m.name}, ${kmText(m.size)}`)).join('')
+      + (others.length ? `<optgroup label="Your maps and your server's other maps">${others.map((m) => opt('m:' + m.mission, `${m.name}, ${kmText(m.size)}`)).join('')}</optgroup>` : '')
+      + opt('custom', 'Another map (type it in)');
+    const size = Number(w.size) || 0;
+    const extra = cur
+      ? `<small class="hint" style="align-self:center">Mission <code>${esc(cur.mission)}</code>, ${cur.size} × ${cur.size} metres: filled in for you.</small>`
+      : w.map === 'custom'
+        ? `${fld('Mission folder', 'world.mission', w.mission, { ph: 'dayzOffline.namalsk', hint: 'The map size fills itself in if this mission is on your server.' })}${fld('Map size (metres)', 'world.size', w.size, { num: 1 })}`
+        : `<small class="hint" style="align-self:center">${size} × ${size} metres.</small>`;
+    return `<label class="field" style="width:260px"><span>Map</span><select data-on="map" aria-label="Map">${list}</select></label>${extra}`;
   }
 
   // the real-world map maker: its own page script (js/realmap.js), not part of the mod project
@@ -2255,6 +2295,15 @@
       v = el.checked ? [...new Set([...arr, el.dataset.v])] : arr.filter((x) => x !== el.dataset.v);
     } else v = el.value;
     setPath(P, k, v);
+    // a mission typed in for "Another map": its size, when the app knows it
+    if (k === 'world.mission' && P.world.map === 'custom') {
+      const known = knownMap(v);
+      if (known && Number(P.world.size) !== known.size) {
+        P.world.size = known.size;
+        editor.querySelectorAll('[data-k="world.size"]').forEach((i) => { i.value = known.size; });
+        toast(`${known.mission} is ${known.size} × ${known.size} metres: the map size is filled in.`);
+      }
+    }
     if (ui.sec === 'world' && el.type !== 'checkbox') { syncInputs(k, v, el); if (mapCtl) mapCtl.draw(); }
     if (ui.sec === 'modded' && (k === 'world.mission' || k.startsWith('modded.mods'))) { const w = editor.querySelector('#mapWarn'); if (w) w.innerHTML = mapModWarning(); }
     if (ui.sec === 'admin' && k === 'admin.ids') { const c = editor.querySelector('#adminCount'); if (c) c.innerHTML = adminCountHtml(); }
@@ -2286,10 +2335,16 @@
     } else if (el.dataset.on === 'mission') {
       act(() => call('paths.setMission', { mission: el.value })).then((r) => { if (r) paths = r; });
     } else if (el.dataset.on === 'map') {
-      const m = C.MAPS.find((x) => x.id === el.value);
-      if (!m) return;
-      P.world.map = m.id;
-      if (m.id !== 'custom') { P.world.mission = m.mission; P.world.size = m.size; }
+      const other = el.value.startsWith('m:') ? knownMap(el.value.slice(2)) : null;
+      const m = other ? null : C.MAPS.find((x) => x.id === el.value);
+      if (!m && !other) return;
+      if (other) { P.world.map = 'custom'; P.world.mission = other.mission; P.world.size = other.size; }
+      else {
+        // "Another map": start from an empty mission folder, so it isn't taken for the map picked before
+        if (m.id === 'custom' && (P.world.map !== 'custom' || knownMap(P.world.mission))) P.world.mission = '';
+        P.world.map = m.id;
+        if (m.id !== 'custom') { P.world.mission = m.mission; P.world.size = m.size; }
+      }
       ui.mapSel = null;
       renderEditor(); touch(); changed();
     } else if (el.dataset.on === 'evfile') {

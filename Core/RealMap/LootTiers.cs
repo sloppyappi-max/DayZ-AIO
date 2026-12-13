@@ -467,6 +467,25 @@ public static class LootTiers
         }
     }
 
+    /// <summary>
+    /// The map's size in metres from an areaflags.map's header (its world size X), or null when the file isn't there or
+    /// doesn't look like one. Every map's mission has one, so this says how big a modded map is.
+    /// </summary>
+    public static int? WorldSizeOf(string file)
+    {
+        try
+        {
+            if (!File.Exists(file)) return null;
+            using var f = File.OpenRead(file);
+            if (f.Length < 24) return null;
+            using var r = new BinaryReader(f);
+            uint gw = r.ReadUInt32(), gh = r.ReadUInt32(), sx = r.ReadUInt32(), sz = r.ReadUInt32();
+            if (gw is 0 or > 65536 || gh is 0 or > 65536 || sx is < 500 or > 100_000 || sz is < 500 or > 100_000) return null;
+            return (int)sx;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>Reads one cell of an areaflags.map (for checks): its usage and value bits at a place on the map.</summary>
     public static (uint Usage, uint Value) ReadCell(string file, double x, double z)
     {

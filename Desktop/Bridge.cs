@@ -685,6 +685,11 @@ internal sealed partial class Bridge
             output = s.EffectiveOutputDir,
             mission = s.Mission,
             missions,
+            // each mission's map size in metres, from its areaflags.map, so the map size fills itself in
+            missionSizes = SteamLocator.IsServerDir(s.ServerDir)
+                ? missions.Select(m => (m, size: DayZAIO.Core.RealMap.LootTiers.WorldSizeOf(Path.Combine(s.ServerDir!, "mpmissions", m, "areaflags.map"))))
+                    .Where(x => x.size != null).ToDictionary(x => x.m, x => x.size!.Value, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase),
             keys = SigningKeys.Folder,
         };
     }

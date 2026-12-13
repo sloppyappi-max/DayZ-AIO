@@ -513,6 +513,7 @@ internal sealed partial class Bridge
                 lat = x.Info.Options.Lat,
                 lon = x.Info.Options.Lon,
                 size = x.Info.Options.Size,
+                mission = x.Info.Mission ?? MissionWriter.MissionName(x.Info.Options.Name),
                 made = x.Info.Made,
                 dir = x.Dir,
                 status = MapStatus(x.Info.Options.Name, x.Dir),
