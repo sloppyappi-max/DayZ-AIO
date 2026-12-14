@@ -41,11 +41,29 @@
         setTimeout(otherWork, 0); // a save on another page may have just finished
       } else if (m.event === 'realmap.progress') {
         if (window.DZRealMap) window.DZRealMap.progress(m);
+      } else if (m.event === 'server.crashed') {
+        // DayZ Server closed while it was still loading: say so, and point at the Debug page
+        dbgCrash = m;
+        dbg = null;
+        notify(m.text, 'e');
+        renderNav();
+        if (ui.sec === 'debug') renderEditor();
       } else if (m.event === 'saveAndClose') {
         saveProject(false).then((ok) => { if (ok) call('app.close'); });
       }
     });
   }
+  // the Debug page: what went wrong (filled from the desktop app), and errors on the page itself
+  let dbg = null, dbgCrash = null, dbgCheck = null, dbgBusy = false;
+  const pageErrors = [];
+  function pageError(what, err) {
+    const message = (err && err.message) || String(err);
+    pageErrors.unshift({ at: new Date().toLocaleTimeString(), what, message });
+    pageErrors.length = Math.min(pageErrors.length, 30);
+    if (DESKTOP) call('debug.log', { what, message, detail: err && err.stack ? String(err.stack).split('\n').slice(0, 3).join(' | ') : '' }).catch(() => {});
+  }
+  window.addEventListener('error', (e) => pageError('page', e.error || e.message));
+  window.addEventListener('unhandledrejection', (e) => pageError('page', e.reason));
   // runs a desktop action, shows its error as a message instead of failing silently
   async function act(fn) {
     try { return await fn(); } catch (err) { notify(err.message, 'e'); return null; }
@@ -354,7 +372,7 @@
     ['Mod', ['mod', 'items', 'tweaks', 'crafting', 'scripts', 'assets']],
     ['Server', ['gameplay', 'loadout', 'vehicles', 'admin', 'loot', 'events', 'server', 'modded', 'modsettings']],
     ['Map', ['world', 'realmap']],
-    ['Finish', ['build', 'test']],
+    ['Finish', ['build', 'test', 'debug']],
   ];
   const SECTIONS = [
     ['mod', 'Mod details', () => ''],
@@ -381,6 +399,7 @@
     ['assets', 'Files & textures', () => P.assets.length],
     ['build', 'Build & export', () => (last && last.errors.length ? '!' : '')],
     ['test', 'Test in DayZ', () => (paths && !(paths.dayz.ok && paths.server.ok) ? '!' : '')],
+    ['debug', 'Debug', () => (dbgCrash ? '!' : '')],
   ];
 
   const R = {};
@@ -1689,6 +1708,58 @@
       <div class="tm-screen">${layoutHtml(parseLayout(lay('menu')), mapMenu)}</div>` : ''}`;
   }
 
+  R.debug = () => {
+    const h = head('Debug', 'When something goes wrong (DayZ Server closes while loading, the game stops with a script error, a button in this app fails), this page shows what happened and where. <b>Copy report</b> puts all of it in one text to send.');
+    if (!DESKTOP) {
+      return h + `<div class="card"><h3>Errors on this page</h3>${pageErrors.length ? pageErrors.map((e) => `<div class="msg e"><small class="hint">${esc(e.at)}</small> ${esc(e.message)}</div>`).join('') : '<p class="hint">None.</p>'}
+        <p class="hint">The server and game logs are read by the desktop app (DayZ AIO for Windows).</p></div>`;
+    }
+    if (!dbg) {
+      if (!dbgBusy) { dbgBusy = true; call('debug.state').then((r) => { dbg = r; }).catch((e) => { dbg = { failed: e.message }; }).finally(() => { dbgBusy = false; if (ui.sec === 'debug') renderEditor(); }); }
+      return h + '<div class="card"><p class="hint">Reading the logs…</p></div>';
+    }
+    if (dbg.failed) return h + `<div class="msg e">Couldn't read the logs: ${esc(dbg.failed)}</div><button data-act="dbg-refresh">Try again</button>`;
+    const sv = dbg.server;
+    const lines = (l) => `<pre class="mono" style="white-space:pre-wrap;max-height:260px;overflow:auto;margin:6px 0">${esc((l || []).join('\n'))}</pre>`;
+    const crash = dbgCrash ? `<div class="msg e" role="alert"><b>${esc(dbgCrash.text)}</b></div>` : '';
+    const server = !sv ? '<p class="hint">Set your DayZ Server folder on the <b>Test in DayZ</b> page first.</p>' : `
+        <p><b>Got to:</b> ${esc(sv.stage)} ${sv.loaded ? '<span class="status on">● the loot system loaded</span>' : sv.file ? '<span class="status bad">● the loot system never finished loading</span>' : ''}</p>
+        <p class="hint">${esc(sv.explanation)}</p>
+        ${(sv.hints || []).map((x) => `<div class="msg w">${esc(x)}</div>`).join('')}
+        <p class="hint">Log: ${sv.file ? `<code>${esc(sv.file)}</code> (${esc(new Date(sv.when).toLocaleString())})` : 'none yet'} ${dbg.running ? '<span class="status on">● DayZ Server is running</span>' : ''}</p>
+        ${sv.crashFiles && sv.crashFiles.length ? `<p><b>Crash files</b> (send these with the report if you can):</p><ul>${sv.crashFiles.map((c) => `<li><code>${esc(c.name)}</code> <small class="hint">${esc(new Date(c.when).toLocaleString())}, ${Math.round(c.size / 1024)} KB</small></li>`).join('')}</ul>` : ''}
+        ${sv.problems && sv.problems.length ? `<details><summary>Problem lines (${sv.problems.length})</summary>${lines(sv.problems)}</details>` : ''}
+        ${sv.lastLines && sv.lastLines.length ? `<details ${sv.loaded ? '' : 'open'}><summary>The last lines it wrote</summary>${lines(sv.lastLines)}</details>` : ''}
+        <div class="row">${dbg.profiles ? `<button class="small" data-act="open-file" data-v="${esc(dbg.profiles)}">Open the server's log folder</button>` : ''}</div>`;
+    const missions = dbg.missions || [];
+    const pick = dbgCheck ? dbgCheck.mission : (dbg.mission && missions.includes(dbg.mission) ? dbg.mission : missions[0] || '');
+    const kinds = { e: 'e', w: 'w', ok: 'ok' };
+    const check = !missions.length ? '<p class="hint">Your DayZ Server has no missions yet (or its folder isn\'t set).</p>' : `
+        <div class="row end"><label class="field" style="width:320px"><span>Mission</span><select id="dbgMission">${missions.map((m) => `<option ${m === pick ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+          <button data-act="dbg-check">Check it</button>
+          ${dbgCheck && dbgCheck.ours && dbgCheck.findings.some((f) => f.kind === 'w') ? '<button class="primary" data-act="dbg-repair">Repair it</button>' : ''}</div>
+        ${dbgCheck ? dbgCheck.findings.map((f) => `<div class="msg ${kinds[f.kind] || 'w'}">${f.file ? `<code>${esc(f.file)}</code> ` : ''}${esc(f.text)}</div>`).join('') +
+          (dbgCheck.findings.some((f) => f.kind === 'w') && !dbgCheck.ours ? '<p class="hint">This mission wasn\'t made by DayZ AIO, so <b>Repair</b> doesn\'t change it: fix those files by hand (or ask its maker).</p>' : '') : '<p class="hint">Reads every file of the mission (loot, events, areas, spawns) and finds what would stop DayZ Server: a file that can\'t be read, or an empty list it would divide by. Nothing is changed.</p>'}`;
+    const cl = dbg.client;
+    const client = !cl ? '<p class="hint">No DayZ script log yet (it\'s written when you play).</p>' : `
+        <p class="hint">Log: <code>${esc(cl.file)}</code> (${esc(cl.modified)})</p>
+        ${(cl.hints || []).map((x) => `<div class="msg w">${esc(x)}</div>`).join('')}
+        ${cl.problems && cl.problems.length ? `<details><summary>Problem lines (${cl.problems.length})</summary>${lines(cl.problems.slice(-80))}</details>` : '<p class="hint">No errors in it.</p>'}
+        <button class="small" data-act="open-file" data-v="${esc(dbg.clientDir)}">Open DayZ's log folder</button>`;
+    const errs = (dbg.errors || []).concat(pageErrors.map((e) => ({ at: e.at, what: e.what, message: e.message })));
+    const appErr = errs.length ? `<div class="scroll" style="max-height:300px;overflow:auto"><table class="stack"><thead><tr><th>When</th><th>Doing</th><th>What went wrong</th></tr></thead><tbody>
+        ${errs.slice(0, 60).map((e) => `<tr><td><small>${esc(e.at)}</small></td><td><code>${esc(e.what)}</code></td><td>${esc(e.message)}${e.detail ? `<br><small class="hint">${esc(e.detail)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>
+        <div class="row"><button class="small" data-act="open-file" data-v="${esc(dbg.errorFile)}">Show the error file</button><button class="small ghost" data-act="dbg-clear">Clear the list</button></div>`
+      : '<p class="hint">No errors yet.</p>';
+    return h + crash +
+      `<div class="card"><div class="row"><button class="primary" data-act="dbg-copy">Copy report</button><button data-act="dbg-save">Save report as a file</button><button class="ghost" data-act="dbg-refresh">Read the logs again</button></div>
+        <p class="hint">The report has your folders, where DayZ Server stopped and its last lines, the mission check, DayZ's script errors and this app's errors. Paste it into your message.</p></div>
+      <div class="card"><h3>DayZ Server: where it stopped</h3>${server}</div>
+      <div class="card"><h3>Check a mission</h3>${check}</div>
+      <div class="card"><h3>DayZ (the game): script errors</h3>${client}</div>
+      <div class="card"><h3>This app's errors</h3>${appErr}</div>`;
+  };
+
   R.test = () => {
     const r = gen();
     const pth = paths || { dayz: {}, server: {}, tools: {}, missions: [] };
@@ -1883,6 +1954,32 @@
     return res;
   }
   const A = {
+    'dbg-refresh': () => { dbg = null; dbgCrash = null; renderEditor(); renderNav(); },
+    'dbg-check': async () => {
+      const m = (editor.querySelector('#dbgMission') || {}).value;
+      if (!m) return;
+      toast('Checking ' + m + '…');
+      const r = await act(() => call('debug.check', { mission: m }));
+      if (r) { dbgCheck = r; renderEditor(); }
+    },
+    'dbg-repair': async () => {
+      if (!dbgCheck) return;
+      const r = await act(() => call('debug.repair', { mission: dbgCheck.mission }));
+      if (r) { r.forEach((t) => notify(t)); toast(r[0]); const c = await act(() => call('debug.check', { mission: dbgCheck.mission })); if (c) dbgCheck = c; renderEditor(); }
+    },
+    'dbg-copy': async () => {
+      const r = await act(() => call('debug.report', { mission: dbgCheck ? dbgCheck.mission : (editor.querySelector('#dbgMission') || {}).value }));
+      if (!r) return;
+      const text = r.text + (pageErrors.length ? '\n== Errors on the page\n' + pageErrors.map((e) => `${e.at}  ${e.what}: ${e.message}`).join('\n') : '');
+      if (await act(() => call('debug.copy', { text })) !== undefined) toast('Report copied: paste it into your message.');
+    },
+    'dbg-save': async () => {
+      const r = await act(() => call('debug.report', { mission: dbgCheck ? dbgCheck.mission : (editor.querySelector('#dbgMission') || {}).value }));
+      if (!r) return;
+      const f = await act(() => call('debug.save', { text: r.text }));
+      if (f) toast('Saved ' + f.file);
+    },
+    'dbg-clear': async () => { await act(() => call('debug.clear')); pageErrors.length = 0; dbg = null; renderEditor(); },
     go: (v) => go(v),
     'add-item': () => { P.items.push(C.makeItem(C.BASES[1], uniqueCls('Item'))); ui.item = P.items.length - 1; renderEditor(); },
     'sel-item': (v) => { ui.item = +v; renderEditor(); },

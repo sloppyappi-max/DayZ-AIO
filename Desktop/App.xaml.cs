@@ -24,8 +24,9 @@ public partial class App : Application
 
     private static void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
+        Core.Diagnostics.LogError(Core.AppSettings.DefaultFolder, "app", e.Exception.Message, e.Exception.ToString());
         MessageBox.Show("Something went wrong:\n\n" + e.Exception.Message +
-                        "\n\nYour work is autosaved. If this keeps happening, restart DayZ AIO.",
+                        "\n\nYour work is autosaved. If this keeps happening, restart DayZ AIO. The Debug page has the details.",
             "DayZ AIO", MessageBoxButton.OK, MessageBoxImage.Warning);
         e.Handled = true;
     }

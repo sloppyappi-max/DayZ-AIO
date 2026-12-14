@@ -43,18 +43,23 @@ internal sealed partial class Bridge
         int id = 0;
         object? result = null;
         string? error = null;
+        string cmdName = "?";
         try
         {
             using var doc = JsonDocument.Parse(e.WebMessageAsJson);
             var root = doc.RootElement;
             id = root.GetProperty("id").GetInt32();
             var cmd = root.GetProperty("cmd").GetString() ?? "";
+            cmdName = cmd;
             var args = root.TryGetProperty("args", out var a) ? a.Clone() : default;
             result = await Handle(cmd, args);
         }
         catch (Exception ex)
         {
             error = ex.Message;
+            // every failed action goes into errors.log, for the Debug page (with where it came from for unexpected ones)
+            bool expected = ex is InvalidOperationException or ArgumentException or FileNotFoundException or DirectoryNotFoundException;
+            Diagnostics.LogError(AppSettings.DefaultFolder, cmdName, ex.Message, expected ? null : $"{ex.GetType().Name} {ex.StackTrace?.Split('\n').FirstOrDefault()?.Trim()}");
         }
         _web.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, ok = error == null, result, error }, Json));
     }
@@ -317,10 +322,10 @@ internal sealed partial class Bridge
                     // plain DayZ: no mods at all, to check the server itself works
                     var plain = RequireServer();
                     if (ServerProcesses(plain).Count > 0) throw new InvalidOperationException("Your DayZ Server is already running. Stop it first.");
-                    _server = Process.Start(new ProcessStartInfo(Path.Combine(plain, "DayZServer_x64.exe"), Launcher.ServerArgs(Array.Empty<string>(), Array.Empty<string>()))
+                    StartServer(new ProcessStartInfo(Path.Combine(plain, "DayZServer_x64.exe"), Launcher.ServerArgs(Array.Empty<string>(), Array.Empty<string>()))
                     {
                         WorkingDirectory = plain, UseShellExecute = true,
-                    });
+                    }, plain);
                     return new[] { "Started DayZ Server with no mods. It takes a minute or two to load; its window shows when it's ready." };
                 }
                 var mod = ModArg(a);
@@ -344,10 +349,10 @@ internal sealed partial class Bridge
                     args = Launcher.ServerArgs(mod, Bool(a, "client"), test);
                 }
                 var repaired = RepairMapMissions(server);
-                _server = Process.Start(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"), args)
+                StartServer(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"), args)
                 {
                     WorkingDirectory = server, UseShellExecute = true,
-                });
+                }, server);
                 return repaired.Append("Started DayZ Server. It takes a minute or two to load; its window shows when it's ready.").ToArray();
             }
             case "workshop.list":
@@ -389,6 +394,7 @@ internal sealed partial class Bridge
                 var server = RequireServer();
                 var running = ServerProcesses(server);
                 if (running.Count == 0) return new[] { "The server isn't running." };
+                _stoppingServer = true; // closed on purpose: not a crash
                 await Task.Run(() =>
                 {
                     foreach (var p in running)
@@ -539,6 +545,8 @@ internal sealed partial class Bridge
                 return await HandleModSettings(cmd, a);
             case var map when map.StartsWith("realmap.", StringComparison.Ordinal):
                 return await HandleRealMap(cmd, a);
+            case var dbg when dbg.StartsWith("debug.", StringComparison.Ordinal):
+                return await HandleDebug(cmd, a);
             default:
                 throw new ArgumentException($"Unknown command: {cmd}");
         }

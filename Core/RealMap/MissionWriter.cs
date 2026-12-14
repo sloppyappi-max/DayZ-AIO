@@ -323,7 +323,12 @@ public static class MissionWriter
     public static List<string> Repair(string missionDir, string? baseMissionDir = null)
     {
         var off = FixEvents(missionDir);
-        off.AddRange(FixClusters(missionDir).Where(n => !off.Contains(n)));
+        var proto = Path.Combine(missionDir, "mapgroupproto.xml");
+        var before = File.Exists(proto) ? File.ReadAllText(proto) : null;
+        var clusters = FixClusters(missionDir);
+        off.AddRange(clusters.Where(n => !off.Contains(n)));
+        if (clusters.Count == 0 && before != null && File.ReadAllText(proto) != before)
+            off.Add("fruit, mushroom or stone spots (clusterMatrix) with none on the map");
         if (FixSpawns(missionDir)) off.Add("an empty player spawn list (spots added by the infected areas)");
         int areas = FixTerritories(missionDir, baseMissionDir);
         if (areas > 0) off.Add($"{areas} animal areas missing a kind of zone (now added)");

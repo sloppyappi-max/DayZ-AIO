@@ -115,11 +115,11 @@ internal sealed partial class Bridge
                         catch (IOException) { } // the server is started anyway
                         catch (UnauthorizedAccessException) { }
                     }
-                _server = Process.Start(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"),
+                StartServer(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"),
                     Launcher.ServerArgs(new[] { "@" + name }, Array.Empty<string>(), config: cfg))
                 {
                     WorkingDirectory = server, UseShellExecute = true,
-                });
+                }, server);
                 return fixedNote.Concat(new[]
                 {
                     $"Started DayZ Server on your map ({cfg}). The first start of a new map takes longer than usual; its window shows when it's ready.",

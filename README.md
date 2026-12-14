@@ -431,6 +431,10 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
   where to start; on a page with nothing in it yet, how to fill it; then fixing problems, building, saving and
   testing in game. On the Real-world map page it leads from picking a place to making, packing and playing the map.
   The ✕ hides these notes; **Show what to do next** on Mod details brings them back.
+- **Debug** (under Finish): when something goes wrong it shows where DayZ Server stopped while loading and why, its
+  last log lines and crash files, the game's script errors and this app's own errors. **Check a mission** finds a
+  loot file that can't be read or would crash the server (and repairs your own maps). **Copy report** copies all of
+  it to send.
 
 ## Things to know
 
