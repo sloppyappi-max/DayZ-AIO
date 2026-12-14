@@ -27,6 +27,8 @@ public sealed class RealMapOptions
     public bool StreetDetails { get; set; } = true;
     /// <summary>Fences, sheds, wood piles, wrecks and garden trees around buildings, as Bohemia placed them on its maps.</summary>
     public bool Dressing { get; set; } = true;
+    /// <summary>Pavements along town streets, concrete yards around town buildings and driveways to the houses.</summary>
+    public bool TownGround { get; set; } = true;
     /// <summary>Use Livonia's buildings and plants (from the building scan).</summary>
     public bool UseLivonia { get; set; } = true;
     /// <summary>Use Sakhal's buildings and plants (from the building scan; plants only in the north).</summary>
@@ -157,8 +159,9 @@ public sealed class World
 /// <summary>Turns real heights and OpenStreetMap data into a DayZ map: ground, water, roads, buildings, trees and more.</summary>
 public static partial class WorldGen
 {
-    public static World Build(RealMapOptions o, HeightSource hs, OsmData osm, IProgress<Progress>? progress = null, CancellationToken ct = default)
+    public static World Build(RealMapOptions o, HeightSource hs, OsmData osm, IProgress<Progress>? progress = null, CancellationToken ct = default, Imagery? sat = null)
     {
+        bool satTrees = sat != null && o.Forests && o.SatelliteTrees;
         var L = MapLayout.For(o.Size, o.HighDetail);
         var w = new World
         {
@@ -189,15 +192,17 @@ public static partial class WorldGen
         made = w.Stats.TryGetValue("highest m", out var hi) ? $"ground from {w.Stats.GetValueOrDefault("lowest m"):0} m to {hi:0} m" : "the ground";
         Step($"Painting the ground: fields, forests, towns, sand and rock from {N(cover)} OpenStreetMap areas", 0.12); LandCover(w, osm);
         made = "the ground textures";
+        if (satTrees) { Step("Woods from the satellite picture: where it shows trees OpenStreetMap hasn't drawn", 0.18); SatelliteWoods(w, sat!); }
         if (o.Water) { Step($"Lakes, the sea and {N(rivers)} rivers and streams: cutting water into the ground", 0.2); Water(w, osm); made = Got("rivers and streams km", "km of rivers") + ", " + Got("water surfaces", "water surfaces"); }
         Step($"Roads: laying {N(roads)} roads and paths from OpenStreetMap and flattening the ground under them", 0.3); Roads(w, osm);
         made = Got("road pieces", "road pieces");
         Step($"Railways: laying {N(rails)} railway lines", 0.42); Railways(w, osm);
         made = Got("railway km", "km of railway");
-        if (o.Buildings) { Step($"Buildings: picking a DayZ building for each of {N(houses)} real buildings and placing it", 0.48); Buildings(w, osm); made = Got("buildings placed", "buildings placed"); }
+        if (o.Buildings) { Step($"Buildings: picking a DayZ building for each of {N(houses)} real buildings and placing it", 0.48); Buildings(w, osm, new Footprints()); made = Got("buildings placed", "buildings placed"); }
         Step("Steep ground: rock and cliff textures where the ground is steep", 0.6); Slopes(w);
         made = "rock on the steep ground";
         if (o.Forests) { Step("Forests and trees: planting trees, bushes and rocks in the forests and fields", 0.66); Vegetation(w, osm, ct); made = Got("trees", "trees") + ", " + Got("bushes", "bushes"); }
+        if (satTrees) { Step("Trees from the satellite picture: tree rows, gardens and river banks", 0.8); SatelliteTrees(w, sat!); }
         if (o.Walls) { Step("Walls, fences and hedges along the real ones", 0.82); Walls(w, osm); made = Got("wall, fence and hedge pieces", "wall and fence pieces"); }
         if (o.Power) { Step("Power lines: poles along the real lines", 0.86); PowerLines(w, osm); made = Got("power poles", "power poles"); }
         Step("Place names and spawn points: naming towns and villages, picking where players start", 0.9); Names(w, osm); Spawns(w);

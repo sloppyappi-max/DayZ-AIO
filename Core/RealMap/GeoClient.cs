@@ -16,7 +16,7 @@ public sealed record PlaceResult(string Name, string Detail, double Lat, double 
 /// </summary>
 public sealed class GeoClient : IDisposable
 {
-    public const string UserAgent = "DayZAIO/2.11 (DayZ map maker desktop app)";
+    public const string UserAgent = "DayZAIO/2.12 (DayZ map maker desktop app)";
     public const string TerrainUrl = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{0}/{1}/{2}.png";
     /// <summary>Public Overpass servers (OpenStreetMap data), tried in this order.</summary>
     public static readonly string[] OverpassUrls =
@@ -163,6 +163,9 @@ public sealed class GeoClient : IDisposable
             $"node[\"natural\"~\"^(tree|peak|rock|stone)$\"]{bb};" +
             $"node[\"power\"~\"^(tower|pole)$\"]{bb};" +
             $"node[\"man_made\"~\"^(tower|water_tower|lighthouse|chimney|mast)$\"]{bb};" +
+            $"node[\"highway\"~\"^(bus_stop|street_lamp)$\"]{bb};" +
+            $"node[\"amenity\"~\"^(bench|fuel|waste_basket|recycling)$\"]{bb};" +
+            $"node[\"leisure\"=\"playground\"]{bb};" +
             ");out geom qt;";
     }
 

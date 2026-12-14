@@ -190,3 +190,94 @@ public static partial class WorldGen
         return n;
     }
 }
+
+public static partial class WorldGen
+{
+    // ------------------------------------------------------------------ trees from the satellite picture
+    /// <summary>
+    /// Woods the satellite picture shows where OpenStreetMap has only grass, meadow, scrub or wetland drawn become
+    /// forest (planted with the other forests). The picture is looked at every 3.5 m and smoothed a little, so single
+    /// dark pixels don't make specks of wood.
+    /// </summary>
+    private static void SatelliteWoods(World w, Imagery sat)
+    {
+        var sg = w.SGrid;
+        int step = Math.Max(1, (int)Math.Round(3.5 / w.L.SatRes));
+        int nb = (sg.N + step - 1) / step;
+        var can = new float[nb * nb];
+        Parallel.For(0, nb, r =>
+        {
+            for (int c = 0; c < nb; c++)
+                can[r * nb + c] = (float)sat.Canopy(sg.X(Math.Min(sg.N - 1, c * step + step / 2)), sg.Z(Math.Min(sg.N - 1, r * step + step / 2)));
+        });
+        long px = 0;
+        object lk = new();
+        Parallel.For(0, nb, r =>
+        {
+            long mine = 0;
+            for (int c = 0; c < nb; c++)
+            {
+                double s = 0; int n = 0;
+                for (int dr = -1; dr <= 1; dr++)
+                    for (int dc = -1; dc <= 1; dc++)
+                    {
+                        int rr = r + dr, cc = c + dc;
+                        if (rr < 0 || cc < 0 || rr >= nb || cc >= nb) continue;
+                        s += can[rr * nb + cc] * (dr == 0 && dc == 0 ? 2 : 1); n += dr == 0 && dc == 0 ? 2 : 1;
+                    }
+                if (s / n < 0.5) continue;
+                for (int y = r * step; y < Math.Min(sg.N, (r + 1) * step); y++)
+                    for (int x = c * step; x < Math.Min(sg.N, (c + 1) * step); x++)
+                    {
+                        int i = sg.Index(x, y);
+                        if ((w.Cov[i] & 15) is Cover.Grass or Cover.Meadow or Cover.Scrub or Cover.Wetland && (w.Cov[i] >> 4) == Detail.None)
+                        { w.SetCover(i, Cover.Forest); mine++; }
+                    }
+            }
+            lock (lk) px += mine;
+        });
+        double ha = px * w.L.SatRes * w.L.SatRes / 10_000;
+        if (ha >= 0.1) w.Stats["woods from the satellite picture (ha)"] = Math.Round(ha, 1);
+    }
+
+    /// <summary>
+    /// Single trees and small groups where the satellite picture shows trees outside the woods: tree rows along
+    /// fields and roads, gardens, parks and river banks. Not on roads, water or buildings, nor right next to a building.
+    /// </summary>
+    private static void SatelliteTrees(World w, Imagery sat)
+    {
+        int seed = w.Options.Seed, trees = 0, bushes = 0;
+        double spacing = 9 / Math.Sqrt(Math.Clamp(w.Options.TreeDensity, 0.2, 2.0));
+        double conifer = Math.Abs(w.Options.Lat) switch { > 55 => 0.6, > 45 => 0.35, > 35 => 0.25, _ => 0.15 };
+        int nx = (int)(w.L.Size / spacing);
+        bool Clear(P2 p)
+        {
+            foreach (var (dx, dz) in new[] { (0.0, 0.0), (3.0, 0.0), (-3.0, 0.0), (0.0, 3.0), (0.0, -3.0) })
+            {
+                int i = w.SIndex(p.X + dx, p.Z + dz);
+                if (i < 0) return false;
+                byte det = (byte)(w.Cov[i] >> 4), cov = (byte)(w.Cov[i] & 15);
+                if (det != Detail.None || cov is Cover.Water or Cover.Sea or Cover.Forest or Cover.Rock or Cover.Sand) return false;
+            }
+            return true;
+        }
+        for (int gz = 0; gz < nx; gz++)
+            for (int gx = 0; gx < nx; gx++)
+            {
+                double r1 = Noise.Rand(gx, gz, seed + 91), r2 = Noise.Rand(gx, gz, seed + 92), r3 = Noise.Rand(gx, gz, seed + 93), r4 = Noise.Rand(gx, gz, seed + 94);
+                var p = new P2((gx + 0.15 + 0.7 * r1) * spacing, (gz + 0.15 + 0.7 * r2) * spacing);
+                if (!w.OnMap(p, 3)) continue;
+                double can = sat.Canopy(p.X, p.Z);
+                if (can < 0.3 || r3 > can * 0.85 || !Clear(p)) continue;
+                double heading = r4 * 360;
+                if (can < 0.5 && r4 < 0.45) { PlacePlant(w, Pick(w.Flora.Bushes, r1), p, 0.9 + 0.3 * r2, heading); bushes++; continue; }
+                bool town = w.CoverAt(p.X, p.Z) is Cover.Residential or Cover.Farmyard or Cover.Commercial;
+                string tree = town && r4 < 0.3 ? Pick(w.Flora.OrchardTrees, r1)
+                    : r4 < conifer ? Pick(w.Flora.Conifers, r1) : Pick(w.Flora.LeafTrees, r1);
+                PlacePlant(w, tree, p, 0.75 + 0.35 * r2, heading);
+                trees++;
+            }
+        if (trees > 0) w.Stats["trees from the satellite picture"] = trees;
+        if (bushes > 0) w.Stats["bushes from the satellite picture"] = bushes;
+    }
+}

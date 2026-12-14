@@ -98,6 +98,13 @@ public static class TerrainWriter
             Cover.Water or Cover.Sea => (70, 82, 76),
             _ => (96, 110, 62),
         };
+        if (cov is Cover.Residential or Cover.Farmyard)
+        {
+            // gardens: vegetable beds and lawns darker, trodden and bare patches lighter
+            double n3 = Noise.Value(x / 11, z / 11, 29);
+            if (n3 > 0.68) c = Mix(c, (78, 94, 46), (n3 - 0.68) / 0.32 * 0.8);
+            else if (n3 < 0.2) c = Mix(c, (124, 114, 86), (0.2 - n3) / 0.2 * 0.7);
+        }
         double k = 0.88 + 0.2 * n1 + 0.08 * (n2 - 0.5) + 0.12 * tv;
         if (cov == Cover.Forest) k *= 0.85 + 0.3 * Noise.Value(x / 2.6, z / 2.6, 17); // tree crowns
         c = (c.R * k, c.G * k, c.B * k);

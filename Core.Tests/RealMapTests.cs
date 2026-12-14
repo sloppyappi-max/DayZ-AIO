@@ -45,7 +45,7 @@ public class RealMapTests
         return new HeightSource(zoom, tiles);
     }
 
-    private static string Village(LocalProjection proj)
+    private static string Village(LocalProjection proj, bool streetThings = false)
     {
         var els = new List<object>();
         long id = 1;
@@ -67,6 +67,15 @@ public class RealMapTests
         Way(new() { ["landuse"] = "forest" }, Rect(1900, 1950, 700, 600));
         Way(new() { ["natural"] = "water" }, Rect(600, 600, 300, 200));
         Way(new() { ["landuse"] = "farmland" }, Rect(1900, 600, 600, 500));
+        if (streetThings)
+        {
+            void Node(double x, double z, string k, string v) { var (a, b) = proj.ToLatLon(x, z); els.Add(new { type = "node", id = id++, lat = a, lon = b, tags = new Dictionary<string, string> { [k] = v } }); }
+            Node(820, 1292, "highway", "bus_stop");          // on the street: goes beside it
+            Node(1100, 1300, "amenity", "bench");
+            Node(1500, 1268, "highway", "street_lamp");
+            Way(new() { ["leisure"] = "playground" }, Rect(1150, 1360, 30, 24));
+            Way(new() { ["amenity"] = "fuel" }, Rect(1700, 1300, 30, 20));
+        }
         var (pla, plo) = proj.ToLatLon(1000, 1300);
         els.Add(new { type = "node", id = id++, lat = pla, lon = plo, tags = new Dictionary<string, string> { ["place"] = "village", ["name"] = "Testvas" } });
         return JsonSerializer.Serialize(new { version = 0.6, elements = els });
@@ -874,6 +883,130 @@ public class RealMapTests
             Assert.Equal(0, MissionWriter.BorrowLoot(models, proto, limits, new[] { enoch }));                  // done once
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void StreetThingsStandBesideTheRoadsOnTheGround()
+    {
+        ScannedModel Prop(string cls, string model, double hx, double hy, double hz) =>
+            new(cls, model, -hx, -0.1, -hz, hx, hy, hz) { Ground = 0.1, GroundSamples = 3 };
+        var scan = new List<ScannedModel>
+        {
+            Prop("Land_BusStop_Village", @"dz\structures\residential\misc\busstop_village.p3d", 2, 2.5, 1),
+            Prop("Land_Bench_1", @"dz\structures\residential\misc\bench_1.p3d", 1, 0.9, 0.4),
+            Prop("Land_Playground_Swing", @"dz\structures\residential\misc\playground_swing.p3d", 1.5, 2.2, 1),
+            Prop("Land_FuelStation_Feed", @"dz\structures\industrial\fuelstation\fuelstation_feed.p3d", 0.6, 1.8, 0.4),
+            Prop("Land_Dumpster_1", @"dz\structures\residential\misc\dumpster_1.p3d", 1, 1.2, 0.7),
+        };
+        try
+        {
+            BuildingScan.Apply(scan);
+            var proj = new LocalProjection(Lat, Lon, Size);
+            var o = new RealMapOptions { Name = "Street", Lat = Lat, Lon = Lon, Size = Size };
+            var w = WorldGen.Build(o, Hills(proj, 12, amp: 1.5, wave: 0.4), OsmData.Parse(Village(proj, streetThings: true), proj));
+            string stats = string.Join(", ", w.Stats.Select(kv => kv.Key + "=" + kv.Value));
+            Assert.True(w.Stats.GetValueOrDefault("street lamps") > 10, stats);
+            Assert.Equal(1, w.Stats.GetValueOrDefault("street things: bus stops"));
+            Assert.Equal(1, w.Stats.GetValueOrDefault("street things: benches"));
+            Assert.True(w.Stats.GetValueOrDefault("street things: playground toys") >= 2, stats);
+            Assert.Equal(2, w.Stats.GetValueOrDefault("street things: fuel pumps"));
+            var street = new[] { new P2(200, 1280), new P2(900, 1290), new P2(1600, 1270), new P2(2360, 1280) };
+            double ToStreet(double x, double z) => Enumerable.Range(0, street.Length - 1).Min(i => GeoMath.SegDist(new P2(x, z), street[i], street[i + 1]));
+            var bus = Assert.Single(w.Objects, x => x.Model.Contains("busstop"));
+            Assert.InRange(ToStreet(bus.X, bus.Z), 4.0, 10);    // beside the street (8 m wide), not on it
+            // it faces the street: its front (model Z) points at it
+            var front = new P2(bus.Matrix[6], bus.Matrix[8]);
+            var toward = (new P2(900, 1290) - new P2(bus.X, bus.Z));
+            Assert.True(Math.Abs(front.Dot(new P2(0, Math.Sign(toward.Z)))) > 0.9 && Math.Sign(front.Z) == Math.Sign(toward.Z), $"bus stop front {front}");
+            foreach (var x in w.Objects.Where(x => x.Model.Contains("_lamp") || x.Model.Contains("busstop") || x.Model.Contains("bench") || x.Model.Contains("playground") || x.Model.Contains("fuelstation")))
+            {
+                var m = DayZModels.Find(x.Model)!;
+                double line = x.Y - m.CenterY, lo = double.MaxValue;
+                for (double a = -0.5; a <= 0.5; a += 0.5)
+                    for (double b = -0.5; b <= 0.5; b += 0.5)
+                        lo = Math.Min(lo, w.H(x.X + x.Matrix[0] * a * m.SizeX + x.Matrix[6] * b * m.SizeZ, x.Z + x.Matrix[2] * a * m.SizeX + x.Matrix[8] * b * m.SizeZ));
+                Assert.True(line <= lo + 0.03, $"{m.Name} floats {line - lo:0.00} m");
+                Assert.True(ToStreet(x.X, x.Z) > 4.0 || Math.Abs(x.Z - 1280) > 60, $"{m.Name} on the street at {x.X:0}, {x.Z:0}");
+            }
+            // the town's ground: pavements along the main street, driveways to the houses, never over the road
+            Assert.True(w.Stats.GetValueOrDefault("streets with pavements") >= 1, stats);
+            Assert.True(w.Stats.GetValueOrDefault("driveways") > 10, stats);
+            int paved = 0, onRoad = 0;
+            for (double x = 300; x < 2300; x += 1)
+            {
+                double zc = x < 900 ? 1280 + (x - 200) / 70 : x < 1600 ? 1290 - (x - 900) / 35 : 1270 + (x - 1600) / 76;
+                if (w.CoverAt(x, zc) != Cover.Residential) continue;
+                if (w.DetailAt(x, zc + 5) == Detail.Paved || w.DetailAt(x, zc - 5) == Detail.Paved) paved++;
+                if (w.DetailAt(x, zc) != Detail.Asphalt) onRoad++;
+            }
+            Assert.True(paved > 300, $"pavement along {paved} m");
+            Assert.True(onRoad < 20, $"{onRoad} m of the street lost its asphalt");
+            var bare = WorldGen.Build(new RealMapOptions { Name = "Bare", Lat = Lat, Lon = Lon, Size = Size, StreetDetails = false, TownGround = false }, Hills(proj, 12, amp: 1.5, wave: 0.4), OsmData.Parse(Village(proj, streetThings: true), proj));
+            Assert.DoesNotContain(bare.Objects, x => x.Model.Contains("_lamp") || x.Model.Contains("busstop"));
+            Assert.False(bare.Stats.ContainsKey("driveways"));
+        }
+        finally { DayZModels.ClearMeasured(); }
+    }
+
+    /// <summary>A made-up satellite picture: meadow everywhere, a wood (dark green) where wood(x, z) says.</summary>
+    private static Imagery Picture(LocalProjection proj, Func<double, double, bool> wood)
+    {
+        var tiles = new Dictionary<(int X, int Y), byte[]>();
+        foreach (var (tx, ty) in Imagery.TilesFor(proj))
+        {
+            var px = new byte[256 * 256 * 3];
+            for (int r = 0; r < 256; r++)
+                for (int c = 0; c < 256; c++)
+                {
+                    var (la, lo) = WebMercator.LatLon(tx + (c + 0.5) / 256, ty + (r + 0.5) / 256, Imagery.Zoom);
+                    var p = proj.ToWorld(la, lo);
+                    var (R, G, B) = wood(p.X, p.Z) ? (18, 36, 15) : (48, 60, 33);
+                    int i = (r * 256 + c) * 3;
+                    px[i] = (byte)R; px[i + 1] = (byte)G; px[i + 2] = (byte)B;
+                }
+            tiles[(tx, ty)] = px;
+        }
+        return new Imagery(proj, Imagery.Zoom, tiles);
+    }
+
+    [Fact]
+    public void TreesGrowWhereTheSatellitePictureShowsThem()
+    {
+        // the colours measured on Sentinel-2 cloudless: woods, meadows, a town, water
+        Assert.True(Imagery.CanopyOf(18, 36, 15) > 0.9);
+        Assert.True(Imagery.CanopyOf(16, 32, 14) > 0.9);
+        Assert.Equal(0, Imagery.CanopyOf(48, 60, 33));
+        Assert.Equal(0, Imagery.CanopyOf(77, 69, 44));
+        Assert.Equal(0, Imagery.CanopyOf(20, 26, 34));
+        Assert.Null(Imagery.Decode(new byte[] { 1, 2, 3 }));
+
+        var proj = new LocalProjection(Lat, Lon, Size);
+        // a wood OpenStreetMap hasn't drawn (300 to 700 by 1700 to 2200), a row of trees along a field (x 1000) and
+        // garden trees in the village (every 40 m at z 1200)
+        static bool Garden(double x, double z) => x is > 600 and < 1400 && Math.Abs(z - 1200) < 6 && Math.Abs((x - 600) % 40 - 20) < 6;
+        var sat = Picture(proj, (x, z) => x is > 300 and < 700 && z is > 1700 and < 2200 || Math.Abs(x - 1000) < 5 && z is > 300 and < 900 || Garden(x, z));
+        Assert.Equal((18, 36, 15), sat.At(500, 1950)!.Value);
+        Assert.Equal((48, 60, 33), sat.At(1500, 300)!.Value);
+        var o = new RealMapOptions { Name = "Sat", Lat = Lat, Lon = Lon, Size = Size };
+        var w = WorldGen.Build(o, Hills(proj), OsmData.Parse(Village(proj), proj), null, default, sat);
+        string stats = string.Join(", ", w.Stats.Select(kv => kv.Key + "=" + kv.Value));
+        Assert.InRange(w.Stats.GetValueOrDefault("woods from the satellite picture (ha)"), 15, 21);   // 400 × 500 m = 20 ha
+        Assert.Equal(Cover.Forest, w.CoverAt(500, 1950));
+        Assert.NotEqual(Cover.Forest, w.CoverAt(1500, 300));
+        bool Plant(WrpObject x) => DayZModels.KindOf(x.Model) is "conifer" or "leaftree" or "bush";
+        Assert.True(w.Objects.Count(x => Plant(x) && x.X is > 320 and < 680 && x.Z is > 1720 and < 2180) > 500, stats);
+        // the tree row becomes a strip of wood; the garden trees stay in the village's gardens
+        Assert.True(w.Objects.Count(x => Plant(x) && Math.Abs(x.X - 1000) < 12 && x.Z is > 300 and < 900) > 20, stats);
+        Assert.Equal(Cover.Residential, w.CoverAt(620, 1200));
+        Assert.True(w.Stats.GetValueOrDefault("trees from the satellite picture") + w.Stats.GetValueOrDefault("bushes from the satellite picture") >= 3, stats);
+        // never on a road
+        foreach (var x in w.Objects.Where(Plant))
+            Assert.NotEqual(Detail.Asphalt, w.DetailAt(x.X, x.Z));
+        // without the picture (or with the option off) none of it
+        var off = WorldGen.Build(o, Hills(proj), OsmData.Parse(Village(proj), proj), null, default, null);
+        Assert.NotEqual(Cover.Forest, off.CoverAt(500, 1950));
+        var no = WorldGen.Build(new RealMapOptions { Name = "Sat", Lat = Lat, Lon = Lon, Size = Size, SatelliteTrees = false }, Hills(proj), OsmData.Parse(Village(proj), proj), null, default, sat);
+        Assert.NotEqual(Cover.Forest, no.CoverAt(500, 1950));
     }
 
     [Fact]

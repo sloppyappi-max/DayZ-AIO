@@ -128,12 +128,11 @@ public static partial class WorldGen
     /// Every real building becomes the DayZ building closest to it in kind and size, turned the same way, standing on a
     /// levelled pad. Long buildings (terraces, sheds, factories) are made of several.
     /// </summary>
-    private static void Buildings(World w, OsmData osm)
+    private static void Buildings(World w, OsmData osm, Footprints taken)
     {
         var models = BuildingsFor(w.Options);
         if (models.Count == 0) return;
         double Style(ModelInfo m) => StyleCost(w.Options, m);
-        var taken = new Footprints();
         int skipped = 0;
         var list = osm.Areas.Where(a => a.Tags.ContainsKey("building") && a.Tag("building") is not ("no" or "roof" or "construction" or "proposed" or "demolished" or "collapsed"))
             .Select(a => (A: a, Ring: a.Outer.OrderByDescending(r => Math.Abs(GeoMath.SignedArea(r))).First()))
@@ -195,8 +194,12 @@ public static partial class WorldGen
             }
             if (!any) skipped++;
         }
+        // the bus stops, benches, playgrounds and fuel pumps OpenStreetMap has get their places before the houses filled in
+        if (w.Options.StreetDetails) StreetDetails(w, osm, taken, lampsAlongStreets: false);
         int filled = w.Options.FillTowns ? FillStreets(w, osm, models, taken) : 0;
         if (filled > 0) w.Stats["houses filled in"] = filled;
+        if (w.Options.TownGround) TownGround(w, osm);
+        if (w.Options.StreetDetails) StreetDetails(w, osm, taken, lampsAlongStreets: true);
         if (w.Options.Dressing) DressBuildings(w, taken);
         var sets = w.Buildings.GroupBy(b => DayZModels.SetOf(b.Model.Path)).Where(g => g.Key != "chernarus").ToList();
         foreach (var g in sets) w.Stats["buildings from " + DayZModels.SetTitle(g.Key)] = g.Count();

@@ -169,7 +169,17 @@ internal sealed partial class Bridge
                     throw new InvalidOperationException($"Downloading the real-world data didn't work. {e.Message}{advice} What was already downloaded is kept, so trying again carries on from there.");
                 }
                 var osm = OsmData.Parse(json, proj);
-                var w = WorldGen.Build(o, hs, osm, Stage(progress, 0.25, 0.45), ct);
+                // the satellite picture, for trees where it shows them: the map is made without it if it can't be had
+                Imagery? sat = null;
+                if (o.Forests && o.SatelliteTrees)
+                {
+                    using var store = new MapTiles(Path.Combine(AppSettings.DefaultFolder, "map downloads"));
+                    sat = await Imagery.LoadAsync(store, proj, Stage(progress, 0.17, 0.08), ct);
+                }
+                var w = WorldGen.Build(o, hs, osm, Stage(progress, 0.25, 0.45), ct, sat);
+                if (o.Forests && o.SatelliteTrees && sat == null)
+                    w.Notes.Add("The satellite picture couldn't be downloaded (EOX's server didn't answer), so trees are only where OpenStreetMap has woods drawn. Make the map again later to add the others.");
+                else if (sat != null) w.Notes.Add("Trees where the satellite picture shows them: Sentinel-2 cloudless by EOX (contains modified Copernicus Sentinel data). Say so if you share the map.");
                 Directory.CreateDirectory(dir);
                 // keep the map as made for the 3D editor, and put the changes made in 3D back on it
                 var made = Guid.NewGuid().ToString("N");
@@ -709,7 +719,7 @@ internal sealed partial class Bridge
             Roads = BoolOr(a, "roads", true), Trails = BoolOr(a, "trails", true), Buildings = BoolOr(a, "buildings", true),
             Forests = BoolOr(a, "forests", true), Water = BoolOr(a, "water", true), Walls = BoolOr(a, "walls", true), Power = BoolOr(a, "power", true),
             FillTowns = BoolOr(a, "fillTowns", true), SatelliteTrees = BoolOr(a, "satTrees", true), StreetDetails = BoolOr(a, "details", true),
-            Dressing = BoolOr(a, "dressing", true), UseLivonia = BoolOr(a, "livonia", true), UseSakhal = BoolOr(a, "sakhal", true), UseNasdara = BoolOr(a, "nasdara", true),
+            Dressing = BoolOr(a, "dressing", true), TownGround = BoolOr(a, "townGround", true), UseLivonia = BoolOr(a, "livonia", true), UseSakhal = BoolOr(a, "sakhal", true), UseNasdara = BoolOr(a, "nasdara", true),
             TreeDensity = Math.Clamp(Num(a, "trees", 1), 0, 2),
             Seed = Math.Clamp(Int(a, "seed", 1), 1, 999_999),
         };

@@ -86,7 +86,10 @@ a new one from a real place) and **Finish** (build and test).
 3. **What goes on it**: roads, trails, buildings, forests, water, walls and fences, power lines; houses filled in
    along streets OpenStreetMap has no houses drawn on; yards like Bohemia's (the fences, sheds, wood piles, wrecks,
    bins and garden trees Bohemia put around the same building on its own maps); which maps' buildings and trees to
-   use (Livonia, Sakhal and Nasdara's Takistan style, besides Chernarus); how thick the woods are, how steep the
+   use (Livonia, Sakhal and Nasdara's Takistan style, besides Chernarus); trees where the satellite picture shows
+   them (woods OpenStreetMap hasn't drawn, tree rows, gardens and river banks: the picture is Sentinel-2 cloudless by
+   EOX, about 7 to 10 m a pixel, and woods show dark green in it); street lamps along town streets and the bus stops,
+   benches, playgrounds, fuel pumps and bins OpenStreetMap has; pavements, concrete forecourts and driveways; how thick the woods are, how steep the
    hills, and a number that varies trees and look-alike buildings.
 
    **Every DayZ map's buildings and trees**: **Measure DayZ's buildings** starts your DayZ Server once on each DayZ
@@ -406,7 +409,8 @@ The app's window only ever shows its own page, which is built into the .exe; it 
 internet. The one thing it downloads is the Real-world map page's globe: the street map from OpenFreeMap
 (`tiles.openfreemap.org`), and the satellite pictures (EOX) and heights (AWS), which the app downloads for the page
 and keeps in `%AppData%\DayZAIO\map downloads` (the heights for good, so a place you looked at is quicker to make;
-the pictures for 90 days). Like the place search, these requests carry only the app's name, no personal details.
+the pictures for 90 days). Making a map with **Trees from the satellite picture** on downloads the satellite
+pictures of the map's square the same way (from that copy when it has one). Like the place search, these requests carry only the app's name, no personal details.
 Links open in your normal browser (web pages only), and the page can't open frames, start downloads or ask
 for permissions such as the camera or your location. Under a strict content security policy it runs only its own
 scripts, so text from a map search or a project file can never run as code. The only things it reads besides its own
