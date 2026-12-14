@@ -326,4 +326,96 @@ public static partial class WorldGen
         if (yards > 0) w.Stats["concrete forecourts"] = yards;
         if (drives > 0) w.Stats["driveways"] = drives;
     }
+
+    // ------------------------------------------------------------------ wrecks
+    /// <summary>
+    /// Abandoned cars, vans and trucks, like on Bohemia's maps: now and then at the edge of a road (more on the main
+    /// roads), turned a little, and a few in car parks. Each lies on the ground, tilted with the slope under it, clear
+    /// of buildings, water and everything else placed. They get the loot spots DayZ has for them.
+    /// </summary>
+    private static void Wrecks(World w, OsmData osm, Footprints taken)
+    {
+        var wrecks = DayZModels.Wrecks().Where(m => SetAllowed(w.Options, m.Path)).ToList();
+        if (wrecks.Count == 0) return;
+        int seed = w.Options.Seed, n = 0;
+        const int Max = 3000;
+        bool Put(ModelInfo m, P2 c, double heading)
+        {
+            if (m.SizeX > m.SizeZ) heading -= 90; // its long side along the road
+            if (n >= Max || !w.OnMap(c, 10) || taken.Hits(c, heading, m.SizeX + 0.6, m.SizeZ + 0.6)) return false;
+            var (u, v) = Footprints.Axes(heading);
+            foreach (var (a, b) in new[] { (-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.0, 0.0) })
+            {
+                var q = c + u * (a * m.SizeX) + v * (b * m.SizeZ);
+                int i = w.SIndex(q.X, q.Z);
+                if (i < 0 || (w.Cov[i] & 15) is Cover.Water or Cover.Sea || (w.Cov[i] >> 4) is Detail.Building or Detail.Riverbed) return false;
+            }
+            // lying on the ground: tilted like the ground under it (its length and its width)
+            double hf = w.H(c.X + v.X * m.SizeZ / 2, c.Z + v.Z * m.SizeZ / 2), hb = w.H(c.X - v.X * m.SizeZ / 2, c.Z - v.Z * m.SizeZ / 2);
+            double hr = w.H(c.X + u.X * m.SizeX / 2, c.Z + u.Z * m.SizeX / 2), hl = w.H(c.X - u.X * m.SizeX / 2, c.Z - u.Z * m.SizeX / 2);
+            double kz = (hf - hb) / m.SizeZ, kx = (hr - hl) / m.SizeX;
+            if (Math.Abs(kz) > 0.3 || Math.Abs(kx) > 0.3) return false;
+            double y = Math.Min(w.H(c.X, c.Z), (hf + hb + hr + hl) / 4) + m.CenterY;
+            var dir = (v.X, kz, v.Z);
+            var up = (-kx * u.X - kz * v.X, 1.0, -kx * u.Z - kz * v.Z);
+            var obj = WrpObject.Tilted(m.Path, c.X, y, c.Z, dir, up);
+            w.Objects.Add(obj);
+            w.LootExtras.Add(new PlacedBuilding(m, c, heading, "wreck", y - m.CenterY, obj));
+            taken.Add(c, heading, m.SizeX, m.SizeZ);
+            n++;
+            return true;
+        }
+        ModelInfo Pick(double r) => wrecks[Math.Min(wrecks.Count - 1, (int)(r * wrecks.Count))];
+        // along the roads, at the edge: on Chernarus about two or three a km on the main roads, fewer on lanes and tracks
+        foreach (var l in osm.Lines)
+        {
+            if (l.Tag("tunnel") is "yes" || l.Tag("bridge") is not ("" or "no") || l.Points.Length < 2) continue;
+            var fam = DayZModels.RoadFor(l.Tags, w.CoverAt(l.Points[0].X, l.Points[0].Z) is Cover.Residential or Cover.Commercial);
+            if (fam == null || fam.Key is "path" or "mud") continue;
+            double perKm = l.Tag("highway") switch
+            {
+                "motorway" or "trunk" or "primary" => 2.5,
+                "secondary" or "tertiary" => 1.8,
+                "residential" or "unclassified" or "living_street" or "service" => 1.2,
+                _ => 0.4,
+            };
+            var pts = Resample(l.Points, 40);
+            for (int i = 1; i + 1 < pts.Count; i++)
+            {
+                int id = (int)(l.Id & 0x7FFFFFFF);
+                double r1 = Noise.Rand(id, i, seed + 61), r2 = Noise.Rand(id, i, seed + 62), r3 = Noise.Rand(id, i, seed + 63);
+                if (r1 > perKm * 40 / 1000) continue;
+                var dir = (pts[i + 1] - pts[i - 1]).Normalized();
+                var side = new P2(-dir.Z, dir.X) * (r2 < 0.5 ? 1 : -1);
+                var m = Pick(r3);
+                // half on the road's edge, half off it, turned up to 20 degrees, either way
+                var c = pts[i] + side * (fam.Width / 2 - 0.2 + m.Short * 0.3);
+                double heading = dir.Heading + (r2 < 0.5 ? 0 : 180) + (r3 - 0.5) * 40;
+                // a lamp, a fence or a house in the way: a little further along
+                foreach (double slide in new[] { 0.0, 6, -6, 12, -12 })
+                    if (Put(m, c + dir * slide, heading)) { w.Add("car wrecks: on roads"); break; }
+            }
+        }
+        // car parks: about one for every 400 m², parked in rows
+        foreach (var a in osm.Areas)
+        {
+            if (a.Tag("amenity") != "parking" || a.Outer.Count == 0) continue;
+            var ring = a.Outer.OrderByDescending(r => Math.Abs(GeoMath.SignedArea(r))).First();
+            if (ring.Length < 3) continue;
+            var rect = GeoMath.MinRect(ring);
+            double area = Math.Abs(GeoMath.SignedArea(ring));
+            int want = Math.Min(12, (int)(area / 400 * Noise.Rand((int)(a.Id & 0x7FFFFFFF), 1, seed + 64) + 0.5));
+            for (int k = 0, put = 0; k < want * 4 && put < want; k++)
+            {
+                int id = (int)(a.Id & 0x7FFFFFFF);
+                double r1 = Noise.Rand(id, k, seed + 65), r2 = Noise.Rand(id, k, seed + 66);
+                var (u, v) = Footprints.Axes(rect.Heading);
+                var c = rect.Center + v * ((r1 - 0.5) * rect.Length * 0.8) + u * ((r2 - 0.5) * rect.Width * 0.8);
+                if (!GeoMath.InRing(ring, c)) continue;
+                // across the car park's long side, like parked cars, nose in or out
+                if (Put(Pick(r1), c, rect.Heading + 90 + (r2 < 0.5 ? 0 : 180) + (r1 - 0.5) * 10)) { put++; w.Add("car wrecks: in car parks"); }
+            }
+        }
+        if (n > 0) w.Stats["car wrecks"] = n;
+    }
 }

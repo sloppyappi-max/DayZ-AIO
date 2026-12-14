@@ -32,6 +32,27 @@ public sealed class Imagery
         return (px[i], px[i + 1], px[i + 2]);
     }
 
+    /// <summary>The picture's colour at a place, blended between its pixels (so it isn't blocky up close), or null.</summary>
+    public (double R, double G, double B)? Smooth(double x, double z)
+    {
+        var (la, lo) = _proj.ToLatLon(x, z);
+        var (tx, ty) = WebMercator.Tile(la, lo, _zoom);
+        double fx = tx * 256 - 0.5, fy = ty * 256 - 0.5;
+        long x0 = (long)Math.Floor(fx), y0 = (long)Math.Floor(fy);
+        double ax = fx - x0, ay = fy - y0;
+        double r = 0, g = 0, b = 0, wsum = 0;
+        for (int dy = 0; dy <= 1; dy++)
+            for (int dx = 0; dx <= 1; dx++)
+            {
+                long px = x0 + dx, py = y0 + dy;
+                if (!_tiles.TryGetValue(((int)(px >> 8), (int)(py >> 8)), out var t)) continue;
+                double wt = (dx == 0 ? 1 - ax : ax) * (dy == 0 ? 1 - ay : ay);
+                int i = ((int)(py & 255) * 256 + (int)(px & 255)) * 3;
+                r += t[i] * wt; g += t[i + 1] * wt; b += t[i + 2] * wt; wsum += wt;
+            }
+        return wsum < 1e-6 ? null : (r / wsum, g / wsum, b / wsum);
+    }
+
     /// <summary>
     /// How surely a colour is tree crowns (0 to 1): seen from above in summer, woods and tree groups are dark and
     /// clearly green; meadows and fields are lighter, towns grey, red or brown, water dark but not green.

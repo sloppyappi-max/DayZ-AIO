@@ -474,6 +474,28 @@ public static class DayZModels
         }
     }
 
+    private static readonly string[] NotACar = { "mi8", "uh1", "heli", "train", "wagon", "loco", "boat", "ship", "plane", "c130", "an2", "tank", "t72", "bmp", "brdm", "caravan", "trailer" };
+
+    /// <summary>
+    /// Car, van, truck and bus wrecks Bohemia placed on its maps (from what the scan found around buildings), with
+    /// their size and how high Bohemia stands them: the middle of the heights found. Smallest first.
+    /// </summary>
+    public static List<ModelInfo> Wrecks()
+    {
+        lock (Extra)
+            return DressingList.Where(d => d.Model.Contains(@"\wrecks\", StringComparison.OrdinalIgnoreCase))
+                .GroupBy(d => d.Model, StringComparer.OrdinalIgnoreCase)
+                .Select(g =>
+                {
+                    var d = g.First();
+                    var dys = g.Select(x => x.Dy).OrderBy(v => v).ToList();
+                    double sx = 2 * Math.Max(-d.MinX, d.MaxX), sz = 2 * Math.Max(-d.MinZ, d.MaxZ);
+                    return new ModelInfo(d.Model, Math.Round(sx, 2), Math.Round(sz, 2), Math.Round(d.MaxY - d.MinY, 2), Math.Round(dys[dys.Count / 2], 2), "wreck", Bottom: Math.Round(d.MinY, 2));
+                })
+                .Where(m => !NotACar.Any(m.Name.ToLowerInvariant().Contains) && m.Long is >= 3 and <= 13 && m.Short is >= 1.3 and <= 3.6 && m.Height is > 0.8 and < 5)
+                .OrderBy(m => m.Area).ToList();
+    }
+
     /// <summary>The plants from the scan.</summary>
     public static List<ModelInfo> ScannedPlants() { lock (Extra) return PlantList.Values.ToList(); }
 

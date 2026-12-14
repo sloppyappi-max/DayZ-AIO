@@ -35,6 +35,10 @@ public sealed class RealMapOptions
     public bool UseSakhal { get; set; } = true;
     /// <summary>Use Nasdara's Takistan-style buildings and plants (from the building scan; mostly in dry lands).</summary>
     public bool UseNasdara { get; set; } = true;
+    /// <summary>The ground's colours from the satellite picture (fields, meadows, woods and towns as they really look from above).</summary>
+    public bool SatelliteColours { get; set; } = true;
+    /// <summary>Abandoned car wrecks along roads and in car parks (from the building scan).</summary>
+    public bool Wrecks { get; set; } = true;
     public double TreeDensity { get; set; } = 1.0;
     public int Seed { get; set; } = 1;
 }
@@ -126,6 +130,10 @@ public sealed class World
     public List<WrpObject> Objects { get; } = new();
     /// <summary>The trees and bushes this map is planted with.</summary>
     public Flora Flora { get; set; } = new();
+    /// <summary>The satellite picture the ground's colours come from (null: colours from the land use only).</summary>
+    public Imagery? Sat { get; set; }
+    /// <summary>Things with loot spots that aren't buildings standing on a pad: car wrecks.</summary>
+    public List<PlacedBuilding> LootExtras { get; } = new();
     public List<PlaceName> Names { get; } = new();
     public List<PlacedBuilding> Buildings { get; } = new();
     public List<(P2 Pos, double Heading, string Family)> RoadSpots { get; } = new();
@@ -174,6 +182,7 @@ public static partial class WorldGen
         };
         w.Locked = new bool[w.Heights.Length];
         w.Flora = FloraFor(o);
+        if (o.SatelliteColours) w.Sat = sat;
         if (w.Flora.Scanned > 0) w.Stats["kinds of trees and bushes"] = w.Flora.Conifers.Length + w.Flora.YoungConifers.Length + w.Flora.LeafTrees.Length + w.Flora.OrchardTrees.Length + w.Flora.Bushes.Length;
         string made = "";
         void Step(string text, double f)

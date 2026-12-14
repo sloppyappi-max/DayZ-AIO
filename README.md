@@ -89,7 +89,10 @@ a new one from a real place) and **Finish** (build and test).
    use (Livonia, Sakhal and Nasdara's Takistan style, besides Chernarus); trees where the satellite picture shows
    them (woods OpenStreetMap hasn't drawn, tree rows, gardens and river banks: the picture is Sentinel-2 cloudless by
    EOX, about 7 to 10 m a pixel, and woods show dark green in it); street lamps along town streets and the bus stops,
-   benches, playgrounds, fuel pumps and bins OpenStreetMap has; pavements, concrete forecourts and driveways; how thick the woods are, how steep the
+   benches, playgrounds, fuel pumps and bins OpenStreetMap has; pavements, concrete forecourts and driveways; the
+   ground's real colours from the same satellite picture (brown fields, dry meadows and green ones where they really
+   are; roads keep their own colour); abandoned car wrecks along the roads and in car parks (the cars Bohemia left
+   on its maps, from the building scan, each with its loot spots); how thick the woods are, how steep the
    hills, and a number that varies trees and look-alike buildings.
 
    **Every DayZ map's buildings and trees**: **Measure DayZ's buildings** starts your DayZ Server once on each DayZ
@@ -409,7 +412,8 @@ The app's window only ever shows its own page, which is built into the .exe; it 
 internet. The one thing it downloads is the Real-world map page's globe: the street map from OpenFreeMap
 (`tiles.openfreemap.org`), and the satellite pictures (EOX) and heights (AWS), which the app downloads for the page
 and keeps in `%AppData%\DayZAIO\map downloads` (the heights for good, so a place you looked at is quicker to make;
-the pictures for 90 days). Making a map with **Trees from the satellite picture** on downloads the satellite
+the pictures for 90 days). Making a map with **Trees from the satellite picture** or **Real colours from the
+satellite picture** on downloads the satellite
 pictures of the map's square the same way (from that copy when it has one). Like the place search, these requests carry only the app's name, no personal details.
 Links open in your normal browser (web pages only), and the page can't open frames, start downloads or ask
 for permissions such as the camera or your location. Under a strict content security policy it runs only its own

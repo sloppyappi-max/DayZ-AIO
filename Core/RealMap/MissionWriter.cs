@@ -73,7 +73,7 @@ public static class MissionWriter
                 .Where(d => !Path.GetFileName(d).Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(baseMission)), StringComparison.OrdinalIgnoreCase))
                 .OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToList()
             : new List<string>();
-        int borrowed = BorrowLoot(w.Buildings.Select(b => b.Model.Path), proto, Path.Combine(outDir, "cfglimitsdefinition.xml"), others.Select(d => Path.Combine(d, "mapgroupproto.xml")));
+        int borrowed = BorrowLoot(w.Buildings.Concat(w.LootExtras).Select(b => b.Model.Path), proto, Path.Combine(outDir, "cfglimitsdefinition.xml"), others.Select(d => Path.Combine(d, "mapgroupproto.xml")));
         if (borrowed > 0) log.Add($"Loot: {borrowed} kinds of building from other DayZ maps got their loot spots from those maps' missions.");
         var (n, missing) = WriteLootBuildings(w, proto, Path.Combine(outDir, "mapgrouppos.xml"));
         log.Add($"Loot: {n} buildings have loot spots ({missing} map buildings have none in DayZ's loot setup).");
@@ -211,7 +211,7 @@ public static class MissionWriter
         return d;
     }
 
-    public static (int Placed, int Missing) WriteLootBuildings(World w, string protoFile, string posFile) => WriteLootBuildings(w.Buildings, protoFile, posFile);
+    public static (int Placed, int Missing) WriteLootBuildings(World w, string protoFile, string posFile) => WriteLootBuildings(w.Buildings.Concat(w.LootExtras), protoFile, posFile);
 
     /// <summary>mapgrouppos.xml: where every building with loot spots stands (the loot setup's own name for it, its place and heading).</summary>
     public static (int Placed, int Missing) WriteLootBuildings(IEnumerable<PlacedBuilding> buildings, string protoFile, string posFile)

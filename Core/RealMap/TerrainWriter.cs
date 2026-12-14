@@ -125,12 +125,32 @@ public static class TerrainWriter
             case Detail.Riverbed: c = (74 * dk, 82 * dk, 72 * dk); break;
             case Detail.Paved: c = (112 * dk, 112 * dk, 108 * dk); break;
         }
+        // the real colours from the satellite picture, over the land use's: Sentinel-2 is darker than DayZ's ground,
+        // so it's brightened first. Roads, paths, rails and building pads keep their own colour, so they stay sharp.
+        bool real = false;
+        if (w.Sat?.Smooth(x, z) is var (sr, sgr, sb))
+        {
+            double a = det switch
+            {
+                Detail.Asphalt or Detail.Rail or Detail.Paved or Detail.Building => 0.15,
+                Detail.Gravel or Detail.Dirt or Detail.Trail or Detail.Riverbed => 0.35,
+                _ => cov is Cover.Water or Cover.Sea ? 0.35 : 0.62,
+            };
+            (double r, double g, double b) sat = (14 + sr * 1.5, 14 + sgr * 1.5, 12 + sb * 1.5);
+            // bright roofs, greenhouses and clouds in the picture would read as snow on the ground:
+            // hold the borrowed colour to the brightness of sunlit dry grass or bare soil
+            double lum = 0.3 * sat.r + 0.59 * sat.g + 0.11 * sat.b;
+            if (lum > 150) { double dim = 150 / lum; sat = (sat.r * dim, sat.g * dim, sat.b * dim); a *= 0.6; }
+            c = Mix(c, sat, a);
+            real = true;
+        }
         // light from the north-west, gently: the game lights the ground as well
         double d = w.L.Cell;
         double gx = (w.H(x + d, z) - w.H(x - d, z)) / (2 * d), gz = (w.H(x, z + d) - w.H(x, z - d)) / (2 * d);
         double len = Math.Sqrt(gx * gx + gz * gz + 1);
         double lit = (-gx * -0.5 + -gz * 0.5 + 0.7071) / len; // normal · light, light = (-0.5, 0.7071, 0.5)
-        double shade = Math.Clamp(1 + 0.45 * (lit - 0.7071), 0.72, 1.14);
+        // (the satellite picture has the real sun's shade already)
+        double shade = Math.Clamp(1 + (real ? 0.25 : 0.45) * (lit - 0.7071), 0.72, 1.14);
         return (B(c.R * shade), B(c.G * shade), B(c.B * shade));
     }
 

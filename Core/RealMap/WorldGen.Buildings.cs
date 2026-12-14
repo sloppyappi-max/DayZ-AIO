@@ -200,6 +200,7 @@ public static partial class WorldGen
         if (filled > 0) w.Stats["houses filled in"] = filled;
         if (w.Options.TownGround) TownGround(w, osm);
         if (w.Options.StreetDetails) StreetDetails(w, osm, taken, lampsAlongStreets: true);
+        if (w.Options.Wrecks) Wrecks(w, osm, taken);
         if (w.Options.Dressing) DressBuildings(w, taken);
         var sets = w.Buildings.GroupBy(b => DayZModels.SetOf(b.Model.Path)).Where(g => g.Key != "chernarus").ToList();
         foreach (var g in sets) w.Stats["buildings from " + DayZModels.SetTitle(g.Key)] = g.Count();

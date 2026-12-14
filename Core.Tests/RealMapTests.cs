@@ -45,7 +45,7 @@ public class RealMapTests
         return new HeightSource(zoom, tiles);
     }
 
-    private static string Village(LocalProjection proj, bool streetThings = false)
+    private static string Village(LocalProjection proj, bool streetThings = false, bool mainRoad = false)
     {
         var els = new List<object>();
         long id = 1;
@@ -75,6 +75,12 @@ public class RealMapTests
             Node(1500, 1268, "highway", "street_lamp");
             Way(new() { ["leisure"] = "playground" }, Rect(1150, 1360, 30, 24));
             Way(new() { ["amenity"] = "fuel" }, Rect(1700, 1300, 30, 20));
+        }
+        if (mainRoad)
+        {
+            // a main road across the hills and a car park beside the village
+            Way(new() { ["highway"] = "primary", ["name"] = "Highway" }, (100, 2300), (900, 2240), (1700, 2320), (2460, 2260));
+            Way(new() { ["amenity"] = "parking" }, Rect(1000, 1450, 60, 36));
         }
         var (pla, plo) = proj.ToLatLon(1000, 1300);
         els.Add(new { type = "node", id = id++, lat = pla, lon = plo, tags = new Dictionary<string, string> { ["place"] = "village", ["name"] = "Testvas" } });
@@ -949,7 +955,10 @@ public class RealMapTests
     }
 
     /// <summary>A made-up satellite picture: meadow everywhere, a wood (dark green) where wood(x, z) says.</summary>
-    private static Imagery Picture(LocalProjection proj, Func<double, double, bool> wood)
+    private static Imagery Picture(LocalProjection proj, Func<double, double, bool> wood) =>
+        Painted(proj, (x, z) => wood(x, z) ? ((byte)18, (byte)36, (byte)15) : ((byte)48, (byte)60, (byte)33));
+
+    private static Imagery Painted(LocalProjection proj, Func<double, double, (byte R, byte G, byte B)> colour)
     {
         var tiles = new Dictionary<(int X, int Y), byte[]>();
         foreach (var (tx, ty) in Imagery.TilesFor(proj))
@@ -960,13 +969,130 @@ public class RealMapTests
                 {
                     var (la, lo) = WebMercator.LatLon(tx + (c + 0.5) / 256, ty + (r + 0.5) / 256, Imagery.Zoom);
                     var p = proj.ToWorld(la, lo);
-                    var (R, G, B) = wood(p.X, p.Z) ? (18, 36, 15) : (48, 60, 33);
+                    var (R, G, B) = colour(p.X, p.Z);
                     int i = (r * 256 + c) * 3;
-                    px[i] = (byte)R; px[i + 1] = (byte)G; px[i + 2] = (byte)B;
+                    px[i] = R; px[i + 1] = G; px[i + 2] = B;
                 }
             tiles[(tx, ty)] = px;
         }
         return new Imagery(proj, Imagery.Zoom, tiles);
+    }
+
+    [Fact]
+    public void GroundTakesItsColourFromTheSatellitePicture()
+    {
+        var proj = new LocalProjection(Lat, Lon, Size);
+        // bare brown soil in the west, green grass in the east, a white roof (as bright as a cloud) at 1800, 500
+        var sat = Painted(proj, (x, z) => Math.Abs(x - 1800) < 30 && Math.Abs(z - 500) < 30 ? ((byte)250, (byte)250, (byte)250)
+            : x < 1200 ? ((byte)95, (byte)70, (byte)45) : ((byte)40, (byte)66, (byte)28));
+        // blends from one pixel to the next, also across tiles
+        var a = sat.Smooth(600, 300)!.Value;
+        Assert.InRange(a.R, 94.9, 95.1);
+        var edge = sat.Smooth(1200, 300)!.Value;
+        Assert.InRange(edge.R, 40.5, 94.5);
+        var o = new RealMapOptions { Name = "Colours", Lat = Lat, Lon = Lon, Size = Size, Forests = false };
+        var w = WorldGen.Build(o, Hills(proj), OsmData.Parse(Village(proj), proj), null, default, sat);
+        var plain = WorldGen.Build(new RealMapOptions { Name = "Colours", Lat = Lat, Lon = Lon, Size = Size, Forests = false, SatelliteColours = false }, Hills(proj), OsmData.Parse(Village(proj), proj), null, default, sat);
+        Assert.NotNull(w.Sat);
+        Assert.Null(plain.Sat);
+        (double R, double G, double B) Mean(World world, double x0, double x1, double z0, double z1, bool roads)
+        {
+            double r = 0, g = 0, b = 0; int n = 0;
+            for (double x = x0; x < x1; x += 7)
+                for (double z = z0; z < z1; z += 7)
+                {
+                    bool road = world.DetailAt(x, z) is Detail.Asphalt or Detail.Gravel or Detail.Dirt or Detail.Paved or Detail.Building;
+                    if (road != roads) continue;
+                    var c = TerrainWriter.SatColour(world, world.SGrid.Col(x), world.SGrid.Row(z));
+                    r += c.R; g += c.G; b += c.B; n++;
+                }
+            Assert.True(n > 20);
+            return (r / n, g / n, b / n);
+        }
+        // the fields and meadows take the picture's colour: brown in the west, green in the east
+        var west = Mean(w, 200, 1000, 200, 1000, false);
+        var east = Mean(w, 1500, 2300, 1500, 2300, false);
+        Assert.True(west.R - west.G > 8, $"west {west}");
+        Assert.True(east.G - east.R > 12, $"east {east}");
+        var pw = Mean(plain, 200, 1000, 200, 1000, false);
+        Assert.True(west.R - west.G > pw.R - pw.G + 8, $"west {west} without {pw}");
+        // the white roof doesn't make a patch of snow
+        var roof = TerrainWriter.SatColour(w, w.SGrid.Col(1800), w.SGrid.Row(500));
+        Assert.True(roof.R < 200 && roof.G < 200 && roof.B < 200, $"roof {roof}");
+        // the roads keep their own colour: the same with or without the picture, near enough
+        var road = Mean(w, 200, 1000, 1240, 1320, true);
+        var proad = Mean(plain, 200, 1000, 1240, 1320, true);
+        Assert.InRange(road.R - proad.R, -12, 12);
+        Assert.InRange(road.G - proad.G, -12, 12);
+    }
+
+    [Fact]
+    public void CarWrecksLieOnTheGroundBesideTheRoads()
+    {
+        const string Sedan = @"dz\structures\wrecks\cars\wreck_sedan_02_red.p3d", Heli = @"dz\structures\wrecks\aircraft\wreck_mi8.p3d";
+        string L(double v) => v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var sb = new System.Text.StringBuilder("DZMM_BUILDINGS 2 3\r\nWORLD chernarusplus\r\n");
+        sb.Append("Land_House_1W01|dz\\structures\\residential\\houses\\house_1w01.p3d|-4.5 -2.1 -6|4.5 5.9 6\r\nAREAS 4\r\nAREA 4\r\n");
+        // a car Bohemia left near two houses (its origin 0.6 m above the ground) and a helicopter wreck (not a car)
+        foreach (var (dy, at) in new[] { (0.55, 8.0), (0.65, 10.0), (0.6, 12.0) })
+            sb.Append("NEAR|dz\\structures\\residential\\houses\\house_1w01.p3d|0|").Append(Sedan).Append('|').Append(L(at)).Append(" 0|0 1|").Append(L(dy)).Append("|-0.95 -0.6 -2.3|0.95 0.9 2.3|1\r\n");
+        sb.Append("NEAR|dz\\structures\\residential\\houses\\house_1w01.p3d|0|").Append(Heli).Append("|20 0|0 1|1|-3 -1 -9|3 3 9|1\r\n");
+        try
+        {
+            BuildingScan.Apply(BuildingScan.ParseAll(sb.Append("END\r\n").ToString()));
+            var cars = DayZModels.Wrecks();
+            var car = Assert.Single(cars);
+            Assert.Equal(Sedan, car.Path);
+            Assert.Equal(0.6, car.CenterY);
+            var proj = new LocalProjection(Lat, Lon, Size);
+            var o = new RealMapOptions { Name = "Wrecks", Lat = Lat, Lon = Lon, Size = Size };
+            var w = WorldGen.Build(o, Hills(proj, 12, amp: 1.5, wave: 0.4), OsmData.Parse(Village(proj, mainRoad: true), proj));
+            string stats = string.Join(", ", w.Stats.Select(kv => kv.Key + "=" + kv.Value));
+            // the ones along the roads and in car parks (the dressing may also leave one beside a house, as Bohemia did)
+            var placed = w.LootExtras.Where(b => b.Model.Path == Sedan).Select(b => b.Obj!).ToList();
+            Assert.True(placed.Count >= 2, stats);
+            Assert.Equal(placed.Count, (int)w.Stats.GetValueOrDefault("car wrecks"));
+            Assert.All(placed, x => Assert.Contains(x, w.Objects));
+            Assert.True(w.Stats.GetValueOrDefault("car wrecks: on roads") >= 3, stats);
+            Assert.True(w.Stats.GetValueOrDefault("car wrecks: in car parks") >= 1, stats);
+            Assert.DoesNotContain(w.Objects, x => x.Model == Heli);
+            foreach (var x in placed)
+            {
+                double px = x.Matrix[9], y = x.Matrix[10], pz = x.Matrix[11];
+                // its axes: the length (model Z) along the ground, the up axis square to it
+                var (fx, fy, fz) = (x.Matrix[6], x.Matrix[7], x.Matrix[8]);
+                var (ux, uy, uz) = (x.Matrix[3], x.Matrix[4], x.Matrix[5]);
+                Assert.InRange(fx * ux + fy * uy + fz * uz, -1e-3, 1e-3);
+                Assert.True(uy > 0.9);
+                double fl = Math.Sqrt(fx * fx + fz * fz);
+                // its middle stands where Bohemia stands it over the ground, near enough (the ground slopes)
+                double ground = w.H(px, pz);
+                Assert.InRange(y - ground, 0.6 - 0.3, 0.6 + 0.06);
+                // its ends neither float nor sink: 2.3 m along its length
+                foreach (var s2 in new[] { -1.0, 1.0 })
+                {
+                    double ex = px + fx / fl * 2.3 * s2, ez = pz + fz / fl * 2.3 * s2;
+                    double ey = y - 0.6 + fy / Math.Sqrt(fx * fx + fy * fy + fz * fz) * 2.3 * s2;
+                    Assert.InRange(ey - w.H(ex, ez), -0.35, 0.15);
+                }
+                Assert.False(w.DetailAt(px, pz) is Detail.Building, "a wreck on a building's ground");
+                Assert.NotEqual(Cover.Water, w.CoverAt(px, pz));
+                foreach (var b in w.Buildings)
+                {
+                    var d = new P2(px, pz) - b.Pos;
+                    var (u, v) = (new P2(Math.Cos(b.Heading * Math.PI / 180), -Math.Sin(b.Heading * Math.PI / 180)), new P2(Math.Sin(b.Heading * Math.PI / 180), Math.Cos(b.Heading * Math.PI / 180)));
+                    Assert.False(Math.Abs(d.Dot(u)) < b.Model.SizeX / 2 && Math.Abs(d.Dot(v)) < b.Model.SizeZ / 2, $"a wreck in {b.Model.Name}");
+                }
+            }
+            // the same settings make the same wrecks; turned off, none
+            var again = WorldGen.Build(o, Hills(proj, 12, amp: 1.5, wave: 0.4), OsmData.Parse(Village(proj, mainRoad: true), proj));
+            Assert.Equal(placed.Count, again.LootExtras.Count);
+            var off = WorldGen.Build(new RealMapOptions { Name = "Wrecks", Lat = Lat, Lon = Lon, Size = Size, Wrecks = false }, Hills(proj, 12, amp: 1.5, wave: 0.4), OsmData.Parse(Village(proj, mainRoad: true), proj));
+            Assert.Empty(off.LootExtras);
+            Assert.Equal(0, off.Stats.GetValueOrDefault("car wrecks"));
+        }
+        finally { DayZModels.ClearMeasured(); }
+        Assert.Empty(DayZModels.Wrecks());
     }
 
     [Fact]

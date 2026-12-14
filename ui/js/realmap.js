@@ -23,6 +23,8 @@
     ['power', 'Power lines', 'Poles along the real power lines.'],
     ['fillTowns', 'Fill in missing houses', 'Where OpenStreetMap has the streets of a housing area but no houses drawn, houses are put along them like real plots (with sheds, garden trees and fences).'],
     ['satTrees', 'Trees from the satellite picture', 'Woods, tree rows, gardens and river banks where the satellite picture shows trees, also where OpenStreetMap has no wood drawn. Downloads the picture of the map (Sentinel-2 cloudless by EOX, about 7 to 10 m a pixel, the same as the globe\'s).'],
+    ['satColours', 'Real colours from the satellite picture', 'The ground\'s colours from the satellite picture of the place: fields, meadows, woods and towns as they really look from above (what you see in the distance and from the air). Roads and paths keep their own colour. Downloads the picture (Sentinel-2 cloudless by EOX).'],
+    ['wrecks', 'Abandoned car wrecks', 'Now and then a wrecked car, van or truck at the edge of a road (more on main roads) and a few in car parks, lying on the ground with DayZ\'s loot spots in them. Uses the wrecks the building scan found on Bohemia\'s maps.'],
     ['details', 'Street lamps, bus stops and more', 'Street lamps along town streets, and the bus stops, benches, playgrounds, fuel pumps and bins OpenStreetMap has (bus stops, benches, toys and pumps need the building scan). They stand beside the road on the ground, never on it.'],
     ['townGround', 'Pavements, yards and driveways', 'Pavements along town streets, concrete around shops, offices, factories and blocks of flats, and a driveway from each house to its street (dirt in villages). Car parks and squares are concrete as well.'],
     ['dressing', 'Yards like Bohemia\'s', 'Around each building, the fences, sheds, wood piles, wrecks, bins and garden trees Bohemia put around the same building on its own maps (needs the building scan). Nothing is put on roads, water or other buildings, or floating.'],
@@ -36,7 +38,7 @@
   const S = Object.assign({
     place: null, name: 'RealMap', title: '', nameEdited: false, size: 5120, highDetail: false,
     heightScale: 1, trees: 1, seed: 1, roads: true, trails: true, buildings: true, forests: true, water: true, walls: true, power: true, fillTowns: true, satTrees: true, details: true,
-    dressing: true, townGround: true, livonia: true, sakhal: true, nasdara: true,
+    dressing: true, townGround: true, satColours: true, wrecks: true, livonia: true, sakhal: true, nasdara: true,
     view: { lon: 10, lat: 30, zoom: 1 }, globeLook: 'satellite', terrain3d: true,
     lootBrush: 1, lootSize: 6, lootMode: 'brush', lootView: 'tiers', lootLines: true, lootHouses: true,
   }, loadState());
@@ -593,7 +595,7 @@
   }
 
   const STAT_TILES = [['buildings placed', 'buildings'], ['trees', 'trees'], ['bushes', 'bushes'], ['road pieces', 'road pieces'], ['rivers and streams km', 'km of rivers'],
-    ['railway km', 'km of railway'], ['wall, fence and hedge pieces', 'wall and fence pieces'], ['power poles', 'power poles'], ['houses filled in', 'houses filled in'], ['trees from the satellite picture', 'trees from the satellite picture'], ['woods from the satellite picture (ha)', 'ha of woods from the satellite picture'], ['street things', 'lamps, bus stops and more'], ['driveways', 'driveways'], ['things around buildings (like on Bohemia\'s maps)', 'things in yards'], ['kinds of trees and bushes', 'kinds of trees and bushes'],
+    ['railway km', 'km of railway'], ['wall, fence and hedge pieces', 'wall and fence pieces'], ['power poles', 'power poles'], ['houses filled in', 'houses filled in'], ['trees from the satellite picture', 'trees from the satellite picture'], ['woods from the satellite picture (ha)', 'ha of woods from the satellite picture'], ['street things', 'lamps, bus stops and more'], ['driveways', 'driveways'], ['car wrecks', 'car wrecks'], ['things around buildings (like on Bohemia\'s maps)', 'things in yards'], ['kinds of trees and bushes', 'kinds of trees and bushes'],
     ['buildings from Livonia', 'buildings from Livonia'], ['buildings from Sakhal', 'buildings from Sakhal'], ['buildings from Nasdara (Takistan style)', 'buildings from Nasdara'], ['place names', 'place names'],
     ['spawn areas', 'spawn areas'], ['highest m', 'm highest point'], ['sea %', '% sea'], ['objects', 'objects in all']];
   function resultHtml() {
@@ -615,7 +617,7 @@
       </div>
       ${(i.notes || []).map((n) => `<div class="msg w">${esc(n)}</div>`).join('')}
       ${(i.log || []).length ? `<details><summary>What the mission got</summary>${i.log.map((l) => `<div class="msg ok">${esc(l)}</div>`).join('')}</details>` : ''}
-      <p class="hint" style="margin-top:10px">Map data © OpenStreetMap contributors (ODbL); heights from AWS Terrain Tiles${o.satelliteTrees !== false && o.forests !== false ? '; trees from Sentinel-2 cloudless by EOX (contains modified Copernicus Sentinel data)' : ''}. If you share the map, say so in its description.</p>
+      <p class="hint" style="margin-top:10px">Map data © OpenStreetMap contributors (ODbL); heights from AWS Terrain Tiles${(o.satelliteTrees !== false && o.forests !== false) || o.satelliteColours !== false ? '; ground colours and trees from Sentinel-2 cloudless by EOX (contains modified Copernicus Sentinel data)' : ''}. If you share the map, say so in its description.</p>
     </div>`;
   }
 
@@ -1308,7 +1310,7 @@
       name: S.name, title: S.title || S.name, lat: S.place.lat, lon: S.place.lon, size: S.size, highDetail: S.size >= 10240 && S.highDetail,
       heightScale: S.heightScale, trees: S.trees, seed: Math.round(S.seed) || 1,
       roads: S.roads, trails: S.trails, buildings: S.buildings, forests: S.forests, water: S.water, walls: S.walls, power: S.power, fillTowns: S.fillTowns, satTrees: S.satTrees, details: S.details,
-      dressing: S.dressing, townGround: S.townGround, livonia: S.livonia, sakhal: S.sakhal, nasdara: S.nasdara,
+      dressing: S.dressing, townGround: S.townGround, satColours: S.satColours, wrecks: S.wrecks, livonia: S.livonia, sakhal: S.sakhal, nasdara: S.nasdara,
     };
   }
   const ACT = {
@@ -1485,7 +1487,7 @@
       if (!o) return;
       Object.assign(S, { name: o.name, title: o.title, size: o.size, highDetail: !!o.highDetail, heightScale: o.heightScale, trees: o.treeDensity, seed: o.seed,
         roads: o.roads, trails: o.trails, buildings: o.buildings, forests: o.forests, water: o.water, walls: o.walls, power: o.power, fillTowns: o.fillTowns !== false, satTrees: o.satelliteTrees !== false, details: o.streetDetails !== false,
-        dressing: o.dressing !== false, townGround: o.townGround !== false, livonia: o.useLivonia !== false, sakhal: o.useSakhal !== false, nasdara: o.useNasdara !== false, nameEdited: true });
+        dressing: o.dressing !== false, townGround: o.townGround !== false, satColours: o.satelliteColours !== false, wrecks: o.wrecks !== false, livonia: o.useLivonia !== false, sakhal: o.useSakhal !== false, nasdara: o.useNasdara !== false, nameEdited: true });
       S.place = { lat: o.lat, lon: o.lon, label: o.title };
       save(); paintSide(); flyTo(o.lat, o.lon, zoomFor(o.size));
     },
