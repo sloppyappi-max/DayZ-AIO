@@ -83,8 +83,20 @@ a new one from a real place) and **Finish** (build and test).
 2. **Name it**: the world name (also the mod `@Name` and the mission `dayzOffline.name`) and the name shown in game.
    Names DayZ itself uses (Chernarus, Enoch, Livonia, Sakhal and a few of its folders) are refused, so a new map can
    never replace an official one: a place called Enoch gets the name EnochMap.
-3. **What goes on it**: roads, trails, buildings, forests, water, walls and fences, power lines; how thick the woods
-   are, how steep the hills, and a number that varies trees and look-alike buildings.
+3. **What goes on it**: roads, trails, buildings, forests, water, walls and fences, power lines; houses filled in
+   along streets OpenStreetMap has no houses drawn on; yards like Bohemia's (the fences, sheds, wood piles, wrecks,
+   bins and garden trees Bohemia put around the same building on its own maps); which maps' buildings and trees to
+   use (Livonia, Sakhal and Nasdara's Takistan style, besides Chernarus); how thick the woods are, how steep the
+   hills, and a number that varies trees and look-alike buildings.
+
+   **Every DayZ map's buildings and trees**: **Measure DayZ's buildings** starts your DayZ Server once on each DayZ
+   map it has (Chernarus, Livonia, Sakhal, Nasdara: 10 to 30 minutes each). On each it measures every building, then
+   looks over the whole map for how deep Bohemia sets each building into the ground, every kind of tree and bush, and
+   what Bohemia placed around buildings. The maps are put together. When the map is made, a building's look counts
+   as well as its size: Nasdara's mud-brick and stone houses are picked in dry lands (North Africa, the Middle East,
+   Central Asia) and hardly anywhere else, Sakhal's are picked less often away from the far north, and nothing snowy
+   is used in warm places. Sakhal's trees only grow in the north, Nasdara's only in dry lands. Buildings from other
+   maps get their loot spots from that map's own mission.
 4. **Make the map**: downloads the real heights ([AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/))
    and the roads, buildings, water and land use ([OpenStreetMap](https://www.openstreetmap.org/copyright)), then
    builds the map: the height map, a ground texture painted from the land use with DayZ's own ground surfaces
@@ -366,9 +378,9 @@ Only when you click the button for it:
   and maps in `Real maps`; the app moves them in when it starts (a folder with a file open stays where it is and is
   still used).
 - **Real-world map**: maps are made in `Maps\<Name>` in your output folder, downloads are kept in
-  `%AppData%\DayZAIO\map downloads`. **Measure DayZ's buildings** writes a scan mission
-  (`mpmissions\dzaio_scan_<run>.chernarusplus`), `dzaio_scan_<run>.cfg` and a profile folder `dzaio_scan_<run>` into
-  the server folder (a new name for each run, so nothing already there is ever written over or deleted), starts the
+  `%AppData%\DayZAIO\map downloads`. **Measure DayZ's buildings** writes, for each DayZ map the server has, a scan mission
+  (`mpmissions\dzaio_scan_<run>.<world>`, a copy of `mpmissions\dayzOffline.<world>` with the scan's `init.c`),
+  `dzaio_scan_<run>.cfg` and a profile folder `dzaio_scan_<run>` into the server folder (a new name for each run, so nothing already there is ever written over or deleted), starts the
   server with them, and removes only those when it's done. The results are kept in
   `%AppData%\DayZAIO\dayz_buildings.json`; if the scan fails, the profile folder with the server's logs is kept. **Pack and install** copies the map's files to `P:\<Name>`
   (a folder of that name that this app didn't make is never replaced), puts `@Name` and its key on the server and

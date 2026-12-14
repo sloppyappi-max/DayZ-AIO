@@ -66,6 +66,13 @@ public static partial class WorldGen
                 w.Heights[i] = w.Heights[i] + (target[i] - w.Heights[i]) * weight[i];
                 if (weight[i] >= 0.5f) w.Locked[i] = true;
             }
+        // every height point of every ground triangle a road crosses stays as it is from now on: with points 7.5 to 10 m
+        // apart on big maps, a building's levelling next to the road would otherwise tilt the road (its pieces float)
+        foreach (var r in chains)
+        {
+            if (r.Family.Key == "path") continue;
+            LockCellsAlong(w, Resample(r.Points, 2), r.Family.Width / 2 + 0.3);
+        }
 
         // paint the road surfaces: trails, then dirt, then paved roads on top
         foreach (var r in chains.OrderBy(r => r.Rank))
@@ -242,6 +249,28 @@ public static partial class WorldGen
         return o;
     }
 
+    /// <summary>Locks the four height points of every ground cell that a band of half-width half along the line touches.</summary>
+    internal static void LockCellsAlong(World w, IReadOnlyList<P2> line, double half)
+    {
+        var g = w.HGrid; double cell = g.Cell;
+        double reach = half + cell * 0.7072; // a cell touches the band when its centre is this close to the line
+        for (int s = 0; s + 1 < line.Count; s++)
+        {
+            var a = line[s]; var b = line[s + 1]; var ab = b - a; double len2 = ab.Dot(ab);
+            if (len2 < 1e-9) continue;
+            int i0 = Math.Max(0, (int)Math.Floor((Math.Min(a.X, b.X) - reach) / cell)), i1 = Math.Min(g.N - 2, (int)Math.Floor((Math.Max(a.X, b.X) + reach) / cell));
+            int j0 = Math.Max(0, (int)Math.Floor((Math.Min(a.Z, b.Z) - reach) / cell)), j1 = Math.Min(g.N - 2, (int)Math.Floor((Math.Max(a.Z, b.Z) + reach) / cell));
+            for (int j = j0; j <= j1; j++)
+                for (int i = i0; i <= i1; i++)
+                {
+                    var p = new P2((i + 0.5) * cell, (j + 0.5) * cell);
+                    double t = Math.Clamp((p - a).Dot(ab) / len2, 0, 1);
+                    if ((p - (a + ab * t)).Length > reach) continue;
+                    w.Locked[g.Index(i, j)] = w.Locked[g.Index(i + 1, j)] = w.Locked[g.Index(i, j + 1)] = w.Locked[g.Index(i + 1, j + 1)] = true;
+                }
+        }
+    }
+
     /// <summary>Lays 25 m, 12.5 m and 6.25 m straight road pieces along a line, shorter ones where it bends.</summary>
     private static int PlacePieces(World w, RoadWay r, List<P2> line)
     {
@@ -266,7 +295,10 @@ public static partial class WorldGen
             if (w.OnMap(ctr, 3))
             {
                 var model = r.Family.Piece(pick.Name);
-                w.Objects.Add(WrpObject.Upright(model, ctr.X, w.H(ctr.X, ctr.Z), ctr.Z, dir.Heading));
+                // tilted along the road so both ends lie on the ground (a level 25 m piece floats on a slope)
+                double h0 = w.H(Math.Clamp(p0.X, 0, w.L.Size), Math.Clamp(p0.Z, 0, w.L.Size)), h1 = w.H(Math.Clamp(p1.X, 0, w.L.Size), Math.Clamp(p1.Z, 0, w.L.Size));
+                double hc = w.H(ctr.X, ctr.Z);
+                w.Objects.Add(WrpObject.Tilted(model, ctr.X, Math.Min(hc, (h0 + h1) / 2) , ctr.Z, (dir.X, h1 - h0, dir.Z), (0, 1, 0)));
                 n++;
                 if (r.Family.Paved && n % 6 == 0) w.RoadSpots.Add((ctr, dir.Heading, r.Family.Key));
             }

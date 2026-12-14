@@ -21,13 +21,19 @@
     ['water', 'Rivers, lakes and sea', 'Water surfaces, river beds and the coast.'],
     ['walls', 'Walls and fences', 'Real fences, walls and hedges.'],
     ['power', 'Power lines', 'Poles along the real power lines.'],
+    ['fillTowns', 'Fill in missing houses', 'Where OpenStreetMap has the streets of a housing area but no houses drawn, houses are put along them like real plots (with sheds, garden trees and fences).'],
+    ['dressing', 'Yards like Bohemia\'s', 'Around each building, the fences, sheds, wood piles, wrecks, bins and garden trees Bohemia put around the same building on its own maps (needs the building scan). Nothing is put on roads, water or other buildings, or floating.'],
+    ['livonia', 'Livonia\'s buildings and trees', 'Use the buildings, trees and bushes of Livonia too (from the building scan). Livonia looks like Chernarus: Eastern Europe.'],
+    ['sakhal', 'Sakhal\'s buildings and trees', 'Use the buildings of Sakhal too (from the building scan). They are picked less often south of the far north, and Sakhal\'s trees are only used in the north, nothing snowy in warm places.'],
+    ['nasdara', 'Nasdara\'s buildings and trees (Takistan style)', 'Use Nasdara\'s Takistan-style mud-brick and stone buildings and dry-land plants (from the building scan). They are used in dry lands (North Africa, the Middle East, Central Asia), where they are picked before the European ones.'],
   ];
   const NAVMESH_WIKI = 'https://community.bistudio.com/wiki/DayZ:Generating_navigation_mesh';
 
   // ------------------------------------------------------------ state
   const S = Object.assign({
     place: null, name: 'RealMap', title: '', nameEdited: false, size: 5120, highDetail: false,
-    heightScale: 1, trees: 1, seed: 1, roads: true, trails: true, buildings: true, forests: true, water: true, walls: true, power: true,
+    heightScale: 1, trees: 1, seed: 1, roads: true, trails: true, buildings: true, forests: true, water: true, walls: true, power: true, fillTowns: true, satTrees: true, details: true,
+    dressing: true, livonia: true, sakhal: true, nasdara: true,
     view: { lon: 10, lat: 30, zoom: 1 }, globeLook: 'satellite', terrain3d: true,
     lootBrush: 1, lootSize: 6, lootMode: 'brush', lootView: 'tiers', lootLines: true, lootHouses: true,
   }, loadState());
@@ -584,7 +590,8 @@
   }
 
   const STAT_TILES = [['buildings placed', 'buildings'], ['trees', 'trees'], ['bushes', 'bushes'], ['road pieces', 'road pieces'], ['rivers and streams km', 'km of rivers'],
-    ['railway km', 'km of railway'], ['wall, fence and hedge pieces', 'wall and fence pieces'], ['power poles', 'power poles'], ['place names', 'place names'],
+    ['railway km', 'km of railway'], ['wall, fence and hedge pieces', 'wall and fence pieces'], ['power poles', 'power poles'], ['houses filled in', 'houses filled in'], ['trees from the satellite picture', 'trees from the satellite picture'], ['street things', 'lamps, bus stops and more'], ['things around buildings (like on Bohemia\'s maps)', 'things in yards'], ['kinds of trees and bushes', 'kinds of trees and bushes'],
+    ['buildings from Livonia', 'buildings from Livonia'], ['buildings from Sakhal', 'buildings from Sakhal'], ['buildings from Nasdara (Takistan style)', 'buildings from Nasdara'], ['place names', 'place names'],
     ['spawn areas', 'spawn areas'], ['highest m', 'm highest point'], ['sea %', '% sea'], ['objects', 'objects in all']];
   function resultHtml() {
     if (!opened) return '';
@@ -618,11 +625,15 @@
     const packOld = !!(status.packed && info.edited && (!info.packed || new Date(info.packed) < new Date(info.edited)));
     const navEdited = !!(status.navmesh && !navOld && info.edited && info.navmesh && new Date(info.navmesh) < new Date(info.edited));
     const scanN = s.scan ? s.scan.buildings : 0;
+    const scanW = (s.scan && s.scan.worlds) || [], serverW = (s.scan && s.scan.serverWorlds) || [];
+    // a scan of only some of the server's maps (or from before every map was scanned)
+    const scanMissing = scanN > 0 && serverW.filter((x) => !scanW.includes(x));
+    const scanMaps = serverW.length ? serverW.join(', ') : 'every DayZ map your server has (Chernarus, Livonia, Sakhal, Nasdara)';
     const tick = (ok, yes, no) => `<span class="status ${ok ? 'on' : ''}">${ok ? '✓ ' + yes : no}</span>`;
     return `<div class="card wide"><h3>Put it in DayZ</h3>
       <ol class="steps">
-        <li><div><b>Measure DayZ's buildings</b> (once) ${tick(scanN > 0, `${scanN} buildings measured${s.scan && s.scan.when ? ' on ' + new Date(s.scan.when).toLocaleDateString() : ''}`, 'not done yet')}<br>
-          <small class="hint">${s.server ? '' : '<span class="bad">Set your DayZ Server folder on the Test in DayZ page first.</span> '}Starts your DayZ Server for a few minutes with a small mission that measures every DayZ building, then stops it. Without it the map only uses the buildings whose sizes come with the app${scanN ? '' : ', so towns look samey'}. Make the map again afterwards.</small></div>
+        <li><div><b>Measure DayZ's buildings</b> (once) ${s.scan && s.scan.old ? '<span class="status bad">scan again: your scan is from an older version, which didn\'t measure how deep buildings go into the ground (they could float)</span>' : tick(scanN > 0, `${scanN} buildings measured${scanW.length ? ' from ' + esc(scanW.join(', ')) : ''}${s.scan && s.scan.when ? ' on ' + new Date(s.scan.when).toLocaleDateString() : ''}`, 'not done yet')}${scanMissing && scanMissing.length ? ` <span class="status">scan again to add ${esc(scanMissing.join(', '))}</span>` : ''}<br>
+          <small class="hint">${s.server ? '' : '<span class="bad">Set your DayZ Server folder on the Test in DayZ page first.</span> '}Starts your DayZ Server on each of its maps in turn (${esc(scanMaps)}; 10 to 30 minutes for each) with a small mission that measures every DayZ building, how deep Bohemia sets it into the ground, every kind of tree and bush, and what Bohemia put around buildings, so every building stands exactly on the ground and towns look lived in, then stops it. Without it the map only uses the buildings whose sizes come with the app${scanN ? '' : ', so towns look samey'}. Make the map again afterwards.</small></div>
           <button data-rm="scan" ${s.server && !busy() && !s.serverRunning ? '' : 'disabled'}>${scanN ? 'Scan again' : 'Scan buildings'}</button></li>
         <li><div><b>DayZ Tools and the P: drive</b> ${tick(s.tools && !s.workDrive, 'ready', s.tools ? 'P: not ready' : 'DayZ Tools not found')}<br>
           <small class="hint">${s.workDrive ? esc(s.workDrive) : 'Packing a map needs DayZ Tools (free in Steam → Library → Tools) with the work drive mounted and the game data extracted: open DayZ Tools, then Work Drive → Mount, then Extract Game Data. It takes a while the first time.'}</small></div>
@@ -1293,7 +1304,8 @@
     return {
       name: S.name, title: S.title || S.name, lat: S.place.lat, lon: S.place.lon, size: S.size, highDetail: S.size >= 10240 && S.highDetail,
       heightScale: S.heightScale, trees: S.trees, seed: Math.round(S.seed) || 1,
-      roads: S.roads, trails: S.trails, buildings: S.buildings, forests: S.forests, water: S.water, walls: S.walls, power: S.power,
+      roads: S.roads, trails: S.trails, buildings: S.buildings, forests: S.forests, water: S.water, walls: S.walls, power: S.power, fillTowns: S.fillTowns, satTrees: S.satTrees, details: S.details,
+      dressing: S.dressing, livonia: S.livonia, sakhal: S.sakhal, nasdara: S.nasdara,
     };
   }
   const ACT = {
@@ -1359,7 +1371,7 @@
     },
     cancel: async () => { try { (await ctx.call('realmap.cancel')).forEach((t) => ctx.toast(t)); } catch (e) { say(e.message, 'e'); } },
     scan: () => run('scan', async () => {
-      if (!(await ctx.ask('Measure DayZ\'s buildings now? This starts your DayZ Server by itself for a few minutes (its window shows) and stops it when done.'))) return;
+      if (!(await ctx.ask('Measure DayZ\'s buildings now? This starts your DayZ Server by itself on each of its maps in turn, 10 to 30 minutes for each map (its window shows), and stops it when done.'))) return;
       const r = await ctx.call('realmap.scan');
       r.log.forEach((t) => say(t));
     }),
@@ -1469,7 +1481,8 @@
       const o = opened && opened.info && opened.info.options;
       if (!o) return;
       Object.assign(S, { name: o.name, title: o.title, size: o.size, highDetail: !!o.highDetail, heightScale: o.heightScale, trees: o.treeDensity, seed: o.seed,
-        roads: o.roads, trails: o.trails, buildings: o.buildings, forests: o.forests, water: o.water, walls: o.walls, power: o.power, nameEdited: true });
+        roads: o.roads, trails: o.trails, buildings: o.buildings, forests: o.forests, water: o.water, walls: o.walls, power: o.power, fillTowns: o.fillTowns !== false, satTrees: o.satelliteTrees !== false, details: o.streetDetails !== false,
+        dressing: o.dressing !== false, livonia: o.useLivonia !== false, sakhal: o.useSakhal !== false, nasdara: o.useNasdara !== false, nameEdited: true });
       S.place = { lat: o.lat, lon: o.lon, label: o.title };
       save(); paintSide(); flyTo(o.lat, o.lon, zoomFor(o.size));
     },

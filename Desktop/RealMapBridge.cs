@@ -294,30 +294,83 @@ internal sealed partial class Bridge
 
     // ------------------------------------------------------------------ measuring DayZ's buildings
     /// <summary>
-    /// Starts the DayZ Server once with a small mission that measures every DayZ building and writes the sizes to a file,
-    /// waits for it and stops the server again. The map maker then uses all of DayZ's buildings, with their class names.
+    /// Starts the DayZ Server once for each DayZ map it has (Chernarus, Livonia, Sakhal, Nasdara...) with a small
+    /// mission that measures every DayZ building, then looks over the whole map: how deep Bohemia sets each building
+    /// into the ground, every kind of tree and bush, and the things placed around buildings. It stops the server after
+    /// each map, then puts the maps together, so the map maker can use every map's buildings, plants and yards.
     /// </summary>
     private async Task<object> ScanBuildings()
     {
         var server = RequireServer();
-        if (ServerProcesses(server).Count > 0) throw new InvalidOperationException("Stop your DayZ Server first: the scan starts it by itself for a few minutes.");
+        if (ServerProcesses(server).Count > 0) throw new InvalidOperationException("Stop your DayZ Server first: the scan starts it by itself for a while.");
+        var worlds = BuildingScan.Worlds(server);
+        if (worlds.Count == 0) worlds.Add("chernarusplus");
         var ct = StartJob("scan");
         var progress = MapProgress("scan");
+        var results = new List<ScanResult>();
+        var log = new List<string>();
+        try
+        {
+            for (int k = 0; k < worlds.Count; k++)
+            {
+                var world = worlds[k];
+                string title = BuildingScan.WorldTitle(world);
+                string head = worlds.Count > 1 ? $"Map {k + 1} of {worlds.Count} ({title}): " : "";
+                void Report(double f, string text) => progress.Report(new Progress("scan", (k + Math.Clamp(f, 0, 1)) / worlds.Count, head + text));
+                try
+                {
+                    var text = await ScanWorld(server, world, title, Report, ct);
+                    var r = BuildingScan.ParseAll(text);
+                    if (r.Worlds.Count == 0) r.Worlds.Add(world);
+                    if (r.Models.Count == 0) throw new InvalidDataException("the scan finished but measured no buildings");
+                    results.Add(r);
+                    log.Add($"{title}: measured {r.Models.Count} buildings, {r.Models.Count(m => m.Ground != null)} of them standing on the map, {r.Plants.Select(p => p.Model).Distinct().Count()} kinds of trees and plants, {r.Dressing.Count} things around buildings.");
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    log.Add($"{title}: not scanned ({e.Message}). The other maps go on.");
+                }
+            }
+            if (results.Count == 0) throw new InvalidOperationException("No map could be scanned. " + string.Join(" ", log));
+            var all = BuildingScan.Merge(results);
+            BuildingScan.Save(AppSettings.DefaultFolder, all);
+            int usable = BuildingScan.Apply(all);
+            progress.Report(new Progress("done", 1, "Scan done"));
+            var sets = DayZModels.Buildings().GroupBy(m => DayZModels.SetOf(m.Path)).Select(g => $"{g.Count()} from {DayZModels.SetTitle(g.Key)}");
+            log.Add($"{usable} buildings can stand in for real buildings ({string.Join(", ", sets)}). The rest are parts, ruins, odd sizes or not placed on any map scanned, so how deep they go into the ground isn't known.");
+            log.Add($"{DayZModels.ScannedPlants().Count} kinds of trees, bushes and plants, and {DayZModels.DressingCount} things Bohemia placed around {DayZModels.DressedBuildings().Count} kinds of building.");
+            log.Add($"Saved in {BuildingScan.SavedPath(AppSettings.DefaultFolder)}: you only need to scan again after a DayZ update adds buildings.");
+            log.Add("Make your map again to use them.");
+            return new { log, state = MapState() };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Stopped the scan.");
+        }
+        finally
+        {
+            EndJob();
+        }
+    }
+
+    /// <summary>Runs the scan mission on one DayZ map and returns what it wrote.</summary>
+    private async Task<string> ScanWorld(string server, string world, string title, Action<double, string> report, CancellationToken ct)
+    {
         Process? proc = null;
         BuildingScan.Setup? setup = null;
         bool failed = false;
         try
         {
-            setup = await Task.Run(() => BuildingScan.Prepare(server)); // copies the Chernarus mission: off the window's thread
+            setup = await Task.Run(() => BuildingScan.Prepare(server, world), ct); // copies the map's mission: off the window's thread
             var (args, output) = (setup.Args, setup.Output);
             var partial = Path.Combine(Path.GetDirectoryName(output)!, Path.ChangeExtension(BuildingScan.OutputFile, ".tmp"));
-            progress.Report(new Progress("scan", 0.02, "Starting DayZ Server with the scan mission…"));
+            report(0.02, $"Starting DayZ Server with the scan mission on {title}…");
             proc = Process.Start(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"), args)
             {
                 WorkingDirectory = server, UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized,
             });
             var running = proc;
-            var text = await Task.Run(async () =>
+            return await Task.Run(async () =>
             {
                 var sw = Stopwatch.StartNew();
                 while (true)
@@ -330,44 +383,34 @@ internal sealed partial class Bridge
                     {
                         var lines = part.Split('\n');
                         int total = lines.Length > 0 && lines[0].StartsWith("DZMM_BUILDINGS", StringComparison.Ordinal) && int.TryParse(lines[0].Split(' ').Last().Trim(), out var t) ? t : 0;
-                        int measured = lines.Count(l => l.Contains('|'));
-                        progress.Report(new Progress("scan", total > 0 ? 0.3 + 0.65 * Math.Min(1, measured / (double)total) : 0.3,
-                            total > 0 && measured > 0 ? $"Measuring DayZ's buildings: {measured} of {total}" : $"Measuring DayZ's buildings ({total} to do)…"));
+                        int measured = lines.Count(l => l.StartsWith("Land_", StringComparison.OrdinalIgnoreCase) && l.Contains('|'));
+                        // then a look over the whole map: how high Bohemia put each building above the ground, its plants and yards
+                        var areas = lines.FirstOrDefault(l => l.StartsWith("AREAS ", StringComparison.Ordinal));
+                        int allAreas = areas != null && int.TryParse(areas[6..].Trim(), out var aa) ? aa : 0;
+                        var lastArea = lines.LastOrDefault(l => l.StartsWith("AREA ", StringComparison.Ordinal));
+                        int doneAreas = lastArea != null && int.TryParse(lastArea[5..].Trim(), out var da) ? da : 0;
+                        if (allAreas > 0)
+                            report(0.6 + 0.38 * Math.Min(1, doneAreas / (double)allAreas),
+                                $"Looking over {title}: how deep each building sits, its trees and what stands around buildings: {100 * doneAreas / allAreas}%");
+                        else
+                            report(total > 0 ? 0.3 + 0.3 * Math.Min(1, measured / (double)total) : 0.3,
+                                total > 0 && measured > 0 ? $"Measuring DayZ's buildings: {measured} of {total}" : $"Measuring DayZ's buildings ({total} to do)…");
                     }
-                    else progress.Report(new Progress("scan", 0.05 + 0.25 * Math.Min(1, sw.Elapsed.TotalSeconds / 150), $"Waiting for DayZ Server to load Chernarus ({sw.Elapsed.TotalSeconds:F0} s)…"));
+                    else report(0.05 + 0.25 * Math.Min(1, sw.Elapsed.TotalSeconds / 150), $"Waiting for DayZ Server to load {title} ({sw.Elapsed.TotalSeconds:F0} s)…");
                     if (running == null || running.HasExited)
                     {
                         await Task.Delay(1000, ct);
                         done = ReadShared(output);
                         if (done != null && BuildingScan.Complete(done)) return done;
-                        throw new InvalidOperationException($"DayZ Server closed before the scan was done. Its logs are in {setup.Profile}.");
+                        throw new InvalidOperationException($"DayZ Server closed before the scan of {title} was done. Its logs are in {setup.Profile}.");
                     }
-                    if (sw.Elapsed > TimeSpan.FromMinutes(15))
-                        throw new TimeoutException($"The scan took more than 15 minutes, so it was stopped. The server's logs are in {setup.Profile}.");
+                    if (sw.Elapsed > TimeSpan.FromMinutes(40))
+                        throw new TimeoutException($"The scan of {title} took more than 40 minutes, so it was stopped. The server's logs are in {setup.Profile}.");
                     await Task.Delay(1500, ct);
                 }
             }, ct);
-            var scanned = BuildingScan.Parse(text);
-            if (scanned.Count == 0) throw new InvalidDataException("The scan finished but measured no buildings.");
-            BuildingScan.Save(AppSettings.DefaultFolder, scanned);
-            int usable = BuildingScan.Apply(scanned);
-            progress.Report(new Progress("done", 1, "Scan done"));
-            return new
-            {
-                log = new[]
-                {
-                    $"Measured {scanned.Count} DayZ buildings. {usable} of them can stand in for real buildings (the rest are parts, ruins or odd sizes).",
-                    $"Saved in {BuildingScan.SavedPath(AppSettings.DefaultFolder)}: you only need to scan again after a DayZ update adds buildings.",
-                    "Make your map again to use them.",
-                },
-                state = MapState(),
-            };
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw new OperationCanceledException("Stopped the scan.");
-        }
-        catch (Exception)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
             failed = true; // keeps the server's logs for finding out why
             throw;
@@ -390,7 +433,6 @@ internal sealed partial class Bridge
                 // only what this scan made goes (the server has only just stopped, so locked files get a few tries)
                 if (setup != null) { if (failed) setup.Items.Keep(setup.Profile); setup.Items.Clean(); }
             });
-            EndJob();
         }
     }
 
@@ -527,7 +569,13 @@ internal sealed partial class Bridge
             sizes = MapLayout.Sizes,
             folder = root,
             maps,
-            scan = new { buildings = DayZModels.MeasuredCount, when = File.Exists(scanFile) ? File.GetLastWriteTime(scanFile) : (DateTime?)null },
+            scan = new
+            {
+                buildings = DayZModels.MeasuredCount, old = DayZModels.OldScan,
+                worlds = DayZModels.ScannedWorlds.Select(BuildingScan.WorldTitle).ToList(),
+                serverWorlds = SteamLocator.IsServerDir(s.ServerDir) ? BuildingScan.Worlds(s.ServerDir!).Select(BuildingScan.WorldTitle).ToList() : new List<string>(),
+                plants = DayZModels.ScannedPlants().Count, dressing = DayZModels.DressingCount,
+                when = File.Exists(scanFile) ? File.GetLastWriteTime(scanFile) : (DateTime?)null },
             server = SteamLocator.IsServerDir(s.ServerDir),
             serverRunning = SteamLocator.IsServerDir(s.ServerDir) && ServerProcesses(s.ServerDir!).Count > 0,
             game = SteamLocator.IsGameDir(s.DayZDir),
@@ -660,6 +708,8 @@ internal sealed partial class Bridge
             HeightScale = Math.Clamp(Num(a, "heightScale", 1), 0.25, 3),
             Roads = BoolOr(a, "roads", true), Trails = BoolOr(a, "trails", true), Buildings = BoolOr(a, "buildings", true),
             Forests = BoolOr(a, "forests", true), Water = BoolOr(a, "water", true), Walls = BoolOr(a, "walls", true), Power = BoolOr(a, "power", true),
+            FillTowns = BoolOr(a, "fillTowns", true), SatelliteTrees = BoolOr(a, "satTrees", true), StreetDetails = BoolOr(a, "details", true),
+            Dressing = BoolOr(a, "dressing", true), UseLivonia = BoolOr(a, "livonia", true), UseSakhal = BoolOr(a, "sakhal", true), UseNasdara = BoolOr(a, "nasdara", true),
             TreeDensity = Math.Clamp(Num(a, "trees", 1), 0, 2),
             Seed = Math.Clamp(Int(a, "seed", 1), 1, 999_999),
         };
@@ -669,8 +719,8 @@ internal sealed partial class Bridge
     {
         if (_scanLoaded) return;
         _scanLoaded = true;
-        var saved = BuildingScan.Load(AppSettings.DefaultFolder);
-        if (saved.Count > 0) BuildingScan.Apply(saved);
+        var saved = BuildingScan.LoadAll(AppSettings.DefaultFolder);
+        if (saved.Models.Count > 0) BuildingScan.Apply(saved);
     }
 
     private CancellationToken StartJob(string what)

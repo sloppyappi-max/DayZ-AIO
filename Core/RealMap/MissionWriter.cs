@@ -67,6 +67,14 @@ public static class MissionWriter
             File.WriteAllText(f, "{\r\n    \"Areas\": [],\r\n    \"SafePositions\": []\r\n}\r\n");
 
         var proto = Path.Combine(outDir, "mapgroupproto.xml");
+        // buildings from Livonia, Sakhal or Nasdara: their loot spots come from that map's own mission
+        var others = Directory.Exists(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(baseMission)))
+            ? Directory.GetDirectories(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(baseMission))!, "dayzOffline.*")
+                .Where(d => !Path.GetFileName(d).Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(baseMission)), StringComparison.OrdinalIgnoreCase))
+                .OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToList()
+            : new List<string>();
+        int borrowed = BorrowLoot(w.Buildings.Select(b => b.Model.Path), proto, Path.Combine(outDir, "cfglimitsdefinition.xml"), others.Select(d => Path.Combine(d, "mapgroupproto.xml")));
+        if (borrowed > 0) log.Add($"Loot: {borrowed} kinds of building from other DayZ maps got their loot spots from those maps' missions.");
         var (n, missing) = WriteLootBuildings(w, proto, Path.Combine(outDir, "mapgrouppos.xml"));
         log.Add($"Loot: {n} buildings have loot spots ({missing} map buildings have none in DayZ's loot setup).");
         var spawnFile = Path.Combine(outDir, "cfgplayerspawnpoints.xml");
@@ -138,6 +146,58 @@ public static class MissionWriter
         foreach (var c in DayZModels.ClassesFor(model))
             if (protoNames.TryGetValue(c, out var exact)) return exact;
         return null;
+    }
+
+    /// <summary>
+    /// Adds to mapgroupproto.xml the loot spots of the buildings it has none for that other DayZ maps' missions have
+    /// (Livonia's, Sakhal's, Nasdara's buildings), keeping only the usage, category, tag and value names this
+    /// mission's cfglimitsdefinition.xml knows. Returns how many buildings got loot spots.
+    /// </summary>
+    public static int BorrowLoot(IEnumerable<string> models, string protoFile, string limitsFile, IEnumerable<string> otherProtos)
+    {
+        if (!File.Exists(protoFile)) return 0;
+        var have = ProtoNames(protoFile);
+        var want = models.Distinct(StringComparer.OrdinalIgnoreCase).Where(m => ClassOf(m, have) == null)
+            .SelectMany(DayZModels.ClassesFor).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (want.Count == 0) return 0;
+        XDocument doc;
+        try { doc = XDocument.Load(protoFile); } catch (System.Xml.XmlException) { return 0; }
+        if (doc.Root == null) return 0;
+        // the names this mission's loot setup knows
+        var known = new Dictionary<string, HashSet<string>>();
+        try
+        {
+            var lim = File.Exists(limitsFile) ? XDocument.Load(limitsFile) : null;
+            foreach (var kind in new[] { "category", "tag", "usage", "value" })
+                known[kind] = lim == null ? new(StringComparer.OrdinalIgnoreCase)
+                    : lim.Descendants(kind).Select(e => (string?)e.Attribute("name")).Where(n => n != null).Select(n => n!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch (System.Xml.XmlException) { return 0; }
+        int added = 0;
+        foreach (var file in otherProtos.Where(File.Exists))
+        {
+            XDocument other;
+            try { other = XDocument.Load(file); } catch (System.Xml.XmlException) { continue; }
+            foreach (var g in other.Root?.Elements("group") ?? Enumerable.Empty<XElement>())
+            {
+                var name = (string?)g.Attribute("name");
+                if (name == null || !want.Contains(name) || have.ContainsKey(name)) continue;
+                var copy = new XElement(g);
+                foreach (var e in copy.Descendants().Where(e => known.ContainsKey(e.Name.LocalName)).ToList())
+                    if (!known[e.Name.LocalName].Contains((string?)e.Attribute("name") ?? "")) e.Remove();
+                if (!copy.Descendants("point").Any()) continue;
+                doc.Root.Add(copy);
+                have[name] = name;
+                added++;
+            }
+        }
+        if (added > 0)
+        {
+            var tmp = protoFile + ".tmp";
+            doc.Save(tmp);
+            File.Move(tmp, protoFile, overwrite: true);
+        }
+        return added;
     }
 
     /// <summary>The names of every building the loot setup knows, by lower case.</summary>

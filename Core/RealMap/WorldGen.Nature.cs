@@ -37,6 +37,7 @@ public static partial class WorldGen
                 if ((w.Cov[i] & 15) == Cover.Sea || (w.Cov[i] >> 4) == Detail.Asphalt) return;
                 w.SetDetail(i, Detail.Rail);
             });
+            LockCellsAlong(w, pts, 2.5);
             km += GeoMath.PolylineLength(pts) / 1000;
         }
         if (km > 0) w.Stats["railway km"] = Math.Round(km, 1);
@@ -49,7 +50,9 @@ public static partial class WorldGen
     {
         var m = DayZModels.Find(path);
         if (m == null) return;
-        w.Objects.Add(WrpObject.Upright(path, p.X, w.H(p.X, p.Z) + m.CenterY * scale, p.Z, heading, scale));
+        // on a slope the trunk goes a little into the ground, so its downhill side doesn't show a gap
+        double sink = Math.Min(0.6, w.Slope(p.X, p.Z) * 0.5);
+        w.Objects.Add(WrpObject.Upright(path, p.X, w.H(p.X, p.Z) - sink + m.CenterY * scale, p.Z, heading, scale));
     }
 
     private static void Vegetation(World w, OsmData osm, CancellationToken ct)
@@ -86,41 +89,41 @@ public static partial class WorldGen
                         foreach (var (dx, dz) in new[] { (spacing, 0.0), (-spacing, 0.0), (0.0, spacing), (0.0, -spacing) })
                             if (w.CoverAt(p.X + dx, p.Z + dz) != Cover.Forest) { edge = true; break; }
                         double rb = Noise.Rand(gx, gz, seed + 4);
-                        if (edge && rb < 0.35 || rb < 0.06) { PlacePlant(w, Pick(DayZModels.Bushes, r3), p, 0.8 + 0.5 * r4, heading); bushes++; break; }
+                        if (edge && rb < 0.35 || rb < 0.06) { PlacePlant(w, Pick(w.Flora.Bushes, r3), p, 0.8 + 0.5 * r4, heading); bushes++; break; }
                         int leaf = w.Tint[i] >> 6;
                         double share = leaf == 1 ? 0.95 : leaf == 2 ? 0.04 : conifer;
                         double rs = Noise.Rand(gx, gz, seed + 5);
                         if (rs < share)
-                            PlacePlant(w, rb < 0.2 ? Pick(DayZModels.YoungConifers, r4) : Pick(DayZModels.Conifers, Noise.Rand(gx, gz, seed + 6)), p, scale, heading);
+                            PlacePlant(w, rb < 0.2 ? Pick(w.Flora.YoungConifers, r4) : Pick(w.Flora.Conifers, Noise.Rand(gx, gz, seed + 6)), p, scale, heading);
                         else
-                            PlacePlant(w, Pick(DayZModels.LeafTrees, Noise.Rand(gx, gz, seed + 6)), p, scale, heading);
+                            PlacePlant(w, Pick(w.Flora.LeafTrees, Noise.Rand(gx, gz, seed + 6)), p, scale, heading);
                         trees++;
                         break;
                     }
                     case Cover.Scrub:
-                        if (r4 < 0.5) { PlacePlant(w, Pick(DayZModels.Bushes, r3), p, 0.8 + 0.6 * r1, heading); bushes++; }
-                        else if (r4 < 0.6) { PlacePlant(w, Pick(DayZModels.YoungConifers, r3), p, 0.9 + 0.4 * r1, heading); trees++; }
+                        if (r4 < 0.5) { PlacePlant(w, Pick(w.Flora.Bushes, r3), p, 0.8 + 0.6 * r1, heading); bushes++; }
+                        else if (r4 < 0.6) { PlacePlant(w, Pick(w.Flora.YoungConifers, r3), p, 0.9 + 0.4 * r1, heading); trees++; }
                         break;
                     case Cover.Wetland:
                         if (r4 < 0.4) { PlacePlant(w, DayZModels.Reeds, p, 0.8 + 0.4 * r1, heading); reeds++; }
-                        else if (r4 < 0.46) { PlacePlant(w, Pick(DayZModels.Bushes, r3), p, 0.9, heading); bushes++; }
+                        else if (r4 < 0.46) { PlacePlant(w, Pick(w.Flora.Bushes, r3), p, 0.9, heading); bushes++; }
                         break;
                     case Cover.Orchard:
-                        if (r4 < 0.6) { PlacePlant(w, Pick(DayZModels.OrchardTrees, r3), p, 0.85 + 0.3 * r1, heading); trees++; }
+                        if (r4 < 0.6) { PlacePlant(w, Pick(w.Flora.OrchardTrees, r3), p, 0.85 + 0.3 * r1, heading); trees++; }
                         break;
                     case Cover.Residential:
                     case Cover.Farmyard:
                         // gardens
-                        if (r4 < 0.035) { PlacePlant(w, Pick(DayZModels.LeafTrees, r3), p, 0.7 + 0.3 * r1, heading); trees++; }
-                        else if (r4 < 0.06) { PlacePlant(w, Pick(DayZModels.Bushes, r3), p, 0.9, heading); bushes++; }
+                        if (r4 < 0.035) { PlacePlant(w, Pick(w.Flora.LeafTrees, r3), p, 0.7 + 0.3 * r1, heading); trees++; }
+                        else if (r4 < 0.06) { PlacePlant(w, Pick(w.Flora.Bushes, r3), p, 0.9, heading); bushes++; }
                         break;
                     case Cover.Meadow:
                     case Cover.Grass:
                     case Cover.Farm:
                         // the odd lone tree or bush; fields stay open
                         double lone = cov == Cover.Farm ? 0.0008 : cov == Cover.Meadow ? 0.006 : 0.004;
-                        if (r4 < lone) { PlacePlant(w, Pick(DayZModels.LeafTrees, r3), p, 0.8 + 0.3 * r1, heading); trees++; }
-                        else if (r4 < lone * 2) { PlacePlant(w, Pick(DayZModels.Bushes, r3), p, 1.0, heading); bushes++; }
+                        if (r4 < lone) { PlacePlant(w, Pick(w.Flora.LeafTrees, r3), p, 0.8 + 0.3 * r1, heading); trees++; }
+                        else if (r4 < lone * 2) { PlacePlant(w, Pick(w.Flora.Bushes, r3), p, 1.0, heading); bushes++; }
                         break;
                     case Cover.Rock:
                         if (r4 < 0.03 && w.Slope(p.X, p.Z) < 1.2) { PlacePlant(w, Pick(DayZModels.Rocks, r3), p, 0.6 + 0.5 * r1, heading); rocks++; }
@@ -133,14 +136,14 @@ public static partial class WorldGen
         {
             if (w.DetailAt(pt.Pos.X, pt.Pos.Z) != Detail.None) continue;
             var r = Noise.Rand((int)(pt.Id & 0x7FFFFFFF), 1, seed);
-            PlacePlant(w, pt.Tag("leaf_type") == "needleleaved" ? Pick(DayZModels.Conifers, r) : Pick(DayZModels.LeafTrees, r), pt.Pos, 0.85 + 0.25 * r, r * 360);
+            PlacePlant(w, pt.Tag("leaf_type") == "needleleaved" ? Pick(w.Flora.Conifers, r) : Pick(w.Flora.LeafTrees, r), pt.Pos, 0.85 + 0.25 * r, r * 360);
             trees++;
         }
         foreach (var l in osm.Lines.Where(l => l.Tag("natural") == "tree_row"))
             foreach (var p in Resample(l.Points, 8).Where(p => w.OnMap(p, 2) && w.DetailAt(p.X, p.Z) == Detail.None))
             {
                 var r = Noise.Rand((int)p.X, (int)p.Z, seed);
-                PlacePlant(w, Pick(DayZModels.LeafTrees, r), p, 0.8 + 0.3 * r, r * 360);
+                PlacePlant(w, Pick(w.Flora.LeafTrees, r), p, 0.8 + 0.3 * r, r * 360);
                 trees++;
             }
         w.Stats["trees"] = trees; w.Stats["bushes"] = bushes;
@@ -161,7 +164,7 @@ public static partial class WorldGen
                 foreach (var p in Resample(l.Points, 2.8).Where(p => w.OnMap(p, 1) && w.DetailAt(p.X, p.Z) is Detail.None or Detail.Trail))
                 {
                     var r = Noise.Rand((int)(p.X * 3), (int)(p.Z * 3), 11);
-                    PlacePlant(w, Pick(DayZModels.Bushes, r), p, 0.8 + 0.3 * r, r * 360);
+                    PlacePlant(w, Pick(w.Flora.Bushes, r), p, 0.8 + 0.3 * r, r * 360);
                     pieces++;
                 }
                 continue;
@@ -182,12 +185,23 @@ public static partial class WorldGen
                     var c = a + dir * (start + plen / 2);
                     if (!w.OnMap(c, 1)) continue;
                     if (w.DetailAt(c.X, c.Z) is Detail.Asphalt or Detail.Gravel or Detail.Dirt or Detail.Rail) continue; // gateways
-                    w.Objects.Add(WrpObject.Upright(m.Path, c.X, w.H(c.X, c.Z) + m.CenterY, c.Z, dir.Heading - 90));
+                    PlaceWallPiece(w, m, c, dir, plen);
                     pieces++;
                 }
             }
         }
         if (pieces > 0) w.Stats["wall, fence and hedge pieces"] = pieces;
+    }
+
+    /// <summary>A wall or fence piece centred at c along dir, tilted with the slope so both its ends stand on the ground.</summary>
+    internal static void PlaceWallPiece(World w, ModelInfo m, P2 c, P2 dir, double plen)
+    {
+        var e0 = c - dir * (plen / 2); var e1 = c + dir * (plen / 2);
+        double h0 = w.H(e0.X, e0.Z), h1 = w.H(e1.X, e1.Z), hc = w.H(c.X, c.Z);
+        double hy = Math.Min(hc, (h0 + h1) / 2);
+        var side = new P2(-dir.Z, dir.X); // the model's front faces across the wall (its heading is the wall's - 90)
+        double k = (h1 - h0) / plen;
+        w.Objects.Add(WrpObject.Tilted(m.Path, c.X, hy + m.CenterY, c.Z, (side.X, 0, side.Z), (-k * dir.X, 1, -k * dir.Z)));
     }
 
     // ------------------------------------------------------------------ power lines
@@ -220,7 +234,7 @@ public static partial class WorldGen
                 var det = w.DetailAt(p.X, p.Z);
                 if (det is Detail.Asphalt or Detail.Gravel or Detail.Dirt or Detail.Rail or Detail.Building) continue;
                 if (w.CoverAt(p.X, p.Z) is Cover.Water or Cover.Sea) continue;
-                w.Objects.Add(WrpObject.Upright(m.Path, p.X, w.H(p.X, p.Z) + m.CenterY, p.Z, dir.Heading));
+                w.Objects.Add(WrpObject.Upright(m.Path, p.X, w.H(p.X, p.Z) - Math.Min(0.4, w.Slope(p.X, p.Z) * 0.3) + m.CenterY, p.Z, dir.Heading));
                 poles++;
             }
         }

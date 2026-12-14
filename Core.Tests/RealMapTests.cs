@@ -22,7 +22,7 @@ public class RealMapTests
 
     // ---------------------------------------------------------------- made-up real world
     /// <summary>Terrain tiles (terrarium) with gentle hills around 450 m covering the map.</summary>
-    private static HeightSource Hills(LocalProjection proj, int zoom = 12)
+    private static HeightSource Hills(LocalProjection proj, int zoom = 12, double amp = 1, double wave = 1)
     {
         var (s, w, n, e) = proj.Bounds(400);
         var (x0, y0) = WebMercator.Tile(n, w, zoom);
@@ -36,7 +36,7 @@ public class RealMapTests
                     for (int x = 0; x < 256; x++)
                     {
                         double gx = tx * 256 + x, gy = ty * 256 + y;
-                        double h = 450 + 25 * Math.Sin(gx / 37.0) + 18 * Math.Cos(gy / 51.0);
+                        double h = 450 + amp * (25 * Math.Sin(gx / (37.0 * wave)) + 18 * Math.Cos(gy / (51.0 * wave)));
                         double v = h + 32768;
                         img.Set(x, y, (byte)(v / 256), (byte)(v % 256), (byte)((v - Math.Floor(v)) * 256));
                     }
@@ -94,6 +94,58 @@ public class RealMapTests
         var again = MakeWorld();
         Assert.Equal(w.Objects.Count, again.Objects.Count);
         Assert.Equal(w.Buildings.Select(b => b.Model.Path), again.Buildings.Select(b => b.Model.Path));
+    }
+
+    [Fact]
+    public void EveryBuildingAndRoadPieceLiesOnTheGroundOfASteepBigMap()
+    {
+        // a 20 km map (a height point every 10 m) on steep hills: the hardest case for small houses
+        const int big = 20480;
+        var proj = new LocalProjection(Lat, Lon, big);
+        var o = new RealMapOptions { Name = "Steep", Lat = Lat, Lon = Lon, Size = big, Forests = false };
+        var w = WorldGen.Build(o, Hills(proj, 12, amp: 2.5, wave: 0.2), OsmData.Parse(Village(proj), proj));
+        Assert.Equal(10, w.L.Cell);
+        Assert.True(w.Buildings.Count >= 12, $"buildings: {w.Buildings.Count}");
+        foreach (var b in w.Buildings)
+        {
+            var (u, v) = (new P2(Math.Cos(b.Heading * Math.PI / 180), -Math.Sin(b.Heading * Math.PI / 180)), new P2(Math.Sin(b.Heading * Math.PI / 180), Math.Cos(b.Heading * Math.PI / 180)));
+            for (double a = -0.5; a <= 0.5; a += 0.125)
+                for (double c = -0.5; c <= 0.5; c += 0.125)
+                {
+                    var p = b.Pos + u * (a * b.Model.SizeX) + v * (c * b.Model.SizeZ);
+                    double ground = w.H(p.X, p.Z);
+                    Assert.True(b.Y - b.Model.Foundation <= ground + 0.06, $"{b.Model.Name} floats {b.Y - b.Model.Foundation - ground:0.00} m at {p}");
+                    Assert.True(ground <= b.Y + 0.31, $"{b.Model.Name} is buried {ground - b.Y:0.00} m at {p}");
+                }
+            Assert.Equal(b.Y + b.Model.CenterY, b.Obj!.Matrix[10], 3);
+        }
+        int pieces = 0;
+        foreach (var r in w.Objects.Where(x => x.Model.Contains(@"\roads\parts\", StringComparison.OrdinalIgnoreCase)))
+        {
+            double len = r.Model.EndsWith("_25.p3d") ? 25 : r.Model.EndsWith("_12.p3d") ? 12.5 : 6.25;
+            foreach (var k in new[] { -0.5, 0.5 })
+            {
+                double x = r.Matrix[9] + r.Matrix[6] * len * k, y = r.Matrix[10] + r.Matrix[7] * len * k, z = r.Matrix[11] + r.Matrix[8] * len * k;
+                if (x < 1 || z < 1 || x > big - 1 || z > big - 1) continue;
+                Assert.True(Math.Abs(y - w.H(x, z)) < 0.35, $"road piece end {y - w.H(x, z):0.00} m off the ground at {x:0}, {z:0}");
+            }
+            pieces++;
+        }
+        Assert.True(pieces > 50);
+        // fences and walls: both ends of every piece on the ground
+        int walls = 0;
+        foreach (var f in w.Objects.Where(x => x.Model.Contains(@"\walls\", StringComparison.OrdinalIgnoreCase)))
+        {
+            var m = DayZModels.Find(f.Model)!;
+            foreach (var k in new[] { -0.5, 0.5 })
+            {
+                double x = f.Matrix[9] + f.Matrix[0] * m.Long * k, y = f.Matrix[10] + f.Matrix[1] * m.Long * k - m.CenterY, z = f.Matrix[11] + f.Matrix[2] * m.Long * k;
+                Assert.True(Math.Abs(y - w.H(x, z)) < 0.3, $"{m.Name} end {y - w.H(x, z):0.00} m off the ground at {x:0}, {z:0}");
+            }
+            walls++;
+        }
+        Assert.True(walls > 0, "no fences");
+        Assert.True(w.Stats.GetValueOrDefault("houses filled in") > 0, "no houses filled in");
     }
 
     [Fact]
@@ -611,18 +663,32 @@ public class RealMapTests
                    "Land_Pipe_Big|dz\\structures\\industrial\\pipes\\pipe_big_18m.p3d|-1 -1 -9|1 1 9\r\n" +
                    "Land_Broken|dz\\structures\\x\\broken.p3d|none\r\n" +
                    "Land_Bad|dz\\structures\\x\\bad.p3d|nan 0 0|1 1 1\r\n" +
-                   "NotABuilding|dz\\x.p3d|0 0 0|1 1 1\r\n";
+                   "NotABuilding|dz\\x.p3d|0 0 0|1 1 1\r\n" +
+                   "Land_House_2|dz\\structures\\residential\\houses\\house_2.p3d|-4 -3 -5|4 3 5\r\n" +           // not on Chernarus: left out
+                   "Land_BusStop_Village|dz\\structures\\residential\\misc\\busstop_village.p3d|-2 -1.2 -1|2 1.2 1\r\n" +
+                   "AREAS 4\r\nAREA 4\r\n" +
+                   "GROUND|dz\\structures\\residential\\houses\\house_1w01.p3d|1.31 1.2 1.25 9.5 1.22\r\n" +
+                   "GROUND|dz\\structures\\residential\\misc\\busstop_village.p3d|1.1\r\n";
         Assert.False(BuildingScan.Complete(text));
         Assert.True(BuildingScan.Complete(text + "END\r\n"));
         var list = BuildingScan.Parse(text);
-        Assert.Equal(2, list.Count);
+        Assert.Equal(4, list.Count);
+        Assert.Equal(1.25, list[0].Ground);                 // the middle of its placements on Chernarus
+        Assert.Equal(5, list[0].GroundSamples);
+        Assert.Null(list[2].Ground);
+        Assert.False(BuildingScan.IsOld(list));
+        Assert.True(BuildingScan.IsOld(list.Select(m => m with { Ground = null }).ToList()));
+        var bus = Assert.Single(BuildingScan.Props(list));
+        Assert.Equal("busstop", bus.Kind);
         Assert.Equal(@"dz\structures\residential\houses\house_1w01.p3d", list[0].Model);
         Assert.Equal(-6, list[0].MinZ);
         Assert.Equal(@"dz\structures\x\house.p3d", BuildingScan.NormModel("/DZ/Structures/X/House"));
         var models = BuildingScan.Models(list);
-        var house = Assert.Single(models); // the pipe is a part, not a building
+        var house = Assert.Single(models); // the pipe is a part, not a building; house_2's ground line isn't known
         Assert.Equal(9, house.SizeX);
         Assert.Equal(8, house.Height);
+        Assert.Equal(1.25, house.CenterY);                  // so its foundation (0.85 m) goes into the ground
+        Assert.Equal(0.85, house.Foundation, 6);
 
         try
         {
@@ -633,6 +699,181 @@ public class RealMapTests
         }
         finally { DayZModels.ClearMeasured(); }
         Assert.Equal(0, DayZModels.MeasuredCount);
+    }
+
+    private const string Birch = @"dz\plants_bliss\tree\t_betulapendula_2s.p3d";
+    private const string WoodPile = @"dz\structures\residential\misc\misc_woodpile.p3d";
+
+    /// <summary>A scan of one map: a Livonia house, the ground lines of the app's houses, plants, and things around every house.</summary>
+    private static string MapScan(string world, double ground, bool livonia)
+    {
+        var sb = new System.Text.StringBuilder();
+        string L(double v) => v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        sb.Append("DZMM_BUILDINGS 2 3\r\nWORLD ").Append(world).Append("\r\n");
+        sb.Append("Land_House_1W01|dz\\structures\\residential\\houses\\house_1w01.p3d|-4.5 -2.1 -6|4.5 5.9 6\r\n");
+        if (livonia) sb.Append("Land_Bliss_House|dz\\structures_bliss\\residential\\houses\\house_bliss_1.p3d|-5 -2 -6|5 6 6\r\n");
+        sb.Append("AREAS 4\r\nAREA 4\r\n");
+        sb.Append("GROUND|dz\\structures\\residential\\houses\\house_1w01.p3d|").Append(L(ground)).Append(' ').Append(L(ground)).Append("\r\n");
+        if (livonia) sb.Append("GROUND|dz\\structures_bliss\\residential\\houses\\house_bliss_1.p3d|1.5 1.4 1.6\r\n");
+        sb.Append("PLANT|").Append(Birch).Append("|-0.1|-3 0 -3|3 18 3\r\nPLANTS|").Append(Birch).Append("|900\r\n");
+        sb.Append("PLANT|dz\\plants_sakhal\\tree\\t_piceaabies_3s.p3d|0|-3 0 -3|3 25 3\r\n");
+        sb.Append("PLANT|dz\\plants\\tree\\t_stump_1.p3d|0|-1 0 -1|1 1 1\r\n");
+        // things around every house the app has (as if Bohemia placed them): a wood pile beside it, something inside it
+        // (must not be placed), a birch, a fence in front and a Nasdara oven (not in Europe)
+        foreach (var m in DayZModels.Buildings().Where(m => m.Kind is "house" or "garage" or "shed"))
+        {
+            double hx = m.SizeX / 2, hz = m.SizeZ / 2;
+            string pre = "NEAR|" + m.Path + "|0|";
+            sb.Append(pre).Append(WoodPile).Append('|').Append(L(hx + 3)).Append(" 0|0 1|0.4|-1 -0.5 -0.6|1 0.5 0.6|1\r\n");
+            sb.Append(pre).Append("dz\\structures\\residential\\misc\\misc_inside.p3d|0.5 0.5|1 0|0.3|-0.5 -0.3 -0.5|0.5 0.3 0.5|1\r\n");
+            sb.Append(pre).Append(Birch).Append('|').Append(L(-hx - 5)).Append(" 2|0 1|-0.1|-3 0 -3|3 18 3|1\r\n");
+            sb.Append(pre).Append("dz\\structures\\walls\\wall_wood1_5.p3d|0 ").Append(L(-hz - 4)).Append("|0 1|-0.02|-2.5 -1 -0.06|2.5 1 0.06|1\r\n");
+            sb.Append(pre).Append("dz\\structures_takistan\\misc\\mud_oven.p3d|").Append(L(hx + 3)).Append(" 5|0 1|0.5|-1 -0.5 -1|1 0.5 1|1\r\n");
+        }
+        return sb.Append("END\r\n").ToString();
+    }
+
+    [Fact]
+    public void ScansOfEveryMapArePutTogetherSavedAndRead()
+    {
+        var ch = BuildingScan.ParseAll(MapScan("chernarusplus", 1.2, false));
+        var en = BuildingScan.ParseAll(MapScan("enoch", 1.4, true));
+        Assert.Equal(new[] { "chernarusplus" }, ch.Worlds);
+        Assert.Equal(900, ch.Plants.First(p => p.Model == Birch).Count);
+        Assert.NotEmpty(ch.Dressing);
+        Assert.All(en.Dressing, d => Assert.Equal("enoch", d.World));
+        var all = BuildingScan.Merge(new[] { ch, en });
+        Assert.Equal(new[] { "chernarusplus", "enoch" }, all.Worlds);
+        var house = all.Models.Single(m => m.Class == "Land_House_1W01");
+        Assert.Equal(4, house.GroundSamples);                     // its places on both maps
+        Assert.Contains(all.Models, m => m.Class == "Land_Bliss_House");
+        Assert.Equal(1800, all.Plants.First(p => p.Model == Birch).Count);
+        // each map's sets around a building stay apart
+        Assert.Equal(2, all.Dressing.Where(d => d.Model == WoodPile).Select(d => (d.Building, d.Set)).GroupBy(x => x.Building).First().Count());
+
+        Assert.Equal("livonia", DayZModels.SetOf(@"dz\structures_bliss\residential\houses\house_bliss_1.p3d"));
+        Assert.Equal("sakhal", DayZModels.SetOf(@"dz\plants_sakhal\tree\t_piceaabies_3s.p3d"));
+        Assert.Equal("nasdara", DayZModels.SetOf(@"DZ/Structures_Takistan/misc/mud_oven.p3d"));
+        Assert.Equal("chernarus", DayZModels.SetOf(WoodPile));
+        Assert.Equal("leaftree", DayZModels.KindOf(Birch));
+        Assert.Equal("conifer", DayZModels.KindOf(@"dz\plants_sakhal\tree\t_piceaabies_3s.p3d"));
+        Assert.Equal("bush", DayZModels.KindOf(@"dz\plants_takistan\bush\b_tamarix_1s.p3d"));
+        Assert.Equal("Livonia", BuildingScan.WorldTitle("enoch"));
+
+        var dir = Path.Combine(Path.GetTempPath(), "dzaio_scan_test_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            BuildingScan.Save(dir, all);
+            var back = BuildingScan.LoadAll(dir);
+            Assert.Equal(all.Models.Count, back.Models.Count);
+            Assert.Equal(all.Dressing.Count, back.Dressing.Count);
+            Assert.Equal(all.Plants.Count, back.Plants.Count);
+            Assert.Equal(all.Worlds, back.Worlds);
+            // a scan saved by an older version (a list of buildings) is still read
+            File.WriteAllText(BuildingScan.SavedPath(dir), System.Text.Json.JsonSerializer.Serialize(ch.Models));
+            Assert.Equal(ch.Models.Count, BuildingScan.LoadAll(dir).Models.Count);
+            Assert.Equal(ch.Models.Count, BuildingScan.Load(dir).Count);
+
+            var mp = Path.Combine(dir, "mpmissions");
+            foreach (var m in new[] { "dayzOffline.sakhal", "dayzOffline.chernarusplus", "dayzOffline.enoch", "dayzOffline.bad name", "other" }) Directory.CreateDirectory(Path.Combine(mp, m));
+            Assert.Equal(new[] { "chernarusplus", "enoch", "sakhal" }, BuildingScan.Worlds(dir));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void YardsAndPlantsFromEveryMapStandOnTheGround()
+    {
+        var all = BuildingScan.Merge(new[] { BuildingScan.ParseAll(MapScan("chernarusplus", 1.2, false)), BuildingScan.ParseAll(MapScan("enoch", 1.4, true)) });
+        try
+        {
+            BuildingScan.Apply(all);
+            Assert.Equal(new[] { "chernarusplus", "enoch" }, DayZModels.ScannedWorlds);
+            var o = new RealMapOptions { Name = "Yards", Lat = Lat, Lon = Lon, Size = Size };
+            // the trees: Livonia's birch here, never Sakhal's spruce this far south, never a stump
+            var flora = WorldGen.FloraFor(o);
+            Assert.Contains(Birch, flora.LeafTrees);
+            Assert.DoesNotContain(flora.Conifers, p => p.Contains("sakhal"));
+            Assert.DoesNotContain(flora.LeafTrees.Concat(flora.Bushes), p => p.Contains("stump"));
+            Assert.DoesNotContain(Birch, WorldGen.FloraFor(new RealMapOptions { Lat = Lat, Lon = Lon, UseLivonia = false }).LeafTrees);
+            Assert.Contains(@"dz\plants_sakhal\tree\t_piceaabies_3s.p3d", WorldGen.FloraFor(new RealMapOptions { Lat = 60, Lon = 30 }).Conifers);
+            // Nasdara's look: in dry lands, not in the Alps
+            var oven = new ModelInfo(@"dz\structures_takistan\residential\houses\mud_house.p3d", 8, 8, 4, 1, "house");
+            Assert.True(WorldGen.StyleCost(o, oven) >= 1);
+            Assert.Equal(0, WorldGen.StyleCost(new RealMapOptions { Lat = 34.5, Lon = 69.2 }, oven));
+            Assert.True(WorldGen.StyleCost(new RealMapOptions { Lat = 34.5, Lon = 69.2 }, DayZModels.Find(@"dz\structures\residential\houses\house_1w01.p3d")!) > 0);
+
+            var proj = new LocalProjection(Lat, Lon, Size);
+            var w = WorldGen.Build(o, Hills(proj, 12, amp: 1.5, wave: 0.4), OsmData.Parse(Village(proj), proj));
+            Assert.True(w.Stats.GetValueOrDefault("things around buildings (like on Bohemia's maps)") > 10, string.Join(", ", w.Stats.Select(kv => kv.Key + "=" + kv.Value)));
+            Assert.DoesNotContain(w.Objects, x => x.Model.Contains("misc_inside") || x.Model.Contains("mud_oven"));
+            Assert.Contains(w.Objects, x => x.Model == Birch);
+            var piles = w.Objects.Where(x => x.Model == WoodPile).ToList();
+            Assert.NotEmpty(piles);
+            foreach (var x in piles)
+            {
+                double px = x.Matrix[9], y = x.Matrix[10], pz = x.Matrix[11], bottom = y - 0.5;
+                // the side of the pile, along its own axes
+                var (ax, az, fx, fz) = (x.Matrix[0], x.Matrix[2], x.Matrix[6], x.Matrix[8]);
+                double lo = double.MaxValue, hi = double.MinValue;
+                foreach (var (a, f) in new[] { (-1.0, -0.6), (1.0, -0.6), (-1.0, 0.6), (1.0, 0.6), (0.0, 0.0) })
+                {
+                    double g = w.H(px + ax * a + fx * f, pz + az * a + fz * f);
+                    lo = Math.Min(lo, g); hi = Math.Max(hi, g);
+                }
+                Assert.True(bottom <= lo + 0.06, $"a wood pile floats {bottom - lo:0.00} m");
+                Assert.True(hi - bottom <= 0.6, $"a wood pile is buried {hi - bottom:0.00} m");
+                // never in a building
+                foreach (var b in w.Buildings)
+                {
+                    var d = new P2(px, pz) - b.Pos;
+                    var (u, v) = (new P2(Math.Cos(b.Heading * Math.PI / 180), -Math.Sin(b.Heading * Math.PI / 180)), new P2(Math.Sin(b.Heading * Math.PI / 180), Math.Cos(b.Heading * Math.PI / 180)));
+                    Assert.False(Math.Abs(d.Dot(u)) < b.Model.SizeX / 2 * 0.9 && Math.Abs(d.Dot(v)) < b.Model.SizeZ / 2 * 0.9, $"a wood pile in {b.Model.Name}");
+                }
+            }
+            // the same settings make the same map
+            var again = WorldGen.Build(o, Hills(proj, 12, amp: 1.5, wave: 0.4), OsmData.Parse(Village(proj), proj));
+            Assert.Equal(w.Objects.Count, again.Objects.Count);
+            // turned off: no yards
+            var bare = WorldGen.Build(new RealMapOptions { Name = "Bare", Lat = Lat, Lon = Lon, Size = Size, Dressing = false }, Hills(proj, 12, amp: 1.5, wave: 0.4), OsmData.Parse(Village(proj), proj));
+            Assert.DoesNotContain(bare.Objects, x => x.Model == WoodPile);
+        }
+        finally { DayZModels.ClearMeasured(); }
+        Assert.Empty(DayZModels.ScannedPlants());
+        Assert.Equal(0, DayZModels.DressingCount);
+    }
+
+    [Fact]
+    public void OtherMapsBuildingsGetTheirLootSpotsFromThoseMapsMissions()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "dzaio_loot_test_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var proto = Path.Combine(dir, "mapgroupproto.xml");
+            var limits = Path.Combine(dir, "cfglimitsdefinition.xml");
+            var enoch = Path.Combine(dir, "enoch_proto.xml");
+            File.WriteAllText(proto, "<?xml version=\"1.0\"?><prototype><group name=\"Land_House_1W01\"><usage name=\"Town\"/><container name=\"lootFloor\"><point pos=\"1 1 1\"/></container></group></prototype>");
+            File.WriteAllText(limits, "<lists><categories><category name=\"tools\"/></categories><tags><tag name=\"floor\"/></tags><usageflags><usage name=\"Town\"/></usageflags><valueflags/></lists>");
+            File.WriteAllText(enoch, "<prototype>" +
+                "<group name=\"Land_House_Bliss_1\" lootmax=\"6\"><usage name=\"Town\"/><usage name=\"Lunapark\"/><container name=\"lootFloor\"><category name=\"tools\"/><tag name=\"floor\"/><category name=\"Unknown\"/><point pos=\"2 0.5 1\" range=\"0.5\" height=\"1\"/></container></group>" +
+                "<group name=\"Land_House_1W01\"><usage name=\"Village\"/><container name=\"x\"><point pos=\"9 9 9\"/></container></group>" +
+                "<group name=\"Land_NoPoints\"><usage name=\"Town\"/></group>" +
+                "<group name=\"Land_NotOnTheMap\"><container name=\"x\"><point pos=\"1 1 1\"/></container></group></prototype>");
+            var models = new[] { @"dz\structures\residential\houses\house_1w01.p3d", @"dz\structures_bliss\residential\houses\house_bliss_1.p3d", @"dz\structures_bliss\x\nopoints.p3d" };
+            Assert.Equal(1, MissionWriter.BorrowLoot(models, proto, limits, new[] { enoch, Path.Combine(dir, "missing.xml") }));
+            var names = MissionWriter.ProtoNames(proto);
+            Assert.Contains("Land_House_Bliss_1", names.Keys);
+            Assert.DoesNotContain("Land_NotOnTheMap", names.Keys);
+            Assert.DoesNotContain("Land_NoPoints", names.Keys);
+            var doc = System.Xml.Linq.XDocument.Load(proto);
+            var g = doc.Root!.Elements("group").Single(e => (string?)e.Attribute("name") == "Land_House_Bliss_1");
+            Assert.Equal(new[] { "Town" }, g.Elements("usage").Select(e => (string?)e.Attribute("name")));   // Lunapark isn't known here
+            Assert.Equal(new[] { "tools" }, g.Descendants("category").Select(e => (string?)e.Attribute("name")));
+            Assert.Single(doc.Root!.Elements("group"), e => (string?)e.Attribute("name") == "Land_House_1W01");  // Chernarus' own stays
+            Assert.Equal(0, MissionWriter.BorrowLoot(models, proto, limits, new[] { enoch }));                  // done once
+        }
+        finally { Directory.Delete(dir, true); }
     }
 
     [Fact]

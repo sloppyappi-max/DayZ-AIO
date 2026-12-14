@@ -19,6 +19,20 @@ public sealed class RealMapOptions
     public bool Water { get; set; } = true;
     public bool Walls { get; set; } = true;
     public bool Power { get; set; } = true;
+    /// <summary>Houses along the streets of housing areas where OpenStreetMap has no buildings drawn.</summary>
+    public bool FillTowns { get; set; } = true;
+    /// <summary>Trees where the satellite picture shows them (needs the picture: see <see cref="WorldGen.Build"/>).</summary>
+    public bool SatelliteTrees { get; set; } = true;
+    /// <summary>Street lamps, bus stops, benches, playgrounds and fuel pumps.</summary>
+    public bool StreetDetails { get; set; } = true;
+    /// <summary>Fences, sheds, wood piles, wrecks and garden trees around buildings, as Bohemia placed them on its maps.</summary>
+    public bool Dressing { get; set; } = true;
+    /// <summary>Use Livonia's buildings and plants (from the building scan).</summary>
+    public bool UseLivonia { get; set; } = true;
+    /// <summary>Use Sakhal's buildings and plants (from the building scan; plants only in the north).</summary>
+    public bool UseSakhal { get; set; } = true;
+    /// <summary>Use Nasdara's Takistan-style buildings and plants (from the building scan; mostly in dry lands).</summary>
+    public bool UseNasdara { get; set; } = true;
     public double TreeDensity { get; set; } = 1.0;
     public int Seed { get; set; } = 1;
 }
@@ -87,7 +101,8 @@ public static class Detail
 }
 
 public sealed record PlaceName(string Name, string Type, P2 Pos);
-public sealed record PlacedBuilding(ModelInfo Model, P2 Pos, double Heading, string Want, double Y);
+/// <summary>A building on the map: Y is its ground line (floor), Obj the object placed for it.</summary>
+public sealed record PlacedBuilding(ModelInfo Model, P2 Pos, double Heading, string Want, double Y, WrpObject? Obj = null);
 
 /// <summary>Everything that makes up a generated map.</summary>
 public sealed class World
@@ -107,6 +122,8 @@ public sealed class World
     /// <summary>Height samples a road or railway levelled (building pads leave them alone).</summary>
     public bool[] Locked { get; set; } = Array.Empty<bool>();
     public List<WrpObject> Objects { get; } = new();
+    /// <summary>The trees and bushes this map is planted with.</summary>
+    public Flora Flora { get; set; } = new();
     public List<PlaceName> Names { get; } = new();
     public List<PlacedBuilding> Buildings { get; } = new();
     public List<(P2 Pos, double Heading, string Family)> RoadSpots { get; } = new();
@@ -153,6 +170,8 @@ public static partial class WorldGen
             Tint = new byte[L.SatPx * L.SatPx],
         };
         w.Locked = new bool[w.Heights.Length];
+        w.Flora = FloraFor(o);
+        if (w.Flora.Scanned > 0) w.Stats["kinds of trees and bushes"] = w.Flora.Conifers.Length + w.Flora.YoungConifers.Length + w.Flora.LeafTrees.Length + w.Flora.OrchardTrees.Length + w.Flora.Bushes.Length;
         string made = "";
         void Step(string text, double f)
         {
@@ -183,6 +202,13 @@ public static partial class WorldGen
         if (o.Power) { Step("Power lines: poles along the real lines", 0.86); PowerLines(w, osm); made = Got("power poles", "power poles"); }
         Step("Place names and spawn points: naming towns and villages, picking where players start", 0.9); Names(w, osm); Spawns(w);
         made = Got("place names", "place names") + ", " + Got("spawn areas", "spawn areas");
+        if (o.Buildings)
+        {
+            Step("Checking that every building stands on the ground", 0.97);
+            int off = SettleBuildings(w);
+            w.Stats["buildings checked on the ground"] = w.Buildings.Count;
+            if (off > 0) { w.Stats["buildings taken off (would float or sink)"] = off; w.Notes.Add($"{off} buildings were left out: the ground under them couldn't be made level enough, so they would have floated or sunk."); }
+        }
         for (int i = 0; i < w.Objects.Count; i++) w.Objects[i].Id = i;
         w.Stats["objects"] = w.Objects.Count;
         Step($"The world is ready: {N(w.Objects.Count)} objects", 1);

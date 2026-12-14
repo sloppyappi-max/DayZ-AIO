@@ -1,8 +1,14 @@
 namespace DayZAIO.Core.RealMap;
 
 /// <summary>A DayZ model the map maker can place, with its size in metres and the height of its centre above the ground.</summary>
-public sealed record ModelInfo(string Path, double SizeX, double SizeZ, double Height, double CenterY, string Kind, bool Measured = true)
+public sealed record ModelInfo(string Path, double SizeX, double SizeZ, double Height, double CenterY, string Kind, bool Measured = true, double? Bottom = null)
 {
+    /// <summary>
+    /// How far the model goes into the ground below its ground line (its foundation). CenterY is how high its centre
+    /// (the point the map file places) stands above the ground; Bottom is its lowest point from that centre, half its
+    /// height down unless measured.
+    /// </summary>
+    public double Foundation => Math.Max(0, -(CenterY + (Bottom ?? -Height / 2)));
     public double Long => Math.Max(SizeX, SizeZ);
     public double Short => Math.Min(SizeX, SizeZ);
     public double Area => SizeX * SizeZ;
@@ -129,16 +135,23 @@ public static class DayZModels
     {
         var p = path.ToLowerInvariant().Replace('/', '\\');
         string n = System.IO.Path.GetFileNameWithoutExtension(p);
-        if (p.Contains(@"\plants\tree\")) return n.Contains("pinus") || n.Contains("picea") || n.Contains("larix") ? "conifer" : "leaftree";
-        if (p.Contains(@"\plants\bush\")) return "bush";
-        if (p.Contains(@"\plants\clutter\")) return "reeds";
+        // every map's plants: dz\plants\, dz\plants_bliss\ (Livonia), dz\plants_sakhal\, dz\plants_takistan\ (Nasdara)
+        if (p.Contains(@"\plants"))
+        {
+            if (p.Contains(@"\tree\") || n.StartsWith("t_"))
+                return n.Contains("pinus") || n.Contains("picea") || n.Contains("larix") || n.Contains("abies") || n.Contains("juniperus") || n.Contains("cedrus") ? "conifer" : "leaftree";
+            if (p.Contains(@"\bush\") || n.StartsWith("b_")) return "bush";
+            if (n.Contains("phragmites") || n.Contains("reed") || n.Contains("typha")) return "reeds";
+            return "plant";
+        }
         if (p.Contains(@"\rocks\")) return n.StartsWith("stone") ? "stone" : "rock";
         if (p.Contains(@"\roads\")) return "road";
         if (p.Contains(@"\walls\")) return "wall";
         if (p.Contains(@"\water\")) return "pond";
         if (p.Contains(@"\power\")) return n.StartsWith("power_pole") ? "pole" : "power";
         if (n.Contains("lighthouse")) return "lighthouse";
-        if (p.Contains(@"\ruins\")) return "ruin";
+        // ruins and broken versions are never picked for a real, standing building
+        if (p.Contains(@"\ruins\") || n.Contains("ruin") || n.Contains("destroyed") || n.Contains("collapsed") || n.Contains("broken") || n.EndsWith("_dam")) return "ruin";
         if (p.Contains(@"\misc\")) return "prop";
         if (n.Contains("hangar") || n.Contains("aircraftshelter")) return "hangar";
         if (n.Contains("atc") || n.Contains("tower_small") || n.Contains("guardtower")) return "tower";
@@ -382,7 +395,111 @@ public static class DayZModels
                     Extra[m.Path] = m with { Kind = KindOf(m.Path) };
     }
 
-    public static void ClearMeasured() { lock (Extra) { Extra.Clear(); Classes.Clear(); } }
+    public static void ClearMeasured()
+    {
+        lock (Extra) { Extra.Clear(); Classes.Clear(); PropList.Clear(); PlantList.Clear(); DressingList.Clear(); DressingOf.Clear(); ScannedWorlds = new(); OldScan = false; }
+    }
+
+    /// <summary>
+    /// Which DayZ map's set of models a model comes from: chernarus (dz\structures\, dz\plants\...), livonia
+    /// (_bliss), sakhal (_sakhal), nasdara (_takistan, Bohemia's Takistan-style set made for Nasdara) or mod.
+    /// </summary>
+    public static string SetOf(string path)
+    {
+        var p = path.ToLowerInvariant().Replace('/', '\\');
+        if (p.Contains("_bliss\\")) return "livonia";
+        if (p.Contains("_sakhal\\")) return "sakhal";
+        if (p.Contains("_takistan\\") || p.Contains("_nasdara\\")) return "nasdara";
+        return p.StartsWith("dz\\") ? "chernarus" : "mod";
+    }
+
+    public static string SetTitle(string set) => set switch
+    {
+        "chernarus" => "Chernarus", "livonia" => "Livonia", "sakhal" => "Sakhal", "nasdara" => "Nasdara (Takistan style)", _ => "Mods",
+    };
+
+    /// <summary>The maps the saved scan looked at (chernarusplus, enoch, sakhal...).</summary>
+    public static List<string> ScannedWorlds { get; set; } = new();
+
+    private static readonly List<ScannedNear> DressingList = new();
+    private static readonly Dictionary<string, List<List<ScannedNear>>> DressingOf = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>What Bohemia placed around buildings on its maps (see <see cref="ScannedNear"/>).</summary>
+    public static void SetDressing(IEnumerable<ScannedNear> near)
+    {
+        lock (Extra)
+        {
+            DressingList.Clear(); DressingOf.Clear();
+            DressingList.AddRange(near);
+            foreach (var g in DressingList.GroupBy(d => (d.Building.ToLowerInvariant(), d.World, d.Set)))
+            {
+                if (!DressingOf.TryGetValue(g.Key.Item1, out var l)) DressingOf[g.Key.Item1] = l = new();
+                l.Add(g.ToList());
+            }
+        }
+    }
+
+    /// <summary>The sets of things Bohemia placed around a building model (one set per place it stands), or none.</summary>
+    public static List<List<ScannedNear>> DressingFor(string building)
+    {
+        lock (Extra) return DressingOf.TryGetValue(building, out var l) ? l.ToList() : new();
+    }
+
+    /// <summary>Every building model that has things around it in the scan.</summary>
+    public static List<string> DressedBuildings() { lock (Extra) return DressingOf.Keys.ToList(); }
+
+    public static int DressingCount { get { lock (Extra) return DressingList.Count; } }
+
+    private static readonly Dictionary<string, ModelInfo> PlantList = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Trees, bushes and plants seen on the scanned maps, with their size and how deep Bohemia stands them in the
+    /// ground (the middle of the heights found).
+    /// </summary>
+    public static void SetPlants(IEnumerable<ScannedPlant> plants)
+    {
+        lock (Extra)
+        {
+            PlantList.Clear();
+            foreach (var g in plants.GroupBy(p => p.Model, StringComparer.OrdinalIgnoreCase))
+            {
+                var dys = g.Select(p => p.Dy).OrderBy(d => d).ToList();
+                var p = g.First();
+                double sx = p.MaxX - p.MinX, sz = p.MaxZ - p.MinZ, h = p.MaxY - p.MinY;
+                string kind = KindOf(p.Model);
+                if (h < 0.3 || sx > 60 || sz > 60 || h > 60 || kind is not ("conifer" or "leaftree" or "bush" or "reeds" or "plant")) continue;
+                if (KnownByPath.ContainsKey(p.Model)) continue;
+                PlantList[p.Model] = new ModelInfo(p.Model, Math.Round(sx, 2), Math.Round(sz, 2), Math.Round(h, 2), Math.Round(dys[dys.Count / 2], 2), kind, Bottom: Math.Round(p.MinY, 2));
+            }
+        }
+    }
+
+    /// <summary>The plants from the scan.</summary>
+    public static List<ModelInfo> ScannedPlants() { lock (Extra) return PlantList.Values.ToList(); }
+
+    /// <summary>The saved scan is from before buildings' ground lines were measured: it has to be done again.</summary>
+    public static bool OldScan { get; set; }
+
+    private static readonly List<ModelInfo> PropList = new();
+
+    /// <summary>What kind of small town thing a model is, from its file name, or null when it isn't one.</summary>
+    public static string? PropKind(string file)
+    {
+        var n = file.ToLowerInvariant();
+        if (n.Contains("busstop") || n.Contains("bus_stop")) return "busstop";
+        if (n.Contains("bench")) return "bench";
+        if (n.Contains("playground") || n.Contains("carousel") || n.Contains("swing") || n.Contains("seesaw") || n.Contains("sandbox") || n.Contains("climbing")) return "playground";
+        if (n.Contains("fuelstation_feed") || n.Contains("fuel_pump") || n.Contains("fuelpump")) return "fuelpump";
+        if (n.Contains("lamp") && !n.Contains("power_pole")) return "lamp";
+        if (n.Contains("dumpster") || n.Contains("garbage") || n.Contains("containerbin") || n.Contains("trash")) return "bin";
+        return null;
+    }
+
+    /// <summary>Adds the town things found by the scan (see <see cref="PropKind"/>).</summary>
+    public static void AddProps(IEnumerable<ModelInfo> props) { lock (Extra) PropList.AddRange(props); }
+
+    /// <summary>Town things of one kind found by the scan, smallest first.</summary>
+    public static List<ModelInfo> PropsOf(string kind) { lock (Extra) return PropList.Where(m => m.Kind == kind).OrderBy(m => m.Area).ToList(); }
 
     private static readonly Dictionary<string, List<string>> Classes = new(StringComparer.OrdinalIgnoreCase);
 
@@ -414,7 +531,9 @@ public static class DayZModels
     public static ModelInfo? Find(string path)
     {
         if (KnownByPath.TryGetValue(path, out var k)) return k;
-        lock (Extra) return Extra.TryGetValue(path, out var e) ? e : null;
+        lock (Extra)
+            return Extra.TryGetValue(path, out var e) ? e : PlantList.TryGetValue(path, out var pl) ? pl
+                : PropList.FirstOrDefault(m => m.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
     }
 
     private static readonly HashSet<string> BuildingKinds = new() { "house", "apartment", "office", "shop", "school", "hospital", "civic", "shed", "garage", "farm", "industrial", "church", "military", "hangar", "tower", "ruin", "lighthouse" };
@@ -426,8 +545,8 @@ public static class DayZModels
     public static List<ModelInfo> All()
     {
         var list = Known.ToList();
-        lock (Extra) list.AddRange(Extra.Values);
-        return list;
+        lock (Extra) { list.AddRange(Extra.Values); list.AddRange(PlantList.Values); list.AddRange(PropList.Where(p => !Extra.ContainsKey(p.Path))); }
+        return list.GroupBy(m => m.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
     }
 
     /// <summary>Every building model with known sizes.</summary>
