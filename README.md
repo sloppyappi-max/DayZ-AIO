@@ -453,8 +453,10 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
   The ✕ hides these notes; **Show what to do next** on Mod details brings them back.
 - **Debug** (under Finish): when something goes wrong it shows where DayZ Server stopped while loading and why, its
   last log lines and crash files, the game's script errors and this app's own errors. **Check a mission** finds a
-  loot file that can't be read or would crash the server (and repairs your own maps). **Copy report** copies all of
-  it to send.
+  loot file that can't be read or would crash the server (and repairs your own maps). **Find what crashes a map**
+  starts DayZ Server by itself a few times on test copies of a map's mission, each with some of its files swapped
+  for Chernarus's, until it knows which file makes the server crash; then it can use Chernarus's file for it so the
+  map loads. **Copy report** copies all of it to send.
 
 ## Things to know
 

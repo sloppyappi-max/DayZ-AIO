@@ -117,6 +117,14 @@ internal sealed partial class Bridge
                     return new { text = Diagnostics.Report(version, folders, log, client, Diagnostics.ReadErrors(AppSettings.DefaultFolder), mission, check) };
                 });
             }
+            case "debug.find":
+                return await FindCrash(Str(a, "mission") ?? "");
+            case "debug.findStop":
+                if (_findJob == null) return new[] { "Nothing is running." };
+                _findJob.Cancel();
+                return new[] { "Stopping…" };
+            case "debug.useDayZ":
+                return await UseDayZFiles(Str(a, "mission") ?? "", a);
             case "debug.copy":
                 Clipboard.SetText(Str(a, "text") ?? "");
                 return null;
@@ -142,6 +150,178 @@ internal sealed partial class Bridge
             default:
                 throw new ArgumentException($"Unknown command: {cmd}");
         }
+    }
+
+    // ------------------------------------------------------------------ finding what crashes a map
+    private CancellationTokenSource? _findJob;
+
+    /// <summary>The map DayZ AIO made whose mission this is: its name, or null.</summary>
+    private string? MapOfMission(string mission)
+    {
+        try
+        {
+            foreach (var d in Directory.GetDirectories(MapsDir()))
+                if (string.Equals(ReadInfo(d)?.Mission, mission, StringComparison.OrdinalIgnoreCase)) return Path.GetFileName(d);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    private void FindProgress(double fraction, string text)
+    {
+        _win.Dispatcher.BeginInvoke(() =>
+        {
+            try { _web.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "debug.progress", fraction = Math.Round(Math.Clamp(fraction, 0, 1), 3), text }, Json)); }
+            catch (Exception) { /* the window is closing */ }
+        });
+    }
+
+    /// <summary>
+    /// Starts DayZ Server on copies of a map's mission, swapping some of its files for Chernarus's each time, until it
+    /// knows which file makes the server crash (see CrashFinder). The map's own mission isn't changed.
+    /// </summary>
+    private async Task<object> FindCrash(string mission)
+    {
+        var server = RequireServer();
+        if (!SteamLocator.Missions(server).Contains(mission, StringComparer.OrdinalIgnoreCase)) throw new ArgumentException("Pick one of your server's missions.");
+        var name = MapOfMission(mission) ?? throw new InvalidOperationException($"{mission} isn't the mission of a map made by DayZ AIO on this PC, so its map's mod isn't known.");
+        if (!Directory.Exists(Path.Combine(server, "@" + name)) || !File.Exists(Path.Combine(server, MapCfg(name))))
+            throw new InvalidOperationException($"Pack the map {name} first: it isn't on your server yet.");
+        var vanilla = Path.Combine(server, "mpmissions", MissionWriter.BaseMission);
+        if (!Directory.Exists(vanilla)) throw new InvalidOperationException($"Your server has no {MissionWriter.BaseMission} mission to compare with. Verify DayZ Server's files in Steam.");
+        if (ServerProcesses(server).Count > 0) throw new InvalidOperationException("Stop DayZ Server first: this starts it by itself several times.");
+        if (_mapJob != null) throw new InvalidOperationException($"The map maker is busy ({_mapJobName}). Wait for it, or stop it.");
+        if (_findJob != null) throw new InvalidOperationException("It is already looking. Wait for it, or click Stop.");
+        var mapMission = Path.Combine(server, "mpmissions", mission);
+        var world = Path.GetExtension(mission).TrimStart('.');
+        _findJob = new CancellationTokenSource();
+        var ct = _findJob.Token;
+        try
+        {
+            var parts = await Task.Run(() => { var l = CrashFinder.Swappable(mapMission, vanilla, out var n); return (l, n); }, ct);
+            int done = 0, guess = 2 + (int)Math.Ceiling(Math.Log2(Math.Max(1, parts.l.Count))) + 1;
+            var result = await CrashFinder.Search(parts.l, async (swap, label) =>
+            {
+                var r = await CrashRun(server, name, mapMission, vanilla, world, swap, f => FindProgress((done + f) / guess, $"Try {done + 1}: {label}. " + (f < 0.05 ? "Getting it ready…" : "Waiting for DayZ Server…")), ct);
+                done++;
+                guess = Math.Max(guess, done + 1);
+                return r;
+            }, ct);
+            FindProgress(1, "Done");
+            var lines = result.Runs.Select(r => $"{r.Label}: {(r.Result == CrashFinder.Outcome.Loaded ? "loaded" : r.Result == CrashFinder.Outcome.Crashed ? "crashed" : "took too long")} ({r.Detail})").ToList();
+            Diagnostics.LogError(AppSettings.DefaultFolder, "Find what crashes " + mission, result.Summary, string.Join(" | ", lines.Concat(parts.n)));
+            return new
+            {
+                mission, summary = result.Summary, notes = parts.n, runs = lines,
+                cause = result.Cause.Select(p => new { key = p.Key, title = p.Title }).ToList(),
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Stopped looking.");
+        }
+        finally
+        {
+            _findJob.Dispose();
+            _findJob = null;
+        }
+    }
+
+    /// <summary>One start of DayZ Server on a test copy of the mission, with these parts from Chernarus. Everything it made goes again.</summary>
+    private static async Task<(CrashFinder.Outcome, string)> CrashRun(string server, string name, string mapMission, string vanilla, string world,
+        IReadOnlyList<CrashFinder.Part> swap, Action<double> report, CancellationToken ct)
+    {
+        var t = new TempItems();
+        Process? proc = null;
+        try
+        {
+            report(0);
+            var missionName = $"dzaio_find_{t.Id}.{world}";
+            var dir = t.NewFolder(t.EnsureFolder(Path.Combine(server, "mpmissions")), missionName);
+            await Task.Run(() => CrashFinder.Build(mapMission, vanilla, swap, dir), ct);
+            var text = await File.ReadAllTextAsync(Path.Combine(server, MapCfg(name)), ct);
+            text = ConfigPatcher.SetCfgValue(text, "template", $"\"{missionName}\"");
+            text = ConfigPatcher.SetCfgValue(text, "hostname", "\"DayZ AIO crash test\"");
+            text = ConfigPatcher.SetCfgValue(text, "password", $"\"test{t.Id}\"");
+            var cfg = t.NewFile(server, $"dzaio_find_{t.Id}.cfg", text);
+            var profileName = $"dzaio_find_{t.Id}";
+            var profile = t.NewFolder(server, profileName);
+            proc = Process.Start(new ProcessStartInfo(Path.Combine(server, "DayZServer_x64.exe"),
+                $"-config={Path.GetFileName(cfg)} -port={Launcher.Port} -profiles={profileName} \"-mod=@{name}\" -dologs -freezecheck")
+            {
+                WorkingDirectory = server, UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized,
+            }) ?? throw new InvalidOperationException("DayZ Server didn't start.");
+            var running = proc;
+            return await Task.Run(async () =>
+            {
+                var sw = Stopwatch.StartNew();
+                TimeSpan? crashFileAt = null;
+                while (true)
+                {
+                    await Task.Delay(3000, ct);
+                    var log = Diagnostics.ReadServer(profile);
+                    if (log.Loaded) return (CrashFinder.Outcome.Loaded, $"loaded in {sw.Elapsed.TotalSeconds:F0} s");
+                    if (running.HasExited)
+                    {
+                        int code;
+                        try { code = running.ExitCode; } catch (InvalidOperationException) { code = 0; }
+                        var how = code == unchecked((int)0xC0000094) ? "Integer division by zero" : code == unchecked((int)0xC0000005) ? "access violation" : $"code 0x{code:X8}";
+                        return (CrashFinder.Outcome.Crashed, $"closed with {how} at: {log.Stage}");
+                    }
+                    // a crash that leaves its window open: its crash file is there, and it doesn't load
+                    if (log.CrashFiles.Count > 0) crashFileAt ??= sw.Elapsed;
+                    if (crashFileAt is TimeSpan c && sw.Elapsed - c > TimeSpan.FromSeconds(20))
+                        return (CrashFinder.Outcome.Crashed, $"crashed (it left a crash file) at: {log.Stage}");
+                    if (sw.Elapsed > TimeSpan.FromMinutes(25)) return (CrashFinder.Outcome.TooLong, $"still not loaded after 25 minutes, at: {log.Stage}");
+                    report(0.05 + 0.9 * Math.Min(1, sw.Elapsed.TotalSeconds / 240));
+                }
+            }, ct);
+        }
+        finally
+        {
+            await Task.Run(() =>
+            {
+                try
+                {
+                    if (proc != null && !proc.HasExited)
+                    {
+                        proc.CloseMainWindow();
+                        if (!proc.WaitForExit(8000)) { proc.Kill(); proc.WaitForExit(8000); }
+                    }
+                }
+                catch (InvalidOperationException) { } // already gone
+                catch (System.ComponentModel.Win32Exception) { }
+                proc?.Dispose();
+                t.Clean();
+            });
+        }
+    }
+
+    /// <summary>Puts Chernarus's files for the parts found into the map's mission (on the server and in the map's folder), with a backup.</summary>
+    private async Task<object> UseDayZFiles(string mission, JsonElement a)
+    {
+        var server = RequireServer();
+        if (!SteamLocator.Missions(server).Contains(mission, StringComparer.OrdinalIgnoreCase)) throw new ArgumentException("Pick one of your server's missions.");
+        var name = MapOfMission(mission) ?? throw new InvalidOperationException($"{mission} wasn't made by DayZ AIO on this PC, so it isn't changed here.");
+        if (ServerProcesses(server).Count > 0) throw new InvalidOperationException("Stop DayZ Server first.");
+        var keys = a.TryGetProperty("parts", out var pe) && pe.ValueKind == JsonValueKind.Array
+            ? pe.EnumerateArray().Select(e => e.GetString() ?? "").ToHashSet() : new HashSet<string>();
+        var parts = CrashFinder.Parts.Where(p => keys.Contains(p.Key)).ToList();
+        if (parts.Count == 0) throw new ArgumentException("Find what crashes it first.");
+        var vanilla = Path.Combine(server, "mpmissions", MissionWriter.BaseMission);
+        var backup = Path.Combine(MapDir(name), "backups", $"{mission}-before-dayz-files-{DateTime.Now:yyyyMMdd-HHmmss}");
+        return await Task.Run(() =>
+        {
+            var l = new List<string>();
+            foreach (var md in new[] { Path.Combine(server, "mpmissions", mission), Path.Combine(MapDir(name), "mission", mission) })
+            {
+                if (!Directory.Exists(md)) continue;
+                var saved = CrashFinder.UseDayZFiles(md, vanilla, parts, Path.Combine(backup, l.Count == 0 ? "server" : "map folder"));
+                l.Add($"{md}: now uses Chernarus's {CrashFinder.Short(parts)} ({saved.Count} files backed up).");
+            }
+            l.Add($"The map's own files are in {backup}. Making the map again writes its own files again.");
+            return l.ToArray();
+        });
     }
 
     /// <summary>The mission named in the command: its folder on the server, its name, and whether DayZ AIO made it.</summary>

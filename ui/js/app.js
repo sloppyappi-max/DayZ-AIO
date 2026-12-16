@@ -41,6 +41,11 @@
         setTimeout(otherWork, 0); // a save on another page may have just finished
       } else if (m.event === 'realmap.progress') {
         if (window.DZRealMap) window.DZRealMap.progress(m);
+      } else if (m.event === 'debug.progress') {
+        // finding what crashes a map: the try it is on
+        dbgFind.text = m.text; dbgFind.fraction = m.fraction;
+        const bar = document.getElementById('dbgFindBar'), t = document.getElementById('dbgFindText');
+        if (bar && t) { bar.style.width = Math.round(m.fraction * 100) + '%'; t.textContent = m.text; } else if (ui.sec === 'debug') renderEditor();
       } else if (m.event === 'server.crashed') {
         // DayZ Server closed while it was still loading: say so, and point at the Debug page
         dbgCrash = m;
@@ -55,6 +60,7 @@
   }
   // the Debug page: what went wrong (filled from the desktop app), and errors on the page itself
   let dbg = null, dbgCrash = null, dbgCheck = null, dbgBusy = false;
+  const dbgFind = { running: false, text: '', fraction: 0, result: null };
   const pageErrors = [];
   function pageError(what, err) {
     const message = (err && err.message) || String(err);
@@ -1740,6 +1746,17 @@
           ${dbgCheck && dbgCheck.ours && dbgCheck.findings.some((f) => f.kind === 'w') ? '<button class="primary" data-act="dbg-repair">Repair it</button>' : ''}</div>
         ${dbgCheck ? dbgCheck.findings.map((f) => `<div class="msg ${kinds[f.kind] || 'w'}">${f.file ? `<code>${esc(f.file)}</code> ` : ''}${esc(f.text)}</div>`).join('') +
           (dbgCheck.findings.some((f) => f.kind === 'w') && !dbgCheck.ours ? '<p class="hint">This mission wasn\'t made by DayZ AIO, so <b>Repair</b> doesn\'t change it: fix those files by hand (or ask its maker).</p>' : '') : '<p class="hint">Reads every file of the mission (loot, events, areas, spawns) and finds what would stop DayZ Server: a file that can\'t be read, or an empty list it would divide by. Nothing is changed.</p>'}`;
+    const fr = dbgFind.result;
+    const find = !missions.length ? '<p class="hint">Your DayZ Server has no missions yet.</p>' : `
+        <p class="hint">For a map made here that makes DayZ Server crash while it loads (like "Integer division by zero"). It starts DayZ Server by itself a few times, each time with some of the map's files swapped for Chernarus's, until it knows which file causes the crash. Each try takes a few minutes; leave the server windows alone. Your map isn't changed.</p>
+        ${dbgFind.running ? `<div class="bar" role="progressbar" aria-label="Finding what crashes it"><i id="dbgFindBar" style="width:${Math.round(dbgFind.fraction * 100)}%"></i></div>
+          <p id="dbgFindText">${esc(dbgFind.text || 'Starting…')}</p><button class="ghost" data-act="dbg-find-stop">Stop</button>`
+          : `<button class="primary" data-act="dbg-find">Find what crashes the mission picked above</button>`}
+        ${fr ? `<div class="msg ${fr.cause.length ? 'ok' : 'w'}"><b>${esc(fr.mission)}:</b> ${esc(fr.summary)}</div>
+          ${(fr.notes || []).map((x) => `<div class="msg w">${esc(x)}</div>`).join('')}
+          <details><summary>Every try (${fr.runs.length})</summary><ul>${fr.runs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>
+          ${fr.cause.length && !dbgFind.running ? `<div class="row"><button data-act="dbg-use-dayz">Use Chernarus's ${esc(fr.cause.map((c) => c.title.replace(/^the /, '')).join(', '))} in ${esc(fr.mission)}</button></div>
+            <p class="hint">Lets you play the map now: those files come from Chernarus instead (the map's own go to a backup first). They don't fit your map exactly${fr.cause.some((c) => c.key === 'areaflags') ? ' (the loot tiers would follow Chernarus\'s towns, not yours)' : ''}. Click <b>Copy report</b> above and send it too, so the real cause gets fixed in the app.</p>` : ''}` : ''}`;
     const cl = dbg.client;
     const client = !cl ? '<p class="hint">No DayZ script log yet (it\'s written when you play).</p>' : `
         <p class="hint">Log: <code>${esc(cl.file)}</code> (${esc(cl.modified)})</p>
@@ -1756,6 +1773,7 @@
         <p class="hint">The report has your folders, where DayZ Server stopped and its last lines, the mission check, DayZ's script errors and this app's errors. Paste it into your message.</p></div>
       <div class="card"><h3>DayZ Server: where it stopped</h3>${server}</div>
       <div class="card"><h3>Check a mission</h3>${check}</div>
+      <div class="card"><h3>Find what crashes a map</h3>${find}</div>
       <div class="card"><h3>DayZ (the game): script errors</h3>${client}</div>
       <div class="card"><h3>This app's errors</h3>${appErr}</div>`;
   };
@@ -1966,6 +1984,24 @@
       if (!dbgCheck) return;
       const r = await act(() => call('debug.repair', { mission: dbgCheck.mission }));
       if (r) { r.forEach((t) => notify(t)); toast(r[0]); const c = await act(() => call('debug.check', { mission: dbgCheck.mission })); if (c) dbgCheck = c; renderEditor(); }
+    },
+    'dbg-find': async () => {
+      const m = (editor.querySelector('#dbgMission') || {}).value;
+      if (!m || dbgFind.running) return;
+      Object.assign(dbgFind, { running: true, text: '', fraction: 0, result: null });
+      renderEditor();
+      const r = await act(() => call('debug.find', { mission: m }));
+      dbgFind.running = false;
+      if (r) { dbgFind.result = r; notify(r.summary, r.cause.length ? 'ok' : 'w'); }
+      dbg = null; // the logs changed
+      if (ui.sec === 'debug') renderEditor();
+    },
+    'dbg-find-stop': async () => { await act(() => call('debug.findStop')); },
+    'dbg-use-dayz': async () => {
+      const fr = dbgFind.result;
+      if (!fr || !fr.cause.length) return;
+      const r = await act(() => call('debug.useDayZ', { mission: fr.mission, parts: fr.cause.map((c) => c.key) }));
+      if (r) { r.forEach((t) => notify(t)); toast(r[0]); }
     },
     'dbg-copy': async () => {
       const r = await act(() => call('debug.report', { mission: dbgCheck ? dbgCheck.mission : (editor.querySelector('#dbgMission') || {}).value }));
