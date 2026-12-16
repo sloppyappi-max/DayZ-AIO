@@ -389,6 +389,8 @@ public static class MissionWriter
         if (matrix > 0) off.Add($"{matrix} fruit, mushroom or stone spawn grids (clusterMatrix lines in mapgroupproto.xml) that were missing (now put back)");
         if (baseMissionDir != null && LootTiers.FixHeader(Path.Combine(missionDir, LootTiers.FlagsFile), Path.Combine(baseMissionDir, LootTiers.FlagsFile), fix: true))
             off.Add("the loot tiers file's header (areaflags.map), now like DayZ's own");
+        var nowhere = LootTiers.FillMissingFlags(Path.Combine(missionDir, LootTiers.FlagsFile), Path.Combine(missionDir, "cfglimitsdefinition.xml"), fix: true);
+        if (nowhere.Count > 0) off.Add($"loot flags no part of the map had in areaflags.map ({string.Join(", ", nowhere)}), now on the town cells (values on the highest tier)");
         if (FixSpawns(missionDir)) off.Add("an empty player spawn list (spots added by the infected areas)");
         int areas = FixTerritories(missionDir, baseMissionDir);
         if (areas > 0) off.Add($"{areas} animal areas missing a kind of zone (now added)");

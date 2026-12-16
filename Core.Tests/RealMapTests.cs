@@ -457,6 +457,13 @@ public class RealMapTests
         using (var br = new BinaryReader(File.OpenRead(file)))
             Assert.Equal(new uint[] { 4096, 4096, (uint)Size, (uint)Size, 32, 8 }, Enumerable.Range(0, 6).Select(_ => br.ReadUInt32()).ToArray());
         Assert.Equal(new LootTiers.FlagFormat(4096, 4096, Size, Size, 32, 8, 32, 8), LootTiers.FormatOf(file));
+        // every usage and value flag is somewhere (one nowhere crashes DayZ Server): Police, School… on the town cells, Unique on Tier 4
+        var counts = LootTiers.CountFlags(file)!.Value;
+        Assert.All(counts.Usage.Take(17), n => Assert.True(n > 0));
+        Assert.All(counts.Value.Take(5), n => Assert.True(n > 0));
+        Assert.Equal(counts.Usage[7], counts.Usage[1]); // Police: just where Town is
+        Assert.Equal(counts.Value[3], counts.Value[4]); // Unique: just where Tier4 is
+        Assert.Empty(LootTiers.FillMissingFlags(file, Path.Combine(mission, "cfglimitsdefinition.xml"), fix: false));
         Assert.Equal(8u, LootTiers.ReadCell(file, 1200, 1200).Value & 8u); // Tier4 is the 4th value flag
         Assert.Equal(0u, LootTiers.ReadCell(file, spawn.X, spawn.Z).Value);
         Assert.Equal(1u << 9, LootTiers.ReadCell(file, 1900, 1950).Usage & (1u << 9)); // Hunting is the 10th usage flag

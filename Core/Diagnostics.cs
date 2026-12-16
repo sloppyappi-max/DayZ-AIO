@@ -197,6 +197,16 @@ public static class Diagnostics
                 res.Add(new("e", RealMap.LootTiers.FlagsFile, $"Laid out differently from DayZ's own, which can crash the server: make the map again (or save its loot tiers again) with this version. {both}"));
             else res.Add(new("ok", RealMap.LootTiers.FlagsFile, both));
         }
+        if (File.Exists(flags))
+        {
+            var limits = Path.Combine(missionDir, "cfglimitsdefinition.xml");
+            var nowhere = RealMap.LootTiers.FillMissingFlags(flags, limits, fix: false);
+            var dayzNowhere = baseFlags != null && File.Exists(baseFlags) ? RealMap.LootTiers.FillMissingFlags(baseFlags, limits, fix: false) : null;
+            var theirs = dayzNowhere == null ? "" : dayzNowhere.Count == 0 ? " Chernarus's has every one somewhere." : $" Chernarus's has none of: {string.Join(", ", dayzNowhere)}.";
+            if (nowhere.Count > 0)
+                res.Add(new("w", RealMap.LootTiers.FlagsFile, $"Would crash the server: no part of the map has these loot flags: {string.Join(", ", nowhere)}. \"Repair\" puts them on the town cells.{theirs}"));
+            else res.Add(new("ok", RealMap.LootTiers.FlagsFile, "Every loot flag is somewhere on the map." + theirs));
+        }
 
         // what the repair would change, on a copy
         var tmp = Path.Combine(Path.GetTempPath(), "dzaio_check_" + Guid.NewGuid().ToString("N")[..8]);

@@ -10,7 +10,7 @@
     <AssemblyName>DayZAIO</AssemblyName>
     <RootNamespace>DayZAIO.Desktop</RootNamespace>
     <Product>DayZ AIO</Product>
-    <Version>2.13.4</Version>
+    <Version>2.13.5</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- Allows compiling on Linux/macOS build machines; the app itself runs on Windows. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
