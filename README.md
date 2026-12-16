@@ -455,8 +455,8 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
   last log lines and crash files, the game's script errors and this app's own errors. **Check a mission** finds a
   loot file that can't be read or would crash the server (and repairs your own maps). **Find what crashes a map**
   starts DayZ Server by itself a few times on test copies of a map's mission, each with some of its files swapped
-  for Chernarus's, until it knows which file makes the server crash; then it can use Chernarus's file for it so the
-  map loads. **Copy report** copies all of it to send.
+  for Chernarus's, until it knows which file makes the server crash; when it's the loot tiers file, it goes on to
+  find which loot flag in it and where on the map. Then it can use Chernarus's file for it so the map loads. **Copy report** copies all of it to send.
 
 ## Things to know
 

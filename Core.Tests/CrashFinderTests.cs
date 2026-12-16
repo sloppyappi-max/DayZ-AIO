@@ -46,6 +46,58 @@ public class CrashFinderTests
         Assert.Contains("more than one", two.Summary);
     }
 
+    private static LootTiers.FlagLayers Layers(int w, Func<int, int, uint> usage, Func<int, int, uint> value)
+    {
+        var f = new LootTiers.FlagFormat(w, w, 15360, 15360, 32, 0, 32, 8);
+        var header = new uint[] { (uint)w, (uint)w, 15360, 15360, 32, 0 }.SelectMany(BitConverter.GetBytes).ToArray();
+        var u = new uint[w * w];
+        var v = new uint[w * w];
+        for (int r = 0; r < w; r++) for (int c = 0; c < w; c++) { u[r * w + c] = usage(c, r); v[r * w + c] = value(c, r); }
+        return new LootTiers.FlagLayers(f, header, u, v);
+    }
+
+    [Fact]
+    public async Task FindsTheLootFlagAndThePlaceThatCrashTheServer()
+    {
+        const int W = 64;
+        var dayz = Layers(W, (c, r) => 1u << 8, (c, r) => 1u);                                // Village, Tier1 everywhere
+        var ours = Layers(W, (c, r) => (1u << 8) | (c < 32 ? 1u << 7 : 0), (c, r) => c == 40 && r == 21 ? 8u : 2u); // Town in the west; Tier2, one Tier4 cell
+        var usage = new[] { "Military", "Police", "Medic", "Firefighter", "Industrial", "Farm", "Coast", "Town", "Village" };
+        var value = new[] { "Tier1", "Tier2", "Tier3", "Tier4", "Unique" };
+        // the server: crashes when the map's own Tier4 cell is in the file
+        Task<(CrashFinder.Outcome, string)> Server(CrashFinder.FlagTrial t, string _)
+        {
+            var a = t.Region ?? new CrashFinder.Area(0, 0, W, W);
+            bool bad = (t.ValueMask & 8) != 0 && a.C0 <= 40 && 40 < a.C1 && a.R0 <= 21 && 21 < a.R1;
+            return Task.FromResult(bad ? (CrashFinder.Outcome.Crashed, "") : (CrashFinder.Outcome.Loaded, ""));
+        }
+        var r = await CrashFinder.SearchFlags(ours, dayz, usage, value, Server);
+        Assert.Equal("value Tier4", r.Flag);
+        Assert.NotNull(r.Region);
+        Assert.InRange(40, r.Region!.C0, r.Region.C1 - 1);
+        Assert.InRange(21, r.Region.R0, r.Region.R1 - 1);
+        Assert.True(r.Region.Cols <= 8 && r.Region.Rows <= 8);
+        Assert.Contains("x 9", r.Summary); // cell 40 of 64 is 9600 m
+
+        // a flag that crashes it wherever it is: said so after one extra try
+        Task<(CrashFinder.Outcome, string)> Anywhere(CrashFinder.FlagTrial t, string _) =>
+            Task.FromResult((t.UsageMask & (1u << 7)) != 0 ? (CrashFinder.Outcome.Crashed, "") : (CrashFinder.Outcome.Loaded, ""));
+        var any = await CrashFinder.SearchFlags(ours, dayz, usage, value, Anywhere);
+        Assert.Equal("place Town", any.Flag);
+        Assert.Null(any.Region);
+        Assert.Contains("either half", any.Summary);
+
+        // the mixed file: DayZ's cells, with the map's own Town bit in the west half only
+        using var t = new TempDir();
+        var file = Path.Combine(t.Path, "areaflags.map");
+        CrashFinder.MixFlags(ours, dayz, new CrashFinder.FlagTrial(1u << 7, 0, new CrashFinder.Area(0, 0, 16, W)), file);
+        var mixed = LootTiers.ReadLayers(file)!;
+        Assert.Equal((1u << 8) | (1u << 7), mixed.Usage[5 * W + 3]);
+        Assert.Equal(1u << 8, mixed.Usage[5 * W + 20]);
+        Assert.Equal(1u, mixed.Value[21 * W + 40]);
+        Assert.Equal(24 + W * W * 5, new FileInfo(file).Length);
+    }
+
     [Fact]
     public void TestMissionHasDayZsFilesForTheSwappedPartsOnly()
     {

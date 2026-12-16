@@ -207,12 +207,20 @@ internal sealed partial class Bridge
                 guess = Math.Max(guess, done + 1);
                 return r;
             }, ct);
+            var allRuns = result.Runs.ToList();
+            var summary = result.Summary;
+            // the loot tiers file: which of its flags, and where on the map
+            if (result.Cause.Count == 1 && result.Cause[0].Key == "areaflags")
+            {
+                var deep = await FlagsSearch(server, name, mapMission, vanilla, world, () => done, d => { done = d; }, () => guess, g => { guess = g; }, ct);
+                if (deep != null) { allRuns.AddRange(deep.Runs); summary += " " + deep.Summary; }
+            }
             FindProgress(1, "Done");
-            var lines = result.Runs.Select(r => $"{r.Label}: {(r.Result == CrashFinder.Outcome.Loaded ? "loaded" : r.Result == CrashFinder.Outcome.Crashed ? "crashed" : "took too long")} ({r.Detail})").ToList();
-            Diagnostics.LogError(AppSettings.DefaultFolder, "Find what crashes " + mission, result.Summary, string.Join(" | ", lines.Concat(parts.n)));
+            var lines = allRuns.Select(r => $"{r.Label}: {(r.Result == CrashFinder.Outcome.Loaded ? "loaded" : r.Result == CrashFinder.Outcome.Crashed ? "crashed" : "took too long")} ({r.Detail})").ToList();
+            Diagnostics.LogError(AppSettings.DefaultFolder, "Find what crashes " + mission, summary, string.Join(" | ", lines.Concat(parts.n)));
             return new
             {
-                mission, summary = result.Summary, notes = parts.n, runs = lines,
+                mission, summary, notes = parts.n, runs = lines,
                 cause = result.Cause.Select(p => new { key = p.Key, title = p.Title }).ToList(),
             };
         }
@@ -227,9 +235,48 @@ internal sealed partial class Bridge
         }
     }
 
-    /// <summary>One start of DayZ Server on a test copy of the mission, with these parts from Chernarus. Everything it made goes again.</summary>
+    /// <summary>
+    /// Looks inside the map's loot tiers file (see CrashFinder.SearchFlags): the server is started on test copies of the
+    /// mission with Chernarus's loot tiers file, some of whose flags are the map's own. Null when the files can't be mixed.
+    /// </summary>
+    private async Task<CrashFinder.FlagResult?> FlagsSearch(string server, string name, string mapMission, string vanilla, string world,
+        Func<int> getDone, Action<int> setDone, Func<int> getGuess, Action<int> setGuess, CancellationToken ct)
+    {
+        var limits = Path.Combine(mapMission, "cfglimitsdefinition.xml");
+        var (ours, theirs) = await Task.Run(() =>
+        {
+            // the map's file as a start of the server repairs it
+            var tmp = Path.Combine(Path.GetTempPath(), $"dzaio_flags_{Guid.NewGuid():N}.map");
+            try
+            {
+                File.Copy(Path.Combine(mapMission, LootTiers.FlagsFile), tmp);
+                LootTiers.FixHeader(tmp, Path.Combine(vanilla, LootTiers.FlagsFile), fix: true);
+                LootTiers.FillMissingFlags(tmp, limits, fix: true);
+                return (LootTiers.ReadLayers(tmp), LootTiers.ReadLayers(Path.Combine(vanilla, LootTiers.FlagsFile)));
+            }
+            finally { try { File.Delete(tmp); } catch (IOException) { } }
+        }, ct);
+        if (ours == null || theirs == null || !CrashFinder.Mixable(ours, theirs)) return null;
+        var (usageNames, valueNames) = LootTiers.FlagNames(limits);
+        setGuess(getDone() + 20);
+        return await CrashFinder.SearchFlags(ours, theirs, usageNames, valueNames, async (trial, label) =>
+        {
+            int done = getDone();
+            var r = await CrashRun(server, name, mapMission, vanilla, world, Array.Empty<CrashFinder.Part>(),
+                f => FindProgress((done + f) / getGuess(), $"Try {done + 1}: {label}. " + (f < 0.05 ? "Getting it ready…" : "Waiting for DayZ Server…")), ct,
+                dir => CrashFinder.MixFlags(ours, theirs, trial, Path.Combine(dir, LootTiers.FlagsFile)));
+            setDone(done + 1);
+            setGuess(Math.Max(getGuess(), done + 2));
+            return r;
+        }, ct);
+    }
+
+    /// <summary>
+    /// One start of DayZ Server on a test copy of the mission, with these parts from Chernarus (and prepare's changes to
+    /// the copy). Everything it made goes again.
+    /// </summary>
     private static async Task<(CrashFinder.Outcome, string)> CrashRun(string server, string name, string mapMission, string vanilla, string world,
-        IReadOnlyList<CrashFinder.Part> swap, Action<double> report, CancellationToken ct)
+        IReadOnlyList<CrashFinder.Part> swap, Action<double> report, CancellationToken ct, Action<string>? prepare = null)
     {
         var t = new TempItems();
         Process? proc = null;
@@ -238,7 +285,7 @@ internal sealed partial class Bridge
             report(0);
             var missionName = $"dzaio_find_{t.Id}.{world}";
             var dir = t.NewFolder(t.EnsureFolder(Path.Combine(server, "mpmissions")), missionName);
-            await Task.Run(() => CrashFinder.Build(mapMission, vanilla, swap, dir), ct);
+            await Task.Run(() => { CrashFinder.Build(mapMission, vanilla, swap, dir); prepare?.Invoke(dir); }, ct);
             var text = await File.ReadAllTextAsync(Path.Combine(server, MapCfg(name)), ct);
             text = ConfigPatcher.SetCfgValue(text, "template", $"\"{missionName}\"");
             text = ConfigPatcher.SetCfgValue(text, "hostname", "\"DayZ AIO crash test\"");

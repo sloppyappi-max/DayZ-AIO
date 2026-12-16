@@ -568,6 +568,32 @@ public static class LootTiers
         }
     }
 
+    /// <summary>An areaflags.map read whole: its layout, its 24 header bytes and its two layers (rows as in the file, south first).</summary>
+    public sealed record FlagLayers(FlagFormat Format, byte[] Header, uint[] Usage, uint[] Value);
+
+    public static FlagLayers? ReadLayers(string file)
+    {
+        if (FormatOf(file) is not FlagFormat f) return null;
+        using var br = new BinaryReader(new BufferedStream(File.OpenRead(file), 1 << 20));
+        long cells = (long)f.Width * f.Height;
+        var header = br.ReadBytes(24);
+        var u = ReadLayer(br, cells, f.UsageBits);
+        var v = ReadLayer(br, cells, f.ValueBits);
+        return new FlagLayers(f, header, u, v);
+    }
+
+    public static void WriteLayers(string file, FlagLayers l)
+    {
+        var tmp = file + ".tmp";
+        using (var bw = new BinaryWriter(new BufferedStream(File.Create(tmp), 1 << 20)))
+        {
+            bw.Write(l.Header);
+            WriteLayer(bw, l.Usage, l.Format.UsageBits);
+            WriteLayer(bw, l.Value, l.Format.ValueBits);
+        }
+        File.Move(tmp, file, true);
+    }
+
     /// <summary>How many cells of an areaflags.map have each usage and each value flag (by bit), or null when it can't be read.</summary>
     public static (long[] Usage, long[] Value)? CountFlags(string file)
     {

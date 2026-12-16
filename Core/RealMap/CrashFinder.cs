@@ -173,6 +173,138 @@ public static class CrashFinder
         return new Result(c, runs, $"Found it: DayZ Server crashes because of {Titles(c)}. With Chernarus's instead, it loads.");
     }
 
+    // ------------------------------------------------------------------ inside the loot tiers file
+    /// <summary>A block of areaflags.map cells: columns C0 to C1 and rows R0 to R1 (end not included; row 0 is the south edge).</summary>
+    public sealed record Area(int C0, int R0, int C1, int R1)
+    {
+        public int Cols => C1 - C0;
+        public int Rows => R1 - R0;
+    }
+
+    /// <summary>One loot tiers file to try: DayZ's, with the map's own cells for these usage and value bits (in the area, or everywhere).</summary>
+    public sealed record FlagTrial(uint UsageMask, uint ValueMask, Area? Region);
+
+    /// <summary>The loot flag found (null when none was), where on the map (null when it isn't one place), what it means, and the runs.</summary>
+    public sealed record FlagResult(string? Flag, Area? Region, string Summary, List<Run> Runs);
+
+    /// <summary>Writes DayZ's loot tiers file with the map's own cells for the trial's bits in its area.</summary>
+    public static void MixFlags(LootTiers.FlagLayers ours, LootTiers.FlagLayers theirs, FlagTrial t, string outFile)
+    {
+        var f = theirs.Format;
+        var u = (uint[])theirs.Usage.Clone();
+        var v = (uint[])theirs.Value.Clone();
+        var a = t.Region ?? new Area(0, 0, f.Width, f.Height);
+        for (int r = a.R0; r < a.R1; r++)
+            for (int c = a.C0; c < a.C1; c++)
+            {
+                long i = (long)r * f.Width + c;
+                u[i] = (u[i] & ~t.UsageMask) | (ours.Usage[i] & t.UsageMask);
+                v[i] = (v[i] & ~t.ValueMask) | (ours.Value[i] & t.ValueMask);
+            }
+        LootTiers.WriteLayers(outFile, theirs with { Usage = u, Value = v });
+    }
+
+    /// <summary>Whether two loot tiers files are laid out the same (cells across and down, cell sizes), so they can be mixed.</summary>
+    public static bool Mixable(LootTiers.FlagLayers a, LootTiers.FlagLayers b) =>
+        a.Format.Width == b.Format.Width && a.Format.Height == b.Format.Height && a.Format.UsageBits == b.Format.UsageBits && a.Format.ValueBits == b.Format.ValueBits;
+
+    /// <summary>"x 9 600–10 560 m, z 3 840–4 800 m" for an area of cells.</summary>
+    public static string Where(Area a, LootTiers.FlagFormat f) =>
+        $"x {a.C0 * (double)f.SizeX / f.Width:0}–{a.C1 * (double)f.SizeX / f.Width:0} m, z {a.R0 * (double)f.SizeZ / f.Height:0}–{a.R1 * (double)f.SizeZ / f.Height:0} m (cells {a.C0}–{a.C1} across, rows {a.R0}–{a.R1})";
+
+    /// <summary>
+    /// Finds which loot flag of the map's loot tiers file makes the server crash, and where on the map: it starts from
+    /// DayZ's own file (which loads) and puts in the map's own cells of some flags, by halves, then of that flag in
+    /// half of the map, then half of that half, and so on.
+    /// </summary>
+    public static async Task<FlagResult> SearchFlags(LootTiers.FlagLayers ours, LootTiers.FlagLayers theirs, IReadOnlyList<string> usageNames, IReadOnlyList<string> valueNames,
+        Func<FlagTrial, string, Task<(Outcome, string)>> run, CancellationToken ct = default, int maxSplits = 10)
+    {
+        var runs = new List<Run>();
+        async Task<Outcome> Try(FlagTrial t, string label)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (o, detail) = await run(t, label);
+            runs.Add(new Run(label, new List<string> { "areaflags" }, o, detail));
+            return o;
+        }
+        FlagResult Done(string summary, string? flag = null, Area? region = null) => new(flag, region, summary, runs);
+        const string tooLong = "DayZ Server took too long to load, so looking inside the loot tiers file stopped.";
+        if (!Mixable(ours, theirs)) return Done("The map's loot tiers file isn't laid out like Chernarus's, so they can't be mixed.");
+
+        uint du = 0, dv = 0;
+        for (long i = 0; i < ours.Usage.Length; i++) { du |= ours.Usage[i] ^ theirs.Usage[i]; dv |= ours.Value[i] ^ theirs.Value[i]; }
+        var items = new List<(uint U, uint V, string Name)>();
+        for (int b = 0; b < ours.Format.UsageBits; b++)
+            if ((du >> b & 1) != 0) items.Add((1u << b, 0, $"place {(b < usageNames.Count ? usageNames[b] : "bit " + b)}"));
+        for (int b = 0; b < ours.Format.ValueBits; b++)
+            if ((dv >> b & 1) != 0) items.Add((0, 1u << b, $"value {(b < valueNames.Count ? valueNames[b] : "bit " + b)}"));
+        if (items.Count == 0) return Done("The map's loot tiers file is the same as Chernarus's.");
+        FlagTrial Of(IEnumerable<(uint U, uint V, string Name)> l, Area? region = null) =>
+            new(l.Aggregate(0u, (a, x) => a | x.U), l.Aggregate(0u, (a, x) => a | x.V), region);
+        string Names(IEnumerable<(uint U, uint V, string Name)> l) => string.Join(", ", l.Select(x => x.Name));
+
+        var start = await Try(new FlagTrial(0, 0, null), "Loot tiers: Chernarus's file");
+        if (start == Outcome.TooLong) return Done(tooLong);
+        if (start == Outcome.Crashed) return Done("With Chernarus's loot tiers file it crashes too now, so the cause isn't inside the loot tiers file.");
+        var all = await Try(Of(items), "Loot tiers: Chernarus's file with every one of the map's own flags");
+        if (all == Outcome.TooLong) return Done(tooLong);
+        if (all == Outcome.Loaded) return Done("Chernarus's loot tiers file with every flag of the map's own put in loads, so no flag was found.");
+
+        var c = items;
+        bool tested = true;
+        while (c.Count > 1)
+        {
+            var a = c.Take(c.Count / 2).ToList();
+            var o = await Try(Of(a), $"Loot tiers: the map's own {Names(a)}");
+            if (o == Outcome.TooLong) return Done(tooLong);
+            if (o == Outcome.Crashed) { c = a; tested = true; }
+            else { c = c.Skip(c.Count / 2).ToList(); tested = false; }
+        }
+        if (!tested)
+        {
+            var o = await Try(Of(c), $"Loot tiers: check, the map's own {Names(c)} only");
+            if (o == Outcome.TooLong) return Done(tooLong);
+            if (o != Outcome.Crashed) return Done("No single loot flag makes it crash: it takes more than one of the map's own flags together.");
+        }
+        var item = c[0];
+        var f = ours.Format;
+        var region = new Area(0, 0, f.Width, f.Height);
+        tested = true;
+        for (int k = 0; k < maxSplits && Math.Max(region.Cols, region.Rows) > 8; k++)
+        {
+            Area a, b;
+            if (region.Cols >= region.Rows)
+            {
+                int mid = region.C0 + region.Cols / 2;
+                a = region with { C1 = mid }; b = region with { C0 = mid };
+            }
+            else
+            {
+                int mid = region.R0 + region.Rows / 2;
+                a = region with { R1 = mid }; b = region with { R0 = mid };
+            }
+            var o = await Try(Of(new[] { item }, a), $"Loot tiers: the map's own {item.Name} only at {Where(a, f)}");
+            if (o == Outcome.TooLong) return Done(tooLong, item.Name);
+            if (o == Outcome.Crashed && k == 0)
+            {
+                // and in the other half? then it isn't where, but that the map has it at all
+                var other = await Try(Of(new[] { item }, b), $"Loot tiers: the map's own {item.Name} only at {Where(b, f)}");
+                if (other == Outcome.Crashed)
+                    return Done($"Found the loot flag: the map's own {item.Name} makes it crash, in either half of the map (so not because of one place).", item.Name);
+            }
+            if (o == Outcome.Crashed) { region = a; tested = true; }
+            else { region = b; tested = false; }
+        }
+        if (!tested)
+        {
+            var o = await Try(Of(new[] { item }, region), $"Loot tiers: check, the map's own {item.Name} only at {Where(region, f)}");
+            if (o != Outcome.Crashed)
+                return Done($"Found the loot flag: the map's own {item.Name} makes it crash, but not because of one place on the map.", item.Name);
+        }
+        return Done($"Found the loot flag: the map's own {item.Name} makes it crash, at {Where(region, f)}.", item.Name, region);
+    }
+
     private static string Titles(IEnumerable<Part> parts) => string.Join(", ", parts.Select(p => p.Title));
 
     /// <summary>The titles without "the", to follow "Chernarus's".</summary>
