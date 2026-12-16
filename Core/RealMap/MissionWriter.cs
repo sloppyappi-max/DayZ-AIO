@@ -89,7 +89,7 @@ public static class MissionWriter
         }
         var env = Path.Combine(outDir, "env");
         if (Directory.Exists(env)) log.Add(WriteTerritories(w, env));
-        if (zones != null) log.Add(TierLine(LootTiers.WriteFlags(outDir, zones, loot ?? new LootTiers.Settings())));
+        if (zones != null) log.Add(TierLine(LootTiers.WriteFlags(outDir, zones, loot ?? new LootTiers.Settings(), Path.Combine(baseMission, LootTiers.FlagsFile))));
         return log;
     }
 
@@ -383,12 +383,12 @@ public static class MissionWriter
     public static List<string> Repair(string missionDir, string? baseMissionDir = null)
     {
         var off = FixEvents(missionDir);
-        var proto = Path.Combine(missionDir, "mapgroupproto.xml");
-        var before = File.Exists(proto) ? File.ReadAllText(proto) : null;
         var clusters = FixClusters(missionDir);
         off.AddRange(clusters.Where(n => !off.Contains(n)));
-        if (clusters.Count == 0 && before != null && File.ReadAllText(proto) != before)
-            off.Add("fruit, mushroom or stone spots (clusterMatrix) with none on the map");
+        int matrix = RestoreClusterMatrix(missionDir, baseMissionDir);
+        if (matrix > 0) off.Add($"{matrix} fruit, mushroom or stone spawn grids (clusterMatrix lines in mapgroupproto.xml) that were missing (now put back)");
+        if (baseMissionDir != null && LootTiers.FixHeader(Path.Combine(missionDir, LootTiers.FlagsFile), Path.Combine(baseMissionDir, LootTiers.FlagsFile), fix: true))
+            off.Add("the loot tiers file's header (areaflags.map), now like DayZ's own");
         if (FixSpawns(missionDir)) off.Add("an empty player spawn list (spots added by the infected areas)");
         int areas = FixTerritories(missionDir, baseMissionDir);
         if (areas > 0) off.Add($"{areas} animal areas missing a kind of zone (now added)");
@@ -566,16 +566,38 @@ public static class MissionWriter
             }
         var none = events.Values.SelectMany(d => d).Where(d => !have.Contains(d)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (none.Count == 0) return new List<string>();
-        var proto = Path.Combine(missionDir, "mapgroupproto.xml");
-        if (File.Exists(proto))
-        {
-            var text = File.ReadAllText(proto);
-            var cut = System.Text.RegularExpressions.Regex.Replace(text, @"[ \t]*<default\s+name=""clusterMatrix""\s+de=""([^""]+)""[^>]*/>[ \t]*\r?\n?",
-                m => none.Contains(m.Groups[1].Value) ? "" : m.Value);
-            if (cut != text) File.WriteAllText(proto, cut);
-        }
+        // their clusterMatrix lines stay in mapgroupproto.xml: without them DayZ Server crashes (an access violation)
         return DisableEvents(Path.Combine(missionDir, "db", "events.xml"), none.OrderBy(n => n, StringComparer.Ordinal).ToList());
     }
+
+    private static readonly System.Text.RegularExpressions.Regex ClusterMatrixLine =
+        new(@"<default\s+name=""clusterMatrix""\s+de=""([^""]+)""[^>]*/>", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// Puts back into a mission's mapgroupproto.xml the clusterMatrix lines DayZ's own mission (baseMissionDir) has and it
+    /// hasn't: versions 2.12 to 2.13.3 took out the ones of fruit and stones with none on the map, and without them DayZ
+    /// Server crashes while it loads the loot setup. Returns how many were put back.
+    /// </summary>
+    public static int RestoreClusterMatrix(string missionDir, string? baseMissionDir)
+    {
+        var proto = Path.Combine(missionDir, "mapgroupproto.xml");
+        var baseProto = baseMissionDir == null ? null : Path.Combine(baseMissionDir, "mapgroupproto.xml");
+        if (!File.Exists(proto) || baseProto == null || !File.Exists(baseProto) || SamePath(proto, baseProto)) return 0;
+        static string NoComments(string t) => System.Text.RegularExpressions.Regex.Replace(t, "<!--.*?-->", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+        var text = File.ReadAllText(proto);
+        var have = ClusterMatrixLine.Matches(NoComments(text)).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var missing = ClusterMatrixLine.Matches(NoComments(File.ReadAllText(baseProto))).Where(m => !have.Contains(m.Groups[1].Value)).Select(m => m.Value).ToList();
+        int at = text.IndexOf("</defaults>", StringComparison.Ordinal);
+        if (missing.Count == 0 || at < 0) return 0;
+        var nl = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        int lineStart = text.LastIndexOf('\n', at) + 1;
+        var lines = string.Concat(missing.Select(l => "\t\t\t\t" + l + nl));
+        File.WriteAllText(proto, text.Insert(lineStart, lines));
+        return missing.Count;
+    }
+
+    private static bool SamePath(string x, string y) =>
+        string.Equals(Path.GetFullPath(x), Path.GetFullPath(y), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Repairs a mission made before events with no spots were switched off: every car, boat, crash site, train or plank

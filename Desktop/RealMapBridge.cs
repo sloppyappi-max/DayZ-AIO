@@ -103,7 +103,18 @@ internal sealed partial class Bridge
                     throw new InvalidOperationException("Pack the map first: it isn't on your server yet.");
                 // missions made by older versions: an event switched on with no spots crashes the server (division by zero)
                 var fixedNote = new List<string>();
-                if (ReadInfo(MapDir(name))?.Mission is string mission)
+                var mapInfo = ReadInfo(MapDir(name));
+                if (mapInfo?.Mission is string tierMission)
+                {
+                    try
+                    {
+                        if (await Task.Run(() => RewriteFlags(server, name, mapInfo, tierMission)))
+                            fixedNote.Add("Wrote the map's loot tiers (areaflags.map) again, laid out like DayZ's own file: the old layout made DayZ Server crash with \"Integer division by zero\".");
+                    }
+                    catch (IOException) { } // the server is started anyway
+                    catch (UnauthorizedAccessException) { }
+                }
+                if (mapInfo?.Mission is string mission)
                     foreach (var md in new[] { Path.Combine(server, "mpmissions", mission), Path.Combine(MapDir(name), "mission", mission) })
                     {
                         try
@@ -289,7 +300,8 @@ internal sealed partial class Bridge
                 l.Add("Saved the tiers. The map has no server mission yet (set your DayZ Server folder and make the map again), so there is no areaflags.map to write.");
                 return l;
             }
-            l.Add(MissionWriter.TierLine(LootTiers.WriteFlags(missionDir, z, s)));
+            var template = server == null ? null : Path.Combine(server, "mpmissions", MissionWriter.BaseMission, LootTiers.FlagsFile);
+            l.Add(MissionWriter.TierLine(LootTiers.WriteFlags(missionDir, z, s, template)));
             var onServer = server == null ? null : Path.Combine(server, "mpmissions", mission!);
             if (onServer != null && Directory.Exists(onServer))
             {
@@ -545,6 +557,26 @@ internal sealed partial class Bridge
     }
 
     private static string MapCfg(string name) => MissionWriter.ServerCfg(name);
+
+    /// <summary>
+    /// Writes the map's areaflags.map again from its saved tiers (loot.dat) when it isn't laid out like DayZ's own file
+    /// (Chernarus's on the server): cells across, cell sizes and the header's last number. Older versions wrote a 0
+    /// there, which made DayZ Server crash with "Integer division by zero". Returns whether it wrote it.
+    /// </summary>
+    private bool RewriteFlags(string server, string name, MapInfo info, string mission)
+    {
+        var template = Path.Combine(server, "mpmissions", MissionWriter.BaseMission, LootTiers.FlagsFile);
+        var onServer = Path.Combine(server, "mpmissions", mission);
+        var missionDir = Path.Combine(MapDir(name), "mission", mission);
+        if (LootTiers.FormatOf(template) is not LootTiers.FlagFormat t || !Directory.Exists(missionDir)) return false;
+        bool Fits(string dir) => LootTiers.FormatOf(Path.Combine(dir, LootTiers.FlagsFile)) is LootTiers.FlagFormat f
+            && f.Width == t.Width && f.Height == t.Height && f.UsageBits >= t.UsageBits && f.ValueBits >= t.ValueBits && (f.Sixth == t.Sixth || f.Sixth == f.ValueBits && t.Sixth == t.ValueBits);
+        if (Fits(missionDir) && (!Directory.Exists(onServer) || Fits(onServer))) return false;
+        if (LootTiers.Load(Path.Combine(MapDir(name), LootTiers.DataFile)) is not LootTiers.Zones z) return false;
+        LootTiers.WriteFlags(missionDir, z, info.Loot ?? new LootTiers.Settings(), template);
+        if (Directory.Exists(onServer)) File.Copy(Path.Combine(missionDir, LootTiers.FlagsFile), Path.Combine(onServer, LootTiers.FlagsFile), true);
+        return true;
+    }
 
     private static string NotOurMission(string server, string mission) =>
         $"Your server already has a mission named {mission} ({Path.Combine(server, "mpmissions", mission)}) that DayZ AIO didn't make. " +

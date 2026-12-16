@@ -185,6 +185,18 @@ public static class Diagnostics
         if (!File.Exists(Path.Combine(missionDir, "db", "types.xml"))) res.Add(new("e", "db\\types.xml", "Missing: the list of every item that spawns."));
         var flags = Path.Combine(missionDir, RealMap.LootTiers.FlagsFile);
         if (File.Exists(flags) && RealMap.LootTiers.WorldSizeOf(flags) == null) res.Add(new("e", RealMap.LootTiers.FlagsFile, "Doesn't look like a loot tiers file (its header is wrong)."));
+        var baseFlags = baseMissionDir == null ? null : Path.Combine(baseMissionDir, RealMap.LootTiers.FlagsFile);
+        if (File.Exists(flags) && baseFlags != null && File.Exists(baseFlags))
+        {
+            var mine = RealMap.LootTiers.FormatOf(flags);
+            var theirs = RealMap.LootTiers.FormatOf(baseFlags);
+            var both = $"This one: {mine?.ToString() ?? "can't be read"}. Chernarus's: {theirs?.ToString() ?? "can't be read"}.";
+            if (RealMap.LootTiers.FixHeader(flags, baseFlags, fix: false))
+                res.Add(new("w", RealMap.LootTiers.FlagsFile, $"Would crash the server: its header's last number isn't like DayZ's own. \"Repair\" fixes it. {both}"));
+            else if (mine != null && theirs != null && (mine.Width != theirs.Width || mine.UsageBits != theirs.UsageBits || mine.ValueBits != theirs.ValueBits))
+                res.Add(new("e", RealMap.LootTiers.FlagsFile, $"Laid out differently from DayZ's own, which can crash the server: make the map again (or save its loot tiers again) with this version. {both}"));
+            else res.Add(new("ok", RealMap.LootTiers.FlagsFile, both));
+        }
 
         // what the repair would change, on a copy
         var tmp = Path.Combine(Path.GetTempPath(), "dzaio_check_" + Guid.NewGuid().ToString("N")[..8]);

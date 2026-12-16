@@ -409,7 +409,7 @@ public static class LootTiers
     /// Writes areaflags.map into a mission folder from the zones and settings, with the flag order of the mission's
     /// cfglimitsdefinition.xml. Returns the tier shares written.
     /// </summary>
-    public static double[] WriteFlags(string missionDir, Zones z, Settings s)
+    public static double[] WriteFlags(string missionDir, Zones z, Settings s, string? template = null)
     {
         var tiers = Tiers(z, s);
         var (usageNames, valueNames) = FlagNames(Path.Combine(missionDir, "cfglimitsdefinition.xml"));
@@ -436,35 +436,91 @@ public static class LootTiers
                 }
                 value[i] = v;
             }
-        int usageBits = BitsFor(usageNames.Count), valueBits = BitsFor(valueNames.Count);
+        int usageBits = BitsFor(usageNames.Count), valueBits = BitsFor(valueNames.Count), grid = FlagGrid;
+        // the header's last number: the bits of a value cell (a 0 there made DayZ Server divide by zero)
+        uint sixth = (uint)valueBits;
+        // laid out like DayZ's own file of a map that loads (Chernarus's): its cells across, cell sizes and header
+        if (template != null && FormatOf(template) is FlagFormat tf)
+        {
+            usageBits = Math.Max(usageBits, tf.UsageBits);
+            valueBits = Math.Max(valueBits, tf.ValueBits);
+            if (tf.Width == tf.Height && tf.Width is >= 256 and <= 16384 && tf.Width % 2 == 0) grid = tf.Width;
+            sixth = tf.Sixth == (uint)tf.ValueBits ? (uint)valueBits : tf.Sixth;
+        }
         var file = Path.Combine(missionDir, FlagsFile);
         var tmp = file + ".tmp";
         using (var bw = new BinaryWriter(new BufferedStream(File.Create(tmp), 1 << 20)))
         {
-            foreach (var h in new uint[] { FlagGrid, FlagGrid, (uint)z.Size, (uint)z.Size, (uint)usageBits, 0 }) bw.Write(h);
-            var zoneCol = new int[FlagGrid];
-            for (int c = 0; c < FlagGrid; c++) zoneCol[c] = Math.Min(N - 1, c * N / FlagGrid);
-            WriteLayer(bw, usageBits, (row, col) => usageOf[z.Usage[row * N + zoneCol[col]]]);
-            WriteLayer(bw, valueBits, (row, col) => value[row * N + zoneCol[col]]);
+            foreach (var h in new uint[] { (uint)grid, (uint)grid, (uint)z.Size, (uint)z.Size, (uint)usageBits, sixth }) bw.Write(h);
+            var zoneCol = new int[grid];
+            for (int c = 0; c < grid; c++) zoneCol[c] = Math.Min(N - 1, c * N / grid);
+            WriteLayer(bw, grid, usageBits, (row, col) => usageOf[z.Usage[row * N + zoneCol[col]]]);
+            WriteLayer(bw, grid, valueBits, (row, col) => value[row * N + zoneCol[col]]);
         }
         File.Move(tmp, file, true);
         return Shares(z, tiers);
     }
 
     /// <summary>One layer, south row first; zone rows are north first, so they are read bottom up.</summary>
-    private static void WriteLayer(BinaryWriter bw, int bits, Func<int, int, uint> cell)
+    private static void WriteLayer(BinaryWriter bw, int grid, int bits, Func<int, int, uint> cell)
     {
-        for (int r = 0; r < FlagGrid; r++)
+        for (int r = 0; r < grid; r++)
         {
-            int zoneRow = N - 1 - Math.Min(N - 1, r * N / FlagGrid);
+            int zoneRow = N - 1 - Math.Min(N - 1, r * N / grid);
             switch (bits)
             {
-                case 32: for (int c = 0; c < FlagGrid; c++) bw.Write(cell(zoneRow, c)); break;
-                case 16: for (int c = 0; c < FlagGrid; c++) bw.Write((ushort)cell(zoneRow, c)); break;
-                case 8: for (int c = 0; c < FlagGrid; c++) bw.Write((byte)cell(zoneRow, c)); break;
-                default: for (int c = 0; c < FlagGrid; c += 2) bw.Write((byte)((cell(zoneRow, c) & 15) | ((cell(zoneRow, c + 1) & 15) << 4))); break;
+                case 32: for (int c = 0; c < grid; c++) bw.Write(cell(zoneRow, c)); break;
+                case 16: for (int c = 0; c < grid; c++) bw.Write((ushort)cell(zoneRow, c)); break;
+                case 8: for (int c = 0; c < grid; c++) bw.Write((byte)cell(zoneRow, c)); break;
+                default: for (int c = 0; c < grid; c += 2) bw.Write((byte)((cell(zoneRow, c) & 15) | ((cell(zoneRow, c + 1) & 15) << 4))); break;
             }
         }
+    }
+
+    /// <summary>
+    /// An areaflags.map's layout from its header and length: cells across and down, the world size, the header's 5th and
+    /// 6th numbers, and the bits of a usage and a value cell.
+    /// </summary>
+    public sealed record FlagFormat(int Width, int Height, int SizeX, int SizeZ, uint Fifth, uint Sixth, int UsageBits, int ValueBits)
+    {
+        public override string ToString() => $"{Width}×{Height} cells, {SizeX}×{SizeZ} m, header ends {Fifth} {Sixth} ({UsageBits}-bit usage, {ValueBits}-bit value cells)";
+    }
+
+    /// <summary>The layout of an areaflags.map, or null when it isn't there or its header and length don't fit together.</summary>
+    public static FlagFormat? FormatOf(string file)
+    {
+        try
+        {
+            if (!File.Exists(file)) return null;
+            using var f = File.OpenRead(file);
+            if (f.Length < 24) return null;
+            using var r = new BinaryReader(f);
+            var h = Enumerable.Range(0, 6).Select(_ => r.ReadUInt32()).ToArray();
+            if (h[0] is 0 or > 65536 || h[1] is 0 or > 65536 || h[2] is < 500 or > 100_000 || h[3] is < 500 or > 100_000) return null;
+            long cells = (long)h[0] * h[1], bits = (f.Length - 24) * 8;
+            if (bits % cells != 0) return null;
+            int total = (int)(bits / cells), ub = (int)h[4], vb = total - ub;
+            if (ub is not (4 or 8 or 16 or 32) || vb is not (4 or 8 or 16 or 32)) return null;
+            return new FlagFormat((int)h[0], (int)h[1], (int)h[2], (int)h[3], h[4], h[5], ub, vb);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>
+    /// Whether an areaflags.map laid out like DayZ's file (template) has another 6th header number than it; with fix, that
+    /// number is set to the template's. A file laid out another way can't be fixed like this (the map is made again).
+    /// </summary>
+    public static bool FixHeader(string file, string template, bool fix)
+    {
+        if (FormatOf(file) is not FlagFormat a || FormatOf(template) is not FlagFormat t) return false;
+        if (a.Width != t.Width || a.Height != t.Height || a.UsageBits != t.UsageBits || a.ValueBits != t.ValueBits || a.Sixth == t.Sixth) return false;
+        if (fix)
+        {
+            using var f = new FileStream(file, FileMode.Open, FileAccess.Write);
+            f.Position = 20;
+            f.Write(BitConverter.GetBytes(t.Sixth));
+        }
+        return true;
     }
 
     /// <summary>

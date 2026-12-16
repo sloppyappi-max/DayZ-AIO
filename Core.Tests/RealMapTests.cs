@@ -237,11 +237,10 @@ public class RealMapTests
         var first = groups.First(g => ((string)g.Attribute("pos")!).StartsWith("100."));
         Assert.Equal(0, double.Parse((string)first.Attribute("a")!, Inv), 3); // heading 90 (east) is a = 0, like the buildings
 
+        var protoBefore = File.ReadAllText(Path.Combine(m, "mapgroupproto.xml"));
         Assert.Equal(new[] { "TrajectoryApple" }, MissionWriter.FixClusters(m));
-        var proto = File.ReadAllText(Path.Combine(m, "mapgroupproto.xml"));
-        Assert.DoesNotContain("TrajectoryApple", proto);
-        Assert.Contains("de=\"TrajectoryPear\"", proto);
-        XDocument.Parse(proto);
+        // the spawn grids stay: DayZ Server crashes (an access violation) without them
+        Assert.Equal(protoBefore, File.ReadAllText(Path.Combine(m, "mapgroupproto.xml")));
         var active = XDocument.Load(Path.Combine(m, "db", "events.xml")).Root!.Elements("event")
             .ToDictionary(e => (string)e.Attribute("name")!, e => (string?)e.Element("active"));
         Assert.Equal("0", active["TrajectoryApple"]);
@@ -250,6 +249,22 @@ public class RealMapTests
         // an old mission with every cluster file emptied: all of them off
         foreach (var f in Directory.GetFiles(m, "mapgroupcluster*.xml")) File.WriteAllText(f, "<map>\r\n</map>\r\n");
         Assert.Equal(new[] { "TrajectoryPear" }, MissionWriter.Repair(m));
+
+        // a mission made by 2.12–2.13.3 lost its Apple line: Repair puts back DayZ's own lines (not the commented-out one)
+        var dayz = Path.Combine(t.Path, "dayzOffline.chernarusplus");
+        Directory.CreateDirectory(dayz);
+        File.WriteAllText(Path.Combine(dayz, "mapgroupproto.xml"), "<prototype>\r\n\t<defaults>\r\n" +
+            "\t\t<default name=\"clusterMatrix\" de=\"TrajectoryApple\" width=\"12\" height=\"12\"/>\r\n" +
+            "\t\t<default name=\"clusterMatrix\" de=\"TrajectoryPear\" width=\"12\" height=\"12\"/>\r\n" +
+            "<!--\r\n\t\t<default name=\"clusterMatrix\" de=\"TrajectoryStumps\" width=\"12\" height=\"12\"/>\r\n-->\r\n\t</defaults>\r\n</prototype>\r\n");
+        File.WriteAllText(Path.Combine(m, "mapgroupproto.xml"), "<prototype>\r\n\t<defaults>\r\n" +
+            "\t\t<default name=\"clusterMatrix\" de=\"TrajectoryPear\" width=\"12\" height=\"12\"/>\r\n\t</defaults>\r\n\t<group name=\"Land_A\" />\r\n</prototype>\r\n");
+        Assert.Contains(MissionWriter.Repair(m, dayz), r => r.Contains("clusterMatrix"));
+        var restored = File.ReadAllText(Path.Combine(m, "mapgroupproto.xml"));
+        var defaults = XDocument.Parse(restored).Root!.Element("defaults")!.Elements("default").Select(d => (string)d.Attribute("de")!).ToList();
+        Assert.Equal(new[] { "TrajectoryPear", "TrajectoryApple" }, defaults);
+        Assert.DoesNotContain("TrajectoryStumps", restored);
+        Assert.Equal(0, MissionWriter.RestoreClusterMatrix(m, dayz)); // only once
     }
 
     [Fact]
@@ -440,7 +455,8 @@ public class RealMapTests
         const long cells = 4096L * 4096;
         Assert.Equal(24 + cells * 4 + cells, new FileInfo(file).Length);
         using (var br = new BinaryReader(File.OpenRead(file)))
-            Assert.Equal(new uint[] { 4096, 4096, (uint)Size, (uint)Size, 32, 0 }, Enumerable.Range(0, 6).Select(_ => br.ReadUInt32()).ToArray());
+            Assert.Equal(new uint[] { 4096, 4096, (uint)Size, (uint)Size, 32, 8 }, Enumerable.Range(0, 6).Select(_ => br.ReadUInt32()).ToArray());
+        Assert.Equal(new LootTiers.FlagFormat(4096, 4096, Size, Size, 32, 8, 32, 8), LootTiers.FormatOf(file));
         Assert.Equal(8u, LootTiers.ReadCell(file, 1200, 1200).Value & 8u); // Tier4 is the 4th value flag
         Assert.Equal(0u, LootTiers.ReadCell(file, spawn.X, spawn.Z).Value);
         Assert.Equal(1u << 9, LootTiers.ReadCell(file, 1900, 1950).Usage & (1u << 9)); // Hunting is the 10th usage flag
@@ -453,6 +469,33 @@ public class RealMapTests
         LootTiers.WriteFlags(mission, z, s);
         Assert.Equal(24 + cells * 4 + cells / 2, new FileInfo(file).Length);
         Assert.Equal(4u, LootTiers.ReadCell(file, farX, farZ).Value & 4u);
+
+        // laid out like DayZ's own file when there is one: its cells across, its cell sizes and its header's last number
+        var dayz = Path.Combine(t.Path, "dayz.map");
+        void Template(uint grid, uint usage, uint sixth, int valueBits)
+        {
+            using var bw = new BinaryWriter(File.Create(dayz));
+            foreach (var h in new uint[] { grid, grid, 15360, 15360, usage, sixth }) bw.Write(h);
+            bw.Write(new byte[(long)grid * grid * (usage + valueBits) / 8]);
+        }
+        File.WriteAllText(Path.Combine(mission, "cfglimitsdefinition.xml"), Limits("Tier1", "Tier2", "Tier3", "Tier4", "Unique"));
+        Template(2048, 32, 0, 16);
+        LootTiers.WriteFlags(mission, z, s, dayz);
+        Assert.Equal(new LootTiers.FlagFormat(2048, 2048, Size, Size, 32, 0, 32, 16), LootTiers.FormatOf(file));
+        Assert.Equal(8u, LootTiers.ReadCell(file, 1200, 1200).Value & 8u);
+        Template(2048, 32, 16, 16);
+        LootTiers.WriteFlags(mission, z, s, dayz);
+        Assert.Equal(16u, LootTiers.FormatOf(file)!.Sixth);
+
+        // an older file with a 0 at the end of its header, laid out like DayZ's: Repair sets it
+        using (var f = new FileStream(file, FileMode.Open, FileAccess.Write)) { f.Position = 20; f.Write(BitConverter.GetBytes(0u)); }
+        Assert.True(LootTiers.FixHeader(file, dayz, fix: false));
+        Assert.Equal(0u, LootTiers.FormatOf(file)!.Sixth);
+        Assert.True(LootTiers.FixHeader(file, dayz, fix: true));
+        Assert.Equal(16u, LootTiers.FormatOf(file)!.Sixth);
+        Assert.False(LootTiers.FixHeader(file, dayz, fix: true));
+        Template(4096, 16, 8, 8); // laid out another way: not patched
+        Assert.False(LootTiers.FixHeader(file, dayz, fix: false));
     }
 
     [Fact]

@@ -33,6 +33,7 @@ public class DiagnosticsTests
         var proto = "<prototype>\n<defaults>\n<default name=\"clusterMatrix\" de=\"TrajectoryX\" width=\"12\" height=\"12\"/>\n</defaults>\n</prototype>";
         File.WriteAllText(Path.Combine(m, "mapgroupproto.xml"), proto);
         File.WriteAllText(Path.Combine(m, "mapclusterproto.xml"), "<prototype><cluster name=\"AppleTree1\"><de name=\"TrajectoryX\" /></cluster></prototype>");
+        File.WriteAllText(Path.Combine(m, "db", "events.xml"), "<events><event name=\"TrajectoryX\"><nominal>140</nominal><active>1</active></event></events>");
 
         var found = Diagnostics.CheckMission(m, null);
 
