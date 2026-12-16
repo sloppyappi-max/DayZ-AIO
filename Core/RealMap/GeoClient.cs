@@ -16,7 +16,7 @@ public sealed record PlaceResult(string Name, string Detail, double Lat, double 
 /// </summary>
 public sealed class GeoClient : IDisposable
 {
-    public const string UserAgent = "DayZAIO/2.16 (DayZ map maker desktop app)";
+    public const string UserAgent = "DayZAIO/2.17 (DayZ map maker desktop app)";
     public const string TerrainUrl = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{0}/{1}/{2}.png";
     /// <summary>Public Overpass servers (OpenStreetMap data), tried in this order.</summary>
     public static readonly string[] OverpassUrls =

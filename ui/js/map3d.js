@@ -23,7 +23,7 @@
   const NATURE = new Set(['conifer', 'leaftree', 'bush', 'reeds']);
 
   const S = Object.assign({
-    dist: 1500, snap: true, grid: 1, angle: 15, gridLines: 0, fog: true, showChanged: true, speed: 1, hide: 0, lock: 0,
+    dist: 1500, snap: true, grid: 1, angle: 15, gridLines: 0, fog: true, light: 'day', shadows: true, showChanged: true, speed: 1, hide: 0, lock: 0,
     brushR: 20, brushK: 0.5, tmode: 'raise', tset: 'mixed', spacing: 8, erase: false, randomTurn: true, slope: false, tab: 'place', cat: -1,
   }, load());
   function load() { try { return JSON.parse(localStorage.getItem(STORE) || '{}'); } catch (e) { return {}; } }
@@ -151,7 +151,7 @@
     arr[o] = m[k]; arr[o + 1] = m[k + 1]; arr[o + 2] = m[k + 2]; arr[o + 3] = m[k + 9];
     arr[o + 4] = m[k + 3]; arr[o + 5] = m[k + 4]; arr[o + 6] = m[k + 5]; arr[o + 7] = m[k + 10];
     arr[o + 8] = m[k + 6]; arr[o + 9] = m[k + 7]; arr[o + 10] = m[k + 8]; arr[o + 11] = m[k + 11];
-    arr[o + 12] = W.mdl[i]; arr[o + 13] = st;
+    arr[o + 12] = W.mdl[i]; arr[o + 13] = st; arr[o + 14] = i;
   }
   /** Sorts every object into cells: the drawing lists (by shape, then cell) and the lists to find them by. */
   function bake() {
@@ -208,9 +208,10 @@
     let o = 0;
     for (let s = 0; s < G.SHAPES; s++) {
       for (const i of by[s]) { writeInst(data, o * ST, i, stateOf(i)); o++; counts[s]++; }
-      for (const gi of g) {
+      for (let k = 0; k < g.length; k++) {
+        const gi = g[k];
         if (W.models[gi.m].shape !== s) continue;
-        data.set([gi.t[0], gi.t[1], gi.t[2], gi.t[9], gi.t[3], gi.t[4], gi.t[5], gi.t[10], gi.t[6], gi.t[7], gi.t[8], gi.t[11], gi.m, 4], o * ST);
+        data.set([gi.t[0], gi.t[1], gi.t[2], gi.t[9], gi.t[3], gi.t[4], gi.t[5], gi.t[10], gi.t[6], gi.t[7], gi.t[8], gi.t[11], gi.m, 4, W.n + k], o * ST);
         o++; counts[s]++;
       }
     }
@@ -1032,7 +1033,8 @@
     const brushOn = (tool === 'trees' || tool === 'ground') && hit && mouse.in;
     const bc = tool === 'ground' ? [0.95, 0.75, 0.35] : (S.erase || keys.has('alt')) ? [0.95, 0.4, 0.3] : [0.5, 0.95, 0.45];
     R.draw({
-      vp, eye: [cam.x, cam.y, cam.z], sun: [-0.43, 0.8, 0.42], sky: [0.66, 0.71, 0.72], fog: S.fog ? 0.55 / S.dist : 0.00002,
+      vp, eye: [cam.x, cam.y, cam.z], look: { f, r, u, tan: Math.tan(FOV / 2), aspect: w / h }, light: S.light, shadows: S.shadows,
+      fog: S.fog ? 0.55 / S.dist : 0.00002, cellSize: CELL,
       dist: S.dist, hide: S.hide, brush: brushOn ? [hit[0], hit[2], S.brushR, 1] : [0, 0, 0, 0], brushCol: bc,
       gridStep: S.gridLines, showChanged: S.showChanged,
       cells: {
@@ -1220,6 +1222,8 @@
       <h4>View</h4>
       <label class="m3-range"><span>Draw objects to <b>${S.dist} m</b></span><input type="range" data-m3k="dist" min="300" max="5000" step="100" value="${S.dist}"></label>
       <label class="m3-range"><span>Flying speed <b>${S.speed}×</b></span><input type="range" data-m3k="speed" min="0.25" max="4" step="0.25" value="${S.speed}"></label>
+      <label>Light <select data-m3k="light">${Object.entries(gl3.LIGHTS).map(([k, l]) => `<option value="${k}"${S.light === k ? ' selected' : ''}>${l.name}</option>`).join('')}</select></label>
+      <label class="m3-check"><input type="checkbox" data-m3k="shadows"${S.shadows ? ' checked' : ''}${R && !R.canShadow ? ' disabled' : ''}> Shadows from the sun</label>
       <label class="m3-check"><input type="checkbox" data-m3k="fog"${S.fog ? ' checked' : ''}> Haze in the distance</label>
       <label class="m3-check"><input type="checkbox" data-m3k="showChanged"${S.showChanged ? ' checked' : ''}> Show what I changed in blue</label>
       <label>Metre grid on the ground <select data-m3k="gridLines">${[[0, 'Off'], [1, '1 m'], [5, '5 m'], [10, '10 m'], [50, '50 m'], [100, '100 m']].map(([v, l]) => `<option value="${v}"${S.gridLines === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1396,7 +1400,7 @@
       const k = el.dataset.m3k;
       if (!k) return;
       if (el.type === 'checkbox') S[k] = el.checked;
-      else if (el.tagName === 'SELECT') S[k] = k === 'tset' ? el.value : +el.value;
+      else if (el.tagName === 'SELECT') S[k] = k === 'tset' || k === 'light' ? el.value : +el.value;
       else S[k] = +el.value;
       store(); dirty = true;
       if (el.type === 'range') { const b = el.parentElement.querySelector('b'); if (b) b.textContent = S[k] + (k === 'speed' ? '×' : k === 'brushK' ? '' : ' m'); }

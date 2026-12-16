@@ -284,6 +284,16 @@
     'm3cat': (el) => el.dataset.m3cat === '-1' ? 'Show models of every kind.' : 'Show only ' + el.textContent.trim().toLowerCase() + '.',
     'm3:help': 'Every key and mouse button of the 3D editor (F1).',
     'm3:helpclose': 'Close this help. F1 or the ? button shows it again.',
+    'm3k:light': 'The time of day and weather the 3D view is drawn in: a clear day, an overcast day, morning mist or evening. It only changes the look, not the map.',
+    'm3k:shadows': 'Draws the sun\'s shadows under buildings and trees near where you look. Turn it off if the 3D view feels slow.',
+    'm3k:fog': 'Fades far away ground and objects into the haze, the way DayZ does.',
+    'm3k:showChanged': 'Tints everything you moved, placed or changed since the map was made in blue, so you can find it again.',
+    'm3k:gridLines': 'Draws a grid of lines on the ground, to line things up.',
+    'm3k:dist': 'How far away objects are still drawn. Lower is faster.',
+    'm3k:speed': 'How fast the camera flies with W A S D.',
+    'm3k:grid': 'With snapping on, objects move in steps of this many metres.',
+    'm3k:angle': 'With snapping on, objects turn in steps of this many degrees.',
+    'm3:reset': 'Puts the whole map back the way the map maker made it. It asks first, and your changes are kept in a file.',
   };
 
   let tip = null, timer = 0, at = null;

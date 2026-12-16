@@ -141,7 +141,9 @@ Farm, Industrial, Military, Hunting) from the real land use. Under the map's pre
 
 **Edit in 3D** (under the map's preview) opens the map in a 3D editor, the way Bohemia's **Buldozer** (Terrain
 Builder's 3D view) does, but inside the app and easier: fly over the real ground with its satellite colours, and see
-every building, tree, rock, wall, road and pole as a simple shape of its real size.
+every building, tree, rock, wall, road and pole as a simple shape of its real size. It's drawn to look like DayZ: a
+hazy sky with clouds, the sun's shadows, houses with tiled roofs and windows, spruces and leafy trees, grass and rock
+on the ground, and the sea with waves and a shore.
 
 - **Looking round**: hold the right mouse button to look, with **W A S D** to fly (**Q** down, **E** up, **Shift**
   faster), or the arrow keys. The **mouse wheel** zooms to where the mouse is, the **middle button** pans,
@@ -164,7 +166,9 @@ every building, tree, rock, wall, road and pole as a simple shape of its real si
 - **Ground** (T): raise, lower, smooth, flatten or **put back** the map maker's ground. Objects stay on the ground.
 - **Undo and redo** everything (Ctrl+Z, Ctrl+Y); copy and paste at the mouse (Ctrl+C, Ctrl+V); Ctrl+S saves.
 - **View**: hide or lock buildings, trees, bushes, rocks, walls, roads, power lines, water or other objects; how far
-  objects are drawn; haze; a metre grid on the ground; changed objects shown in blue.
+  objects are drawn; the **Light** (a clear day, overcast, morning mist or evening; only the look changes);
+  **Shadows from the sun** (turn off if it feels slow); haze; a metre grid on the ground; changed objects shown in
+  blue.
 
 **Save** writes the changes into the map's own files: the world file, the grass shading where the ground changed,
 the mission's loot spots (`mapgrouppos.xml`) and infected areas for moved, new and deleted buildings, and the
