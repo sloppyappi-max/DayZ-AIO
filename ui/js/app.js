@@ -24,12 +24,111 @@
   const DESKTOP = !!WV;
   const pending = new Map();
   let rpcId = 0;
-  function call(cmd, args) {
+  function rawCall(cmd, args) {
     return new Promise((resolve, reject) => {
       const id = ++rpcId;
       pending.set(id, { resolve, reject });
       WV.postMessage({ id, cmd, args: args || {} });
     });
+  }
+  // ------------------------------------------------------------ fixing what it can by itself
+  // Every step goes through call(). When one fails for a reason the app knows how to fix (a DayZ folder not found, the
+  // server still running, DayZ still open, the internet hiccupping…), it fixes that, says so, and tries the step once
+  // more. A fix that closes something of the user's asks first.
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const NO_RETRY = new Set(['ui.ask', 'debug.log', 'app.state', 'app.close', 'server.stop', 'server.status', 'game.close', 'paths.detect',
+    'paths.choose', 'health.check', 'shell.url', 'shell.open', 'realmap.state', 'realmap.cancel', 'debug.findStop', 'debug.copy']);
+  const PROGRAM = { dayz: 'DayZ', server: 'DayZ Server', tools: 'DayZ Tools' };
+  // a wait for something the user does (mounting P: in DayZ Tools…) ends early when they click Stop
+  let waitGen = 0;
+  const stopWaiting = () => { waitGen++; };
+  async function waitFor(test, seconds, what) {
+    const end = Date.now() + seconds * 1000, gen0 = waitGen;
+    let said = 0;
+    while (Date.now() < end && waitGen === gen0) {
+      try { if (await test()) return true; } catch (e) { /* not yet */ }
+      if (what && Date.now() - said > 60000) {
+        said = Date.now();
+        toast(what);
+        if (window.DZRealMap && window.DZRealMap.note) window.DZRealMap.note(what); // the top bar's job line, on the map page
+      }
+      await sleep(4000);
+    }
+    return false;
+  }
+  const FIXES = [
+    { re: /Set your DayZ (game |Server )?folder|This needs DayZ Tools|DayZ Tools not found|ImageToPAA was not found|Publisher\.exe was not found/i,
+      fix: async () => {
+        const before = paths;
+        const p = await rawCall('paths.detect');
+        const found = Object.keys(PROGRAM).filter((k) => p && p[k] && p[k].ok && !(before && before[k] && before[k].ok));
+        if (p) { paths = p; renderHealthSoon(); }
+        return found.length ? `found ${found.map((k) => PROGRAM[k]).join(', ')} in Steam` : null;
+      } },
+    { re: /Stop (your )?DayZ Server first|Your DayZ Server is already running\. Stop it first/i,
+      ask: 'Your DayZ Server is running, and it has to stop for this. Stop it now and carry on? (Anyone playing on it is disconnected.)',
+      fix: async () => {
+        await rawCall('server.stop');
+        if (!(await waitFor(async () => !(await rawCall('server.status')).running, 40))) return null;
+        serverRunning = false;
+        return 'stopped DayZ Server first';
+      } },
+    { re: /Pick your server's mission/i,
+      fix: async () => {
+        const list = (paths && paths.missions) || [];
+        const m = list.find((x) => /^dayzOffline\.chernarusplus$/i.test(x)) || list.find((x) => /^dayzOffline\./i.test(x)) || list[0];
+        if (!m) return null;
+        paths = await rawCall('paths.setMission', { mission: m });
+        return `picked the server mission ${m}`;
+      } },
+    { re: /DayZ is still open/i, ask: 'DayZ is still open, and it has to start again for this. Close DayZ now and carry on?',
+      fix: async () => { await rawCall('game.close', { which: 'game' }); await sleep(1500); return 'closed DayZ first'; } },
+    { re: /DayZDiag is already running/i, ask: 'DayZDiag (DayZ\'s diag build) is still open. Close it now and carry on?',
+      fix: async () => { await rawCall('game.close', { which: 'diag' }); await sleep(1500); return 'closed DayZDiag first'; } },
+    { re: /NavMeshGenerator is already open/i, ask: 'NavMeshGenerator is still open. Close it now and carry on?',
+      fix: async () => { await rawCall('game.close', { which: 'navmesh' }); await sleep(1500); return 'closed NavMeshGenerator first'; } },
+    { re: /check your internet connection|Downloading the real-world data didn't work|Couldn't download|timed out|took too long to answer|No such host|connection (was )?(reset|refused|closed)|An error occurred while sending the request/i,
+      fix: async () => { await sleep(5000); return 'waited a moment and tried again (the connection dropped)'; } },
+    { re: /The P: work drive isn't mounted|P: is mounted but DayZ's game data isn't on it/i,
+      ask: 'Packing a map needs DayZ Tools\' work drive (P:) with the game data on it. Open DayZ Tools now? In it, click Work Drive → Mount, then Extract Game Data. The app notices when P: is ready and carries on by itself.',
+      fix: async () => {
+        await rawCall('shell.url', { url: 'steam://rungameid/830640' });
+        const ok = await waitFor(async () => !(await rawCall('realmap.state')).workDrive, 60 * 60, 'Waiting for the P: drive: in DayZ Tools, mount the work drive and extract the game data.');
+        return ok ? 'the P: drive is ready' : null;
+      } },
+    { re: /being used by another process|The process cannot access the file/i,
+      ask: 'A file the app needs is in use, most likely by DayZ or DayZ Server. Close DayZ and stop DayZ Server now, then try again?',
+      fix: async () => {
+        const did = [];
+        try { if ((await rawCall('server.status')).running) { await rawCall('server.stop'); await waitFor(async () => !(await rawCall('server.status')).running, 40); serverRunning = false; did.push('stopped DayZ Server'); } } catch (e) { /* carry on */ }
+        try { const r = await rawCall('game.close', { which: 'game' }); if (r && /^Closed/.test(r[0])) did.push('closed DayZ'); } catch (e) { /* not open */ }
+        await sleep(2000);
+        return did.length ? did.join(' and ') : 'waited for the file';
+      } },
+    { re: /^Build the mod first|That folder doesn't exist yet\. Build the mod first/i,
+      fix: async () => ((await build()) ? 'built the mod first' : null) },
+    { re: /Install the mod on the server (first|again)/i,
+      fix: async () => { notifyResult(await rawCall('install.server', { mod: mod(), test: !!(last && last.test) })); return 'installed the mod on your server first'; } },
+    { re: /Copy the mod to your DayZ game folder/i,
+      fix: async () => { notifyResult(await rawCall('install.game', { mod: mod(), test: !!(last && last.test) })); return 'copied the mod to your DayZ folder first'; } },
+  ];
+  async function call(cmd, args) {
+    try { return await rawCall(cmd, args); } catch (err) {
+      const msg = (err && err.message) || '';
+      if (NO_RETRY.has(cmd) || /^Stopp/.test(msg)) throw err;
+      const f = FIXES.find((x) => x.re.test(msg));
+      if (!f) throw err;
+      if (f.ask) {
+        let yes = false;
+        try { yes = await rawCall('ui.ask', { text: f.ask }); } catch (e) { yes = false; }
+        if (!yes) throw err;
+      }
+      let did = null;
+      try { did = await f.fix(cmd, args, err); } catch (e) { did = null; }
+      if (!did) throw err;
+      notify(`Fixed it by itself: ${did}. Trying again…`);
+      return rawCall(cmd, args);
+    }
   }
   if (DESKTOP) {
     WV.addEventListener('message', (e) => {
@@ -47,11 +146,15 @@
         const bar = document.getElementById('dbgFindBar'), t = document.getElementById('dbgFindText');
         if (bar && t) { bar.style.width = Math.round(m.fraction * 100) + '%'; t.textContent = m.text; } else if (ui.sec === 'debug') renderEditor();
       } else if (m.event === 'server.crashed') {
-        // DayZ Server closed while it was still loading: say so, and point at the Debug page
+        // DayZ Server closed while it was still loading: the app has repaired the mission if it made it; say so, and
+        // point at the Debug page (Find and fix) when that wasn't enough
         dbgCrash = m;
         dbg = null;
-        notify(m.text, 'e');
+        crashedAt = Date.now();
+        serverRunning = false;
+        notify(m.text, m.repaired && m.repaired.length ? 'w' : 'e');
         renderNav();
+        renderHealthSoon();
         if (ui.sec === 'debug') renderEditor();
       } else if (m.event === 'saveAndClose') {
         saveProject(false).then((ok) => { if (ok) call('app.close'); });
@@ -1316,6 +1419,12 @@
     DESKTOP,
     call: (cmd, args) => (DESKTOP ? call(cmd, args) : Promise.reject(new Error('This needs the Windows app (DayZAIO.exe).'))),
     notify: (t, k) => notify(t, k), toast: (t) => toast(t), ask: (t) => ask(t),
+    waitServer: (secs, onStage, alive) => waitServerLoaded(secs, onStage, alive),
+    health: () => renderHealthSoon(),
+    lastCrash: () => dbgCrash,
+    stopWaiting: () => stopWaiting(),
+    // the Debug page's Find and fix, for a mission that crashes DayZ Server while it loads
+    findAndFix: (mission) => { go('debug'); return A['dbg-find'](mission); },
   };
   // the settings of the server's mods: its own page script (js/modsettings.js)
   const MS_PAGES = ['gameplay', 'loadout', 'admin', 'loot', 'events', 'vehicles', 'server', 'items', 'tweaks', 'crafting'];
@@ -1541,6 +1650,11 @@
       <div class="card"><h3>Messages</h3><div id="actionLog">${actionLogHtml()}</div></div>`;
   };
 
+  // a part folded away under a line to click; it stays open or closed when the page is drawn again
+  const folds = {};
+  function fold(id, summary, body, open) {
+    return `<details class="more" id="${id}" ${(id in folds ? folds[id] : open) ? 'open' : ''}><summary>${summary}</summary>${body}</details>`;
+  }
   function folderRow(key, label, info, help) {
     return `<tr><td><b>${label}</b><br><small class="hint">${help}</small></td>
       <td>${info && info.ok ? `<code>${esc(info.path)}</code>` : '<span class="bad">Not found</span>'}</td>
@@ -1561,10 +1675,11 @@
     if (!quick) {
       return `<div class="row"><button class="primary big" data-act="quick" ${ready ? '' : 'disabled'}>▶ Quick test</button>
         <button data-act="stop-server" ${pth.server.ok ? '' : 'disabled'}>Stop server</button>${status}</div>
-        ${!pth.server.ok || !pth.dayz.ok ? '<p class="hint" style="margin-top:8px">Needs DayZ and DayZ Server (set the folders above).</p>' : ''}`;
+        ${!pth.server.ok || !pth.dayz.ok ? `<p class="hint" style="margin-top:8px">Needs ${!pth.dayz.ok && !pth.server.ok ? 'DayZ and DayZ Server' : !pth.dayz.ok ? 'DayZ' : 'DayZ Server'}: set ${!pth.dayz.ok && !pth.server.ok ? 'their folders' : 'its folder'} below, or install ${!pth.dayz.ok && !pth.server.ok ? 'them' : 'it'} from Steam.</p>`
+          : last && last.errors.length ? '<p class="hint" style="margin-top:8px">Fix the red items on the <a href="#" data-act="go" data-v="build">Build</a> page first.</p>' : ''}`;
     }
     if (quick.left != null) {
-      return `<div class="msg ok">The server is loading. DayZ starts in <b>${quick.left}</b> s and joins it.</div>
+      return `<div class="msg ok live"><span class="spin" aria-hidden="true"></span> The server is loading (${esc(quick.stage || 'starting')}, ${quick.left} s). DayZ starts and joins as soon as it's ready.</div>
         <div class="row"><button class="primary" data-act="quick-join">Start DayZ now</button><button data-act="quick-cancel">Don't start DayZ</button>${status}</div>`;
     }
     return `<div class="msg">${esc(quick.step)}</div>`;
@@ -1582,7 +1697,7 @@
       : `<div class="msg w">Your Steam ID wasn't found on this PC, so ${ids.length ? 'only the IDs below' : 'everyone who joins your test server'} can use it. Add yours below (steamid.io shows it).</div>`;
     return `<div class="card"><h3>In-game Test menu <small class="hint">press ${key} in DayZ</small></h3>
       ${chk('testMenu.enabled', on, 'Add the Test menu when I test', `A separate test-only mod (@${esc(r.mod)}_Test). Quick test and the steps below load it next to your mod. Never put it on a public server.`, true)}
-      ${on ? `<div class="tm-grid">
+      ${on ? `${fold('t-tm-tabs', 'What\'s in it: Spawn, Build, Edit item, Player &amp; world, Your mod, Reset, Stats, Damage log', `<div class="tm-grid">
         <div><b>Spawn</b><small>Every item, weapon, vehicle, infected and animal in the game, your mod's items first. In your hands, inventory, on the ground or where you look.</small></div>
         <div><b>Build</b><small>Bunkers, buildings, walls, wrecks, rocks and trees from every map. <b>Build mode (${buildKey})</b>: you fly and can't be hurt, and the mouse places, turns, moves and copies. Grid, line up, slope, undo. Saved for your mod.</small></div>
         <div><b>Edit item</b><small>Colours, textures and condition of what you hold or look at, live. Config values like weight and size for your mod's items.</small></div>
@@ -1591,11 +1706,11 @@
         <div><b>Reset</b><small>Deletes what you spawned, time and weather back to normal, heals you, all features back on. No restart.</small></div>
         <div><b>Stats</b><small>Exact server numbers: your health, blood, shock, food, water, stamina, sickness, every body part; the health of every part of what you look at, quantity, temperature, fuel and more.</small></div>
         <div><b>Damage log</b><small>Every hit you deal or take: body part, weapon, ammo, damage, distance, health left. The last hits also show on screen.</small></div>
-      </div>
+      </div>`)}
       ${who}
       <div class="tm-ids">${fld('More Steam64 IDs that can use it (one per line)', 'testMenu.ids', tm.ids || '', { area: true, mono: true, hint: 'Your admin IDs (Admin page) are added too.' })}</div>
       <p class="hint">Changes to items, textures and other config still need a server restart. Build again after changing these settings.</p>
-      ${r.test ? `<details class="tm-prev"><summary>What it looks like in game</summary>${testPreview(r)}</details>` : ''}` : ''}
+      ${r.test ? `<details class="tm-prev more" id="t-tm-prev" ${folds['t-tm-prev'] ? 'open' : ''}><summary>What it looks like in game</summary>${testPreview(r)}</details>` : ''}` : ''}
     </div>`;
   }
 
@@ -1727,7 +1842,9 @@
     if (dbg.failed) return h + `<div class="msg e">Couldn't read the logs: ${esc(dbg.failed)}</div><button data-act="dbg-refresh">Try again</button>`;
     const sv = dbg.server;
     const lines = (l) => `<pre class="mono" style="white-space:pre-wrap;max-height:260px;overflow:auto;margin:6px 0">${esc((l || []).join('\n'))}</pre>`;
-    const crash = dbgCrash ? `<div class="msg e" role="alert"><b>${esc(dbgCrash.text)}</b></div>` : '';
+    const fixedIt = dbgCrash && dbgCrash.repaired && dbgCrash.repaired.length;
+    const crash = !dbgCrash ? '' : `<div class="msg ${fixedIt ? 'w' : 'e'} banner" role="alert"><div class="grow"><b>${esc(dbgCrash.text)}</b></div>
+        ${!fixedIt && dbgCrash.ours && dbgCrash.mission && !dbgFind.running ? `<button class="primary" data-act="dbg-find" data-v="${esc(dbgCrash.mission)}">Find and fix it</button>` : ''}</div>`;
     const server = !sv ? '<p class="hint">Set your DayZ Server folder on the <b>Test in DayZ</b> page first.</p>' : `
         <p><b>Got to:</b> ${esc(sv.stage)} ${sv.loaded ? '<span class="status on">● the loot system loaded</span>' : sv.file ? '<span class="status bad">● the loot system never finished loading</span>' : ''}</p>
         <p class="hint">${esc(sv.explanation)}</p>
@@ -1738,29 +1855,30 @@
         ${sv.lastLines && sv.lastLines.length ? `<details ${sv.loaded ? '' : 'open'}><summary>The last lines it wrote</summary>${lines(sv.lastLines)}</details>` : ''}
         <div class="row">${dbg.profiles ? `<button class="small" data-act="open-file" data-v="${esc(dbg.profiles)}">Open the server's log folder</button>` : ''}</div>`;
     const missions = dbg.missions || [];
-    const pick = dbgCheck ? dbgCheck.mission : (dbg.mission && missions.includes(dbg.mission) ? dbg.mission : missions[0] || '');
-    const kinds = { e: 'e', w: 'w', ok: 'ok' };
-    const check = !missions.length ? '<p class="hint">Your DayZ Server has no missions yet (or its folder isn\'t set).</p>' : `
-        <div class="row end"><label class="field" style="width:320px"><span>Mission</span><select id="dbgMission">${missions.map((m) => `<option ${m === pick ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
-          <button data-act="dbg-check">Check it</button>
-          ${dbgCheck && dbgCheck.ours && dbgCheck.findings.some((f) => f.kind === 'w') ? '<button class="primary" data-act="dbg-repair">Repair it</button>' : ''}</div>
-        ${dbgCheck ? dbgCheck.findings.map((f) => `<div class="msg ${kinds[f.kind] || 'w'}">${f.file ? `<code>${esc(f.file)}</code> ` : ''}${esc(f.text)}</div>`).join('') +
-          (dbgCheck.findings.some((f) => f.kind === 'w') && !dbgCheck.ours ? '<p class="hint">This mission wasn\'t made by DayZ AIO, so <b>Repair</b> doesn\'t change it: fix those files by hand (or ask its maker).</p>' : '') : '<p class="hint">Reads every file of the mission (loot, events, areas, spawns) and finds what would stop DayZ Server: a file that can\'t be read, or an empty list it would divide by. Nothing is changed.</p>'}`;
     const fr = dbgFind.result;
-    const find = !missions.length ? '<p class="hint">Your DayZ Server has no missions yet.</p>' : `
-        <p class="hint">For a map made here that makes DayZ Server crash while it loads (like "Integer division by zero"). It starts DayZ Server by itself a few times, each time with some of the map's files swapped for Chernarus's, until it knows which file causes the crash. Each try takes a few minutes; leave the server windows alone. Your map isn't changed.</p>
-        ${dbgFind.running ? `<div class="bar" role="progressbar" aria-label="${dbgFind.repairing ? 'Checking the repaired map' : 'Finding what crashes it'}"><i id="dbgFindBar" style="width:${Math.round(dbgFind.fraction * 100)}%"></i></div>
-          <p id="dbgFindText">${esc(dbgFind.text || 'Starting…')}</p><button class="ghost" data-act="dbg-find-stop">Stop</button>`
-          : `<button class="primary" data-act="dbg-find">Find what crashes the mission picked above</button>`}
-        ${fr ? `<div class="msg ${fr.cause.length ? 'ok' : 'w'}"><b>${esc(fr.mission)}:</b> ${esc(fr.summary)}</div>
+    // the mission picked: the one being looked at, else the one that just crashed, else the server's own
+    const pick = [dbgCheck && dbgCheck.mission, fr && fr.mission, dbgCrash && dbgCrash.mission, dbg.mission].find((m) => m && missions.includes(m)) || missions[0] || '';
+    const kinds = { e: 'e', w: 'w', ok: 'ok' };
+    const checked = !dbgCheck ? '' : (dbgCheck.repaired ? `<div class="msg ok" role="status">Fixed by itself: ${dbgCheck.repaired.map((x) => esc(x)).join('<br>')}</div>` : '') +
+      dbgCheck.findings.map((f) => `<div class="msg ${kinds[f.kind] || 'w'}">${f.file ? `<code>${esc(f.file)}</code> ` : ''}${esc(f.text)}</div>`).join('') +
+      (dbgCheck.findings.some((f) => f.kind === 'w') ? (dbgCheck.ours ? '<div class="row"><button class="small" data-act="dbg-repair">Fix these again</button></div>'
+        : '<p class="hint">This mission wasn\'t made by DayZ AIO, so the app doesn\'t change it: fix those files by hand (or ask its maker).</p>') : '');
+    const finding = !(dbgFind.running || fr) ? '' : (dbgFind.running ? `<div class="bar" role="progressbar" aria-label="${dbgFind.repairing ? 'Checking the fix' : 'Finding what crashes it'}"><i id="dbgFindBar" style="width:${Math.round(dbgFind.fraction * 100)}%"></i></div>
+          <div class="row"><p id="dbgFindText" class="grow">${esc(dbgFind.text || 'Starting…')}</p><button class="ghost small" data-act="dbg-find-stop">Stop</button></div>` : '') +
+        (fr ? `<div class="msg ${fr.cause.length ? 'ok' : 'w'}"><b>${esc(fr.mission)}:</b> ${esc(fr.summary)}</div>
           ${(fr.notes || []).map((x) => `<div class="msg w">${esc(x)}</div>`).join('')}
-          <details><summary>Every try (${fr.runs.length})</summary><ul>${fr.runs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>
           ${dbgFind.repair ? `<div class="msg ${dbgFind.repair.ok ? 'ok' : 'w'}" role="status">${dbgFind.repair.lines.map((x) => esc(x)).join('<br>')}</div>` : ''}
-          ${fr.cause.length && !dbgFind.running && !(dbgFind.repair && dbgFind.repair.ok) ? `${fr.fix ? `<div class="row"><button class="primary" data-act="dbg-repair-map">Repair map</button></div>
-            <p class="hint"><b>The right fix, recommended.</b> Keeps your map's own loot. It changes only what crashes:</p><ul class="hint">${fr.fix.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
-            <p class="hint">It starts DayZ Server once by itself to check the fix first (a few minutes). Only if the map loads does it change your map (a backup is made first).</p>` : ''}
+          ${fr.cause.length && !dbgFind.running && !(dbgFind.repair && dbgFind.repair.ok) ? `${fr.fix ? `<div class="row"><button class="primary" data-act="dbg-repair-map">Try the fix again</button></div>
+            <details><summary>What the fix changes</summary><ul class="hint">${fr.fix.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
             <div class="row"><button ${fr.fix ? 'class="ghost"' : ''} data-act="dbg-use-dayz">Use Chernarus's ${esc(fr.cause.map((c) => c.title.replace(/^the /, '')).join(', '))} in ${esc(fr.mission)}</button></div>
-            <p class="hint">${fr.fix ? 'If Repair map doesn\'t work: ' : ''}lets you play the map now: those files come from Chernarus instead (the map's own go to a backup first). They don't fit your map exactly${fr.cause.some((c) => c.key === 'areaflags') ? ' (the loot tiers would follow Chernarus\'s towns, not yours)' : ''}. Click <b>Copy report</b> above and send it too, so the real cause gets fixed in the app.</p>` : ''}` : ''}`;
+            <p class="hint">${fr.fix ? 'If the fix doesn\'t work: ' : ''}lets you play the map now: those files come from Chernarus instead (the map's own go to a backup first). They don't fit your map exactly${fr.cause.some((c) => c.key === 'areaflags') ? ' (the loot tiers would follow Chernarus\'s towns, not yours)' : ''}. Click <b>Copy report</b> and send it too, so the real cause gets fixed in the app.</p>` : ''}
+          <details><summary>Every try (${fr.runs.length})</summary><ul>${fr.runs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '');
+    const fix = !missions.length ? '<p class="hint">Your DayZ Server has no missions yet (or its folder isn\'t set).</p>' : `
+        <div class="row end"><label class="field" style="width:320px"><span>Mission</span><select id="dbgMission">${missions.map((m) => `<option ${m === pick ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+          <button data-act="dbg-check" ${dbgFind.running ? 'disabled' : ''} title="Reads every file of the mission (loot, events, areas, spawns) and finds what would stop DayZ Server. A map made here is fixed by itself. Takes a few seconds.">Check and fix</button>
+          <button class="primary" data-act="dbg-find" ${dbgFind.running ? 'disabled' : ''} title="For a map made here that crashes DayZ Server while it loads. It starts DayZ Server by itself a few times to find the file that causes the crash, fixes just that, and checks the server loads it. A backup is made first.">Find and fix a crash</button></div>
+        <p class="hint"><b>Check and fix</b> takes seconds. <b>Find and fix a crash</b> takes a few minutes per try: it starts DayZ Server by itself, so leave its windows alone.</p>
+        ${checked}${finding}`;
     const cl = dbg.client;
     const client = !cl ? '<p class="hint">No DayZ script log yet (it\'s written when you play).</p>' : `
         <p class="hint">Log: <code>${esc(cl.file)}</code> (${esc(cl.modified)})</p>
@@ -1773,11 +1891,10 @@
         <div class="row"><button class="small" data-act="open-file" data-v="${esc(dbg.errorFile)}">Show the error file</button><button class="small ghost" data-act="dbg-clear">Clear the list</button></div>`
       : '<p class="hint">No errors yet.</p>';
     return h + crash +
-      `<div class="card"><div class="row"><button class="primary" data-act="dbg-copy">Copy report</button><button data-act="dbg-save">Save report as a file</button><button class="ghost" data-act="dbg-refresh">Read the logs again</button></div>
-        <p class="hint">The report has your folders, where DayZ Server stopped and its last lines, the mission check, DayZ's script errors and this app's errors. Paste it into your message.</p></div>
+      `<div class="card"><h3>Fix a mission</h3>${fix}</div>
+      <div class="card"><h3>Send a report</h3><div class="row"><button class="primary" data-act="dbg-copy">Copy report</button><button data-act="dbg-save">Save it as a file</button><button class="ghost" data-act="dbg-refresh">Read the logs again</button></div>
+        <p class="hint">Your folders, where DayZ Server stopped, the mission check, DayZ's script errors and this app's errors, in one text to paste into your message.</p></div>
       <div class="card"><h3>DayZ Server: where it stopped</h3>${server}</div>
-      <div class="card"><h3>Check a mission</h3>${check}</div>
-      <div class="card"><h3>Find what crashes a map</h3>${find}</div>
       <div class="card"><h3>DayZ (the game): script errors</h3>${client}</div>
       <div class="card"><h3>This app's errors</h3>${appErr}</div>`;
   };
@@ -1786,9 +1903,8 @@
     const r = gen();
     const pth = paths || { dayz: {}, server: {}, tools: {}, missions: [] };
     const isBuilt = built && built.mod === r.mod;
-    return head('Test in DayZ', 'Run your mod on your own PC: install it on a local DayZ Server, start the server, and join it with the game.') +
-      `<div class="card"><h3>Your DayZ folders</h3>
-        <div class="scroll"><table class="stack"><thead><tr><th>Program</th><th>Folder</th><th></th></tr></thead><tbody>
+    const allFound = pth.dayz.ok && pth.server.ok && pth.tools.ok;
+    const folders = `<div class="scroll"><table class="stack"><thead><tr><th>Program</th><th>Folder</th><th></th></tr></thead><tbody>
           ${folderRow('dayz', 'DayZ', pth.dayz, 'The game')}
           ${folderRow('server', 'DayZ Server', pth.server, 'Free in Steam → Library → Tools')}
           ${folderRow('tools', 'DayZ Tools', pth.tools, 'Free in Steam → Library → Tools. For signing and .paa textures')}
@@ -1796,38 +1912,36 @@
         <div class="row" style="margin-top:10px">
           ${pth.missions.length ? `<label class="field" style="min-width:260px"><span>Server mission (for loot settings)</span><select data-on="mission">${pth.missions.map((m) => `<option ${m === pth.mission ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>` : ''}
           <button data-act="detect">Search Steam again</button>
-        </div>
-      </div>
-      <div class="card"><h3>Quick test</h3>
-        <p class="hint">One click: builds, installs on your server${r.client ? ' and in your game' : ''}, sets the server up for local testing, restarts the server, then starts DayZ and joins once the server has had time to load.</p>
-        ${P.modded.enabled ? `<div class="msg ok">Modded server is on: Quick test also sets up and loads ${r.mods.workshop.length} other mod${r.mods.workshop.length === 1 ? '' : 's'} on port ${esc(P.modded.port || 2302)}. <button class="small" data-act="go" data-v="modded">Change</button></div>` : ''}
+        </div>`;
+    return head('Test in DayZ', 'Try your mod on your own PC: one click builds it, puts it on a local DayZ Server and joins it with the game.') +
+      `<div class="card hero"><h3>Quick test</h3>
         <div id="quickBox">${quickHtml()}</div>
+        <p class="hint">Builds the mod, installs it on your server${r.client ? ' and in your game' : ''}, sets the server up for local testing, starts it, and joins as soon as it has loaded. If something is in the way (DayZ still open, the server running, a folder not found), the app fixes it, or asks first.</p>
+        ${P.modded.enabled ? `<div class="msg ok">Modded server is on: Quick test also sets up and loads ${r.mods.workshop.length} other mod${r.mods.workshop.length === 1 ? '' : 's'} on port ${esc(P.modded.port || 2302)}. <button class="small" data-act="go" data-v="modded">Change</button></div>` : ''}
+      </div>
+      <div class="card"><h3>Your DayZ folders</h3>
+        ${allFound ? `<p class="okline"><span class="status on">✓ DayZ, DayZ Server and DayZ Tools found</span>${pth.mission ? ` <small class="hint">Server mission: <b>${esc(pth.mission)}</b></small>` : ''}</p>
+          ${fold('t-folders', 'Show or change the folders', folders)}` : folders}
       </div>
       ${testMenuCard(r)}
       ${gameChangesCard()}
-      <div class="card"><h3>Plain DayZ (no mods)</h3>
-        <p class="hint">Check that your server and game work on their own: no mods and no Test menu. Play starts DayZ with BattlEye, the way the DayZ Launcher does, so close DayZ first if it's open. Stop the server before going back to testing your mod.</p>
-        <div class="row"><button data-act="launch-server-plain" ${pth.server.ok ? '' : 'disabled'}>Start server with no mods</button><button data-act="stop-server" ${pth.server.ok ? '' : 'disabled'}>Stop server</button><button class="primary" data-act="launch-game-plain" ${pth.dayz.ok ? '' : 'disabled'}>Play with no mods</button></div>
-      </div>
-      <div class="card"><h3>Step by step</h3>
-        <ol class="steps">
+      <div class="card"><h3>More</h3>
+        ${fold('t-steps', 'Step by step (each part of the quick test on its own)', `<ol class="steps">
           <li><div><b>Build it</b>${isBuilt ? ` <span class="okt">done at ${esc(built.at)}</span>` : ''}</div><button data-act="build" ${r.errors.length ? 'disabled' : ''}>${isBuilt ? 'Build again' : 'Build mod'}</button></li>
           <li><div><b>Install it on your server</b><br><small class="hint">Copies @${esc(r.mod)}${r.client ? '' : ' (server only)'}, its key if signed${last && last.files.some((f) => f.path === 'server/types.xml') ? ', and your loot settings into the mission' : ''}.</small></div><button data-act="install-server" ${pth.server.ok ? '' : 'disabled'}>Install on server</button></li>
           ${r.client || r.test ? `<li><div><b>Copy it to your game</b><br><small class="hint">${r.client ? 'Players need it too. ' : 'Your game needs it for the Test menu. '}This copies @${esc(r.mod)}${r.test ? ` and @${esc(r.test.name)}` : ''} into your DayZ folder.</small></div><button data-act="install-game" ${pth.dayz.ok ? '' : 'disabled'}>Copy to DayZ</button></li>` : ''}
           <li><div><b>Set the server up for local testing</b> <small class="hint">(once)</small><br><small class="hint">Turns off signature checks (verifySignatures = 0 in serverDZ.cfg) so your unsigned test mod can join. A backup is made. Undo it before opening the server to players.</small></div><button data-act="prepare" ${pth.server.ok ? '' : 'disabled'}>Set up</button></li>
           <li><div><b>Start the server</b><br><small class="hint">Wait until its window says it's ready (a minute or two). Stop it before starting a new build.</small></div><div class="row"><button data-act="stop-server" ${pth.server.ok ? '' : 'disabled'}>Stop</button><button data-act="launch-server" ${pth.server.ok ? '' : 'disabled'}>Start server</button></div></li>
           <li><div><b>Start DayZ and join</b><br><small class="hint">Starts DayZ with BattlEye, the same way the DayZ Launcher does, and joins your server. Close DayZ first if it's open.</small></div><button class="primary" data-act="launch-game" ${pth.dayz.ok ? '' : 'disabled'}>Play</button></li>
-        </ol>
+        </ol>`)}
+        ${fold('t-logs', 'Logs: script errors of the game and the server', `<p class="hint">Lines mentioning <code>${esc(r.mod)}</code> or errors are listed first.</p>
+          <div class="row"><button data-act="logs">Read newest logs</button><label class="check" style="padding:0"><input type="checkbox" data-on="livelogs" ${liveLogs ? 'checked' : ''}><span>Refresh every 5 seconds</span></label></div>
+          <div id="logBox">${logsHtml()}</div>`, !!logs)}
+        ${fold('t-plain', 'Plain DayZ, with no mods', `<p class="hint">Check that your server and game work on their own: no mods and no Test menu. Play starts DayZ with BattlEye, the way the DayZ Launcher does. Stop the server before going back to testing your mod.</p>
+          <div class="row"><button data-act="launch-server-plain" ${pth.server.ok ? '' : 'disabled'}>Start server with no mods</button><button data-act="stop-server" ${pth.server.ok ? '' : 'disabled'}>Stop server</button><button class="primary" data-act="launch-game-plain" ${pth.dayz.ok ? '' : 'disabled'}>Play with no mods</button></div>`)}
+        ${fold('t-undo', 'Undo server changes', `<p class="hint">Puts back the newest backups of serverDZ.cfg and your mission's cfgeconomycore.xml that DayZ AIO made. Run it again to go back further. Your mod folders are left alone.</p>
+          <div class="row"><button data-act="restore-server" ${pth.server.ok ? '' : 'disabled'}>Undo server changes…</button></div>`)}
         <div id="actionLog">${actionLogHtml()}</div>
-      </div>
-      <div class="card"><h3>Logs</h3>
-        <p class="hint">Check here for script errors. Lines mentioning <code>${esc(r.mod)}</code> or errors are listed first.</p>
-        <div class="row"><button data-act="logs">Read newest logs</button><label class="check" style="padding:0"><input type="checkbox" data-on="livelogs" ${liveLogs ? 'checked' : ''}><span>Refresh every 5 seconds</span></label></div>
-        <div id="logBox">${logsHtml()}</div>
-      </div>
-      <div class="card"><h3>Undo server changes</h3>
-        <p class="hint">Puts back the newest backups of serverDZ.cfg and your mission's cfgeconomycore.xml that DayZ AIO made. Run it again to go back further. Your mod folders are left alone.</p>
-        <div class="row"><button data-act="restore-server" ${pth.server.ok ? '' : 'disabled'}>Undo server changes…</button></div>
       </div>`;
   };
 
@@ -1896,7 +2010,8 @@
   function renderEditor() {
     const y = window.scrollY;
     // the loot table, the map and the mods list get the file preview's space
-    document.body.classList.toggle('wide', (['loot', 'world', 'modded', 'events', 'vehicles'].includes(ui.sec) && !ui.lootFiles) || ui.sec === 'realmap' || ui.sec === 'modsettings');
+    // (and Test in DayZ and Debug, which don't change the mod's files)
+    document.body.classList.toggle('wide', (['loot', 'world', 'modded', 'events', 'vehicles'].includes(ui.sec) && !ui.lootFiles) || ['realmap', 'modsettings', 'test', 'debug'].includes(ui.sec));
     editor.innerHTML = R[ui.sec]();
     const h = editor.querySelector(':scope > header');
     if (h) h.insertAdjacentHTML('afterend', nextHtml()); else editor.insertAdjacentHTML('afterbegin', nextHtml());
@@ -1981,22 +2096,34 @@
       const m = (editor.querySelector('#dbgMission') || {}).value;
       if (!m) return;
       toast('Checking ' + m + '…');
-      const r = await act(() => call('debug.check', { mission: m }));
-      if (r) { dbgCheck = r; renderEditor(); }
+      let r = await act(() => call('debug.check', { mission: m }));
+      if (!r) return;
+      // a mission the app made: what would crash it is repaired straight away, then it is checked again
+      if (r.ours && r.findings.some((f) => f.kind === 'w')) {
+        const fixed = await act(() => call('debug.repair', { mission: m }));
+        if (fixed) { fixed.forEach((t) => notify(t)); toast('Fixed by itself: ' + fixed[0]); r = (await act(() => call('debug.check', { mission: m }))) || r; r.repaired = fixed; }
+      }
+      dbgCheck = r;
+      renderEditor();
     },
     'dbg-repair': async () => {
       if (!dbgCheck) return;
       const r = await act(() => call('debug.repair', { mission: dbgCheck.mission }));
       if (r) { r.forEach((t) => notify(t)); toast(r[0]); const c = await act(() => call('debug.check', { mission: dbgCheck.mission })); if (c) dbgCheck = c; renderEditor(); }
     },
-    'dbg-find': async () => {
-      const m = (editor.querySelector('#dbgMission') || {}).value;
+    'dbg-find': async (v) => {
+      // Find and fix: finds what crashes the mission, then puts in the fix for it and checks that the server loads
+      const m = v || (editor.querySelector('#dbgMission') || {}).value;
       if (!m || dbgFind.running) return;
       Object.assign(dbgFind, { running: true, repairing: false, text: '', fraction: 0, result: null, repair: null });
       renderEditor();
       const r = await act(() => call('debug.find', { mission: m }));
       dbgFind.running = false;
-      if (r) { dbgFind.result = r; notify(r.summary, r.cause.length ? 'ok' : 'w'); }
+      if (r) {
+        dbgFind.result = r;
+        notify(r.summary, r.cause.length ? 'ok' : 'w');
+        if (r.fix) { dbg = null; return A['dbg-repair-map'](); }
+      }
       dbg = null; // the logs changed
       if (ui.sec === 'debug') renderEditor();
     },
@@ -2008,7 +2135,12 @@
       renderEditor();
       const r = await act(() => call('debug.repairMap', { mission: fr.mission }));
       Object.assign(dbgFind, { running: false, repairing: false });
-      if (r) { dbgFind.repair = r; notify(r.lines[0], r.ok ? 'ok' : 'w'); toast(r.ok ? 'Map repaired and checked: DayZ Server loads it.' : 'The fix didn\'t work: nothing was changed.'); }
+      if (r) {
+        dbgFind.repair = r;
+        notify(r.lines[0], r.ok ? 'ok' : 'w');
+        toast(r.ok ? 'Map repaired and checked: DayZ Server loads it.' : 'The fix didn\'t work: nothing was changed.');
+        if (r.ok && dbgCrash && dbgCrash.mission === fr.mission) { dbgCrash = null; renderNav(); renderHealthSoon(); }
+      }
       dbg = null; dbgCheck = null; // the logs and the mission changed
       if (ui.sec === 'debug') renderEditor();
     },
@@ -2387,10 +2519,35 @@
   editor.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b || b.disabled) return;
+    if (b.tagName === 'A') e.preventDefault();
     const name = b.dataset.act;
     A[name](b.dataset.v);
-    if (!VIEW_ONLY.has(name)) { touch(); changed(); }
+    // the Debug page's buttons look at DayZ and the server, not at the project
+    if (!VIEW_ONLY.has(name) && !name.startsWith('dbg-')) { touch(); changed(); }
   });
+  // long explanations show two lines and a More link, so pages are quicker to read (opened ones stay open)
+  const longHints = new Set();
+  let hintRaf = 0;
+  function clampHints() {
+    hintRaf = 0;
+    editor.querySelectorAll('p.hint:not([data-clamp])').forEach((p) => {
+      const text = p.textContent;
+      if (text.length < 230 || p.closest('.msg, .tm-grid, .next, details') || p.querySelector('button, input, select, textarea')) return;
+      p.dataset.clamp = '1';
+      const key = text.slice(0, 80);
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'more-btn';
+      const show = (open) => { p.classList.toggle('clamp', !open); b.textContent = open ? 'Less' : 'More'; b.setAttribute('aria-expanded', String(open)); };
+      p.classList.add('clamp');
+      if (p.scrollHeight <= p.clientHeight + 2) { p.classList.remove('clamp'); return; } // fits in two lines anyway
+      show(longHints.has(key));
+      b.addEventListener('click', () => { const open = p.classList.contains('clamp'); if (open) longHints.add(key); else longHints.delete(key); show(open); });
+      p.after(b);
+    });
+  }
+  new MutationObserver(() => { if (!hintRaf) hintRaf = requestAnimationFrame(clampHints); }).observe(editor, { childList: true, subtree: true });
+  // folded parts stay open or closed when the page is drawn again ('toggle' doesn't bubble: listen while it goes down)
+  editor.addEventListener('toggle', (e) => { const d = e.target; if (d.tagName === 'DETAILS' && d.id) folds[d.id] = d.open; }, true);
   editor.addEventListener('input', (e) => {
     const el = e.target;
     if (el.dataset.loot) {
@@ -2728,12 +2885,98 @@
     </div>`;
   }
 
+  // ------------------------------------------------------------ the check-up (desktop)
+  // At the start and when the app comes back into view: finds DayZ's programs in Steam, picks a server mission,
+  // repairs the missions of maps made by older versions, and lists what's left (with a button that fixes each).
+  let health = null;         // { fixed, problems, checkedAt }
+  let healthAt = 0, healthTimer = 0, crashedAt = 0;
+  async function checkHealth(deep) {
+    if (!DESKTOP) return;
+    let h;
+    try { h = await rawCall('health.check', { fix: true, deep: !!deep }); } catch (e) { return; }
+    if (!h) return;
+    health = h;
+    healthAt = Date.now();
+    if (h.fixed && h.fixed.length) {
+      h.fixed.forEach((t) => notify('Fixed by itself: ' + t));
+      toast(h.fixed.length === 1 ? 'Fixed by itself: ' + h.fixed[0] : `Fixed ${h.fixed.length} things by itself (see the check-up at the top)`);
+      try { paths = await rawCall('paths.get'); } catch (e) { /* keep the old ones */ }
+      if (['test', 'build', 'realmap', 'debug', 'modded', 'server'].includes(ui.sec)) renderEditor();
+    }
+    renderHealth();
+  }
+  function renderHealthSoon() { if (!DESKTOP) return; clearTimeout(healthTimer); healthTimer = setTimeout(() => checkHealth(false), 900); }
+  function renderHealth() {
+    const b = $('#healthBtn'), pnl = $('#healthPanel');
+    if (!b || !pnl || !health) return;
+    const list = health.problems || [];
+    b.hidden = false;
+    b.className = 'health ' + (list.length ? 'warn' : 'ok');
+    b.textContent = list.length ? `⚠ ${list.length} to fix` : '✓ Ready';
+    b.dataset.tip = list.length ? 'Things that would stop a build, a test or a map from working. Click to fix them.' : 'The app checked DayZ, DayZ Server, DayZ Tools and your server: everything it needs is in place.';
+    pnl.innerHTML = `<div class="hp-head"><h3>${list.length ? 'What needs you' : 'Everything is ready'}</h3><button class="small ghost x" data-hp="close" aria-label="Close">✕</button></div>
+      ${list.length ? list.map((p) => `<div class="hp"><p>${esc(p.text)}</p><div class="row">
+          ${p.url ? `<button class="small primary" data-hp="url" data-v="${esc(p.url)}">${esc(p.label)}</button>` : ''}
+          ${p.page ? `<button class="small primary" data-hp="page" data-v="${esc(p.page)}">${esc(p.label)}</button>` : ''}
+          ${p.fix ? `<button class="small primary" data-hp="fix" data-v="${esc(p.fix)}">${esc(p.label)}</button>` : ''}
+          ${p.pick ? `<button class="small" data-hp="pick" data-v="${esc(p.pick)}">It's installed: show me where</button>` : ''}</div></div>`).join('')
+        : '<p class="hint">DayZ, DayZ Server and DayZ Tools were found, a server mission is picked and your maps\' missions are repaired.</p>'}
+      <p class="hint hp-foot">Checked at ${esc(health.checkedAt || '')}. The app checks again by itself when you come back to it, and fixes what it can.</p>
+      <div class="row"><button class="small" data-hp="again">Check again</button></div>`;
+  }
+  function healthPanel(open) {
+    const pnl = $('#healthPanel'), b = $('#healthBtn');
+    if (!pnl || !b) return;
+    pnl.hidden = open === undefined ? !pnl.hidden : !open;
+    b.setAttribute('aria-expanded', String(!pnl.hidden));
+  }
+  if (DESKTOP) {
+    document.addEventListener('click', async (e) => {
+      if (e.target.closest('#healthBtn')) { healthPanel(); return; }
+      const hb = e.target.closest('[data-hp]');
+      if (!hb) { if (!e.target.closest('#healthPanel')) healthPanel(false); return; }
+      const v = hb.dataset.v;
+      switch (hb.dataset.hp) {
+        case 'close': healthPanel(false); break;
+        case 'again': toast('Checking…'); await checkHealth(true); break;
+        case 'url': await act(() => call('shell.url', { url: v })); toast('Steam opens it. The app notices when it\'s done.'); break;
+        case 'page': healthPanel(false); go(v); break;
+        case 'pick': { const p = await act(() => call('paths.choose', { which: v })); if (p) { paths = p; await checkHealth(false); renderEditor(); } break; }
+        case 'fix': await checkHealth(true); break;
+        default: break;
+      }
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') healthPanel(false); });
+    // back from Steam (installing DayZ Server, DayZ Tools…) or DayZ Tools: looked at again
+    window.addEventListener('focus', () => { if (Date.now() - healthAt > 20000) checkHealth(false); });
+  }
+
   // ------------------------------------------------------------ quick test, server status, live logs (desktop)
   let quick = null;          // { step } while running, { left, timer } while counting down to starting DayZ
   let serverRunning = false;
   let liveLogs = false;
   let associated = true;
-  const QUICK_WAIT = 60;     // seconds the server gets to load before DayZ starts
+  const QUICK_WAIT = 600;    // at most this many seconds for the server to load; DayZ starts as soon as it has
+  /**
+   * Waits for DayZ Server to finish loading (its log says the loot system loaded): 'loaded', 'crashed' (it closed or
+   * crashed while loading), 'stopped' or 'timeout'. onStage hears where it has got to.
+   */
+  async function waitServerLoaded(seconds, onStage, alive) {
+    const t0 = Date.now(), crash0 = crashedAt;
+    while (Date.now() - t0 < seconds * 1000) {
+      if (alive && !alive()) return 'stopped';
+      if (crashedAt !== crash0) return 'crashed';
+      let st = null;
+      try { st = await rawCall('server.status'); } catch (e) { st = null; }
+      if (st) {
+        if (st.loaded) return 'loaded';
+        if (!st.running && Date.now() - t0 > 15000) return crashedAt !== crash0 ? 'crashed' : 'stopped';
+        if (onStage) onStage(st.stage || 'Starting…', Math.round((Date.now() - t0) / 1000));
+      }
+      await sleep(3000);
+    }
+    return 'timeout';
+  }
   async function quickTest() {
     if (quick) return;
     const r0 = gen();
@@ -2748,20 +2991,36 @@
         ...(md ? [['Setting up the modded server…', 'server.installMods', md.setup]] : []),
         ['Setting the server up for local testing…', 'test.prepare']];
       if ((await call('server.status')).running) steps.push(['Stopping the old server…', 'server.stop']);
-      steps.push(['Starting the server…', 'launch.server', md ? md.server : { client, test }]);
+      const start = ['Starting the server…', 'launch.server', md ? md.server : { client, test }];
+      steps.push(start);
       for (const [label, cmd, args] of steps) {
         quick.step = label;
         renderQuick();
         notifyResult(await call(cmd, Object.assign({ mod: mod() }, args || {})));
       }
-      serverRunning = true;
-      quick = { left: QUICK_WAIT };
-      quick.timer = setInterval(() => {
-        if (!quick) return;
-        quick.left--;
-        if (quick.left <= 0) quickJoin(); else renderQuick();
-      }, 1000);
-      renderQuick();
+      // DayZ starts as soon as the server has loaded (not after a guess). If the server crashes while loading and the
+      // app could fix the mission by itself, it starts the server once more
+      for (let tries = 0; ; tries++) {
+        serverRunning = true;
+        const me = quick = { left: 0, stage: 'Starting…' };
+        renderQuick();
+        const how = await waitServerLoaded(QUICK_WAIT, (stage, secs) => { if (quick === me) { me.stage = stage; me.left = secs; renderQuick(); } }, () => quick === me);
+        if (quick !== me) return; // started DayZ already, or cancelled
+        if (how === 'loaded' || how === 'timeout') { if (how === 'timeout') notify('The server is taking a long time to load; starting DayZ anyway.', 'w'); quickJoin(); return; }
+        if (how === 'crashed' && tries === 0 && dbgCrash && dbgCrash.repaired && dbgCrash.repaired.length) {
+          notify('Fixed it by itself: ' + dbgCrash.repaired[0] + ' Starting the server again…', 'ok');
+          quick = { step: 'Starting the server again…' };
+          renderQuick();
+          const [, cmd, args] = start;
+          notifyResult(await call(cmd, Object.assign({ mod: mod() }, args)));
+          continue;
+        }
+        quick = null;
+        renderQuick();
+        if (how === 'stopped') notify('DayZ Server closed before it finished loading, so DayZ wasn\'t started. The Debug page shows why.', 'e');
+        if (how === 'crashed') go('debug');
+        return;
+      }
     } catch (err) {
       notify(err.message, 'e');
       quick = null;
@@ -2896,6 +3155,7 @@
       $('#buildBtn').textContent = 'Build mod';
       $('#buildBtn').title = 'Ctrl+B';
       const s = await act(() => call('app.startup'));
+      checkHealth(true);
       if (s) {
         paths = s.paths;
         associated = s.associated !== false;

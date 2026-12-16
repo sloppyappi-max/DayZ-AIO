@@ -388,7 +388,14 @@ internal sealed partial class Bridge
             case "server.status":
             {
                 var server = _settings.ServerDir;
-                return new { running = SteamLocator.IsServerDir(server) && ServerProcesses(server!).Count > 0 };
+                var list = SteamLocator.IsServerDir(server) ? ServerProcesses(server!) : new List<Process>();
+                if (list.Count == 0) return new { running = false, loaded = false, stage = (string?)null };
+                // loaded: the server's log since it started says the loot system has loaded, so players can join
+                DateTime since;
+                try { since = list.Min(p => p.StartTime); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { since = DateTime.Now.AddMinutes(-30); }
+                var log = await Task.Run(() => Diagnostics.ReadServer(Logs.ServerProfileDir(server!)));
+                bool fresh = log.When is DateTime w && w >= since.AddSeconds(-5);
+                return new { running = true, loaded = fresh && log.Loaded, stage = fresh ? log.Stage : null };
             }
             case "server.stop":
             {
@@ -548,6 +555,8 @@ internal sealed partial class Bridge
                 return await HandleRealMap(cmd, a);
             case var dbg when dbg.StartsWith("debug.", StringComparison.Ordinal):
                 return await HandleDebug(cmd, a);
+            case var h when h.StartsWith("health.", StringComparison.Ordinal) || h == "game.close":
+                return await HandleHealth(cmd, a);
             default:
                 throw new ArgumentException($"Unknown command: {cmd}");
         }

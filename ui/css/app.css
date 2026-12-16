@@ -478,3 +478,108 @@ body.m3-open .toast { z-index: 60; }
 .next > p { flex: 1; margin: 0; }
 .next .x { padding: 2px 8px; min-width: 0; }
 .next.off { border: 0; background: none; padding: 0; justify-content: flex-end; }
+
+/* ---------------------------------------------------------------- 2.14: calmer, tidier pages */
+/* cards and headings */
+.card { border-radius: 12px; box-shadow: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 6px 18px rgba(0, 0, 0, .18); }
+.card > h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.card.hero { border-color: rgba(224, 112, 47, .55); background: linear-gradient(180deg, rgba(224, 112, 47, .09), rgba(224, 112, 47, 0) 70%), var(--panel); }
+.card.hero > h3 { font-size: 21px; }
+.editor > header { margin-bottom: 16px; }
+.editor > header h1 { font-size: 30px; }
+.editor > header p { font-size: 15px; }
+.hint { line-height: 1.45; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.okline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 4px; }
+.link { color: var(--khaki); text-decoration: underline; text-underline-offset: 2px; }
+
+/* buttons: a softer hover, a clear press */
+button { transition: background-color .12s, border-color .12s, filter .12s, transform .06s; }
+button:not(:disabled):active { transform: translateY(1px); }
+button.ghost:not(:disabled):hover { background: var(--panel2); }
+button.primary:disabled { filter: saturate(.4); }
+.nav button:not([aria-current=true]):hover { background: var(--panel2); }
+.nav button { border-radius: 6px; transition: background-color .12s; }
+
+/* status words become small pills */
+.status { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; background: var(--code); border: 1px solid var(--line); line-height: 1.5; white-space: nowrap; }
+.status.on { border-color: rgba(159, 196, 106, .45); }
+.status.bad { color: var(--bad); border-color: rgba(255, 138, 115, .45); }
+
+/* messages: a bit more air, a banner with a button */
+.msg { line-height: 1.45; }
+.msg.banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; margin: 0 0 16px; max-width: 860px; }
+.msg.live { display: flex; align-items: center; gap: 10px; }
+
+/* a spinner for "working on it" */
+.spin { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid rgba(159, 196, 106, .3); border-top-color: var(--ok); animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; border-top-color: rgba(159, 196, 106, .3); border-color: var(--ok); } }
+
+/* parts folded away under a line to click */
+details.more { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 2px; }
+details.more:first-of-type { margin-top: 4px; }
+.card > details.more:first-child { border-top: 0; margin-top: 0; }
+details.more > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 8px 2px; color: var(--ink); font-weight: 600; border-radius: 6px; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::before { content: ''; flex: none; width: 7px; height: 7px; border-right: 2px solid var(--khaki); border-bottom: 2px solid var(--khaki); transform: rotate(-45deg); transition: transform .15s; margin: 0 4px 0 2px; }
+details.more[open] > summary::before { transform: rotate(45deg); }
+details.more > summary:hover { color: #fff; }
+details.more[open] > summary { margin-bottom: 6px; }
+details.more > .steps, details.more > p, details.more > .row, details.more > div { margin-left: 2px; }
+@media (prefers-reduced-motion: reduce) { details.more > summary::before { transition: none; } }
+
+/* long explanations: two lines, the rest on a click */
+.hint.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 2px; }
+button.more-btn { min-height: 0; padding: 0 2px; margin: 0 0 10px; border: 0; background: none; color: var(--khaki); font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+button.more-btn:hover { color: #fff; }
+
+/* the check-up in the top bar */
+.health { min-height: 34px; padding: 4px 12px; border-radius: 999px; font-size: 14px; white-space: nowrap; }
+.health.ok { color: var(--ok); border-color: rgba(159, 196, 106, .5); background: rgba(159, 196, 106, .08); }
+.health.warn { color: var(--accent-ink); background: var(--warn); border-color: var(--warn); }
+.health.warn:hover { filter: brightness(1.06); }
+.health[hidden] { display: none; }
+.health-panel { position: absolute; top: calc(100% + 6px); right: max(2vw, 14px); width: min(440px, calc(100vw - 28px)); max-height: min(70vh, 560px); overflow-y: auto; z-index: 20;
+  background: var(--panel); border: 1px solid var(--khaki); border-radius: 12px; padding: 14px 16px; box-shadow: 0 14px 40px rgba(0, 0, 0, .55); }
+.health-panel[hidden] { display: none; }
+.hp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.hp-head .x { min-width: 0; padding: 2px 8px; }
+.hp { background: var(--code); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+.hp p { margin: 0 0 8px; font-size: 14px; }
+.hp-foot { margin: 8px 0; font-size: 13px; }
+
+/* Put it in DayZ: one big button, then a checklist */
+.play { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px 14px; margin-bottom: 12px; border-radius: 10px; border: 1px solid rgba(224, 112, 47, .45); background: rgba(224, 112, 47, .07); }
+.play > button { flex: none; }
+.play-t { flex: 1 1 320px; }
+.play-t > p { margin: 0; }
+.play-t .check { padding: 6px 0 0; }
+.checklist { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; }
+.checklist li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; background: var(--code); border: 1px solid var(--line); border-radius: 8px; }
+.checklist .ck-i { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; background: var(--panel2); color: var(--mute); border: 1px solid var(--line); }
+.checklist .ck-ok .ck-i { background: rgba(159, 196, 106, .16); color: var(--ok); border-color: rgba(159, 196, 106, .5); }
+.checklist .ck-bad .ck-i { background: rgba(232, 195, 90, .16); color: var(--warn); border-color: rgba(232, 195, 90, .55); }
+.checklist .ck-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.checklist .ck-t small { color: var(--mute); font-size: 13.5px; line-height: 1.4; }
+.checklist li > button, .checklist .btns { flex: none; display: inline-flex; gap: 6px; }
+
+/* scrollbars that fit the dark theme */
+* { scrollbar-width: thin; scrollbar-color: #4a553a transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #4a553a; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #5e6b4a; background-clip: padding-box; border: 2px solid transparent; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* tables: easier to follow a row */
+tbody tr:hover > td { background: rgba(255, 255, 255, .02); }
+/* every other folded part: the same arrow, quieter */
+details:not(.more) > summary { list-style: none; display: flex; align-items: center; gap: 8px; }
+details:not(.more) > summary::-webkit-details-marker { display: none; }
+details:not(.more) > summary::before { content: ''; flex: none; width: 6px; height: 6px; border-right: 2px solid var(--mute); border-bottom: 2px solid var(--mute); transform: rotate(-45deg); transition: transform .15s; margin: 0 3px 0 2px; }
+details:not(.more)[open] > summary::before { transform: rotate(45deg); }
+td details:not(.more) > summary { display: inline-flex; }
+@media (prefers-reduced-motion: reduce) { details:not(.more) > summary::before { transition: none; } }
+/* the top bar's job line: the name and the percentage keep their room, the step text gives way */
+.tj-pct, .tj-clock, .tj-row > button { flex: none; }
+.tj-row > b { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }

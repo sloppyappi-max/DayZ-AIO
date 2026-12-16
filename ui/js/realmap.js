@@ -40,7 +40,7 @@
     heightScale: 1, trees: 1, seed: 1, roads: true, trails: true, buildings: true, forests: true, water: true, walls: true, power: true, fillTowns: true, satTrees: true, details: true,
     dressing: true, townGround: true, satColours: true, wrecks: true, livonia: true, sakhal: true, nasdara: true,
     view: { lon: 10, lat: 30, zoom: 1 }, globeLook: 'satellite', terrain3d: true,
-    lootBrush: 1, lootSize: 6, lootMode: 'brush', lootView: 'tiers', lootLines: true, lootHouses: true,
+    lootBrush: 1, lootSize: 6, lootMode: 'brush', lootView: 'tiers', lootLines: true, lootHouses: true, playNav: true,
   }, loadState());
   let ctx = null, root = null, cv = null, raf = 0, ro = null;
   let st = null;          // what the desktop app says: folders, tools, scan, maps, busy
@@ -53,6 +53,8 @@
   let peekImg = null;
   let log = [];
   let hover = null;
+  let partsOpen = false;  // '3. What goes on it' opened
+  let playing = false, playWaiting = false, playStop = false; // Play it in DayZ: running, waiting for the server, Stop clicked
   let fly = null;
   let saveTimer = 0;
   // the detailed globe (js/streetmap.js) over the simple one, once it has drawn; the simple one when it can't be shown
@@ -527,13 +529,17 @@
       </div>
       <div class="card">
         <h3>3. What goes on it</h3>
-        <div class="chips">${PARTS.map(([k, label, sub]) => `<label title="${esc(sub)}"><input type="checkbox" data-rmk="${k}" ${S[k] ? 'checked' : ''}>${label}</label>`).join('')}</div>
-        <div class="grid two" style="margin-top:12px">
+        <div class="grid two">
           <label class="field"><span>Trees: <b id="rmTreesV">${Math.round(S.trees * 100)}%</b></span><input type="range" min="0" max="2" step="0.1" value="${S.trees}" data-rmk="trees"><small class="hint">How thick the woods are. 100% is like DayZ's own forests.</small></label>
           <label class="field"><span>Hills: <b id="rmHillsV">${Math.round(S.heightScale * 100)}%</b></span><input type="range" min="0.25" max="3" step="0.05" value="${S.heightScale}" data-rmk="heightScale"><small class="hint">100% is the real height. More makes hills steeper.</small></label>
-          <label class="field"><span>Variation</span><input type="number" min="1" max="999999" step="1" value="${S.seed}" data-rmk="seed"><small class="hint">Another number places trees, bushes and look-alike buildings differently.</small></label>
-          ${S.size >= 10240 ? `<label class="check"><input type="checkbox" data-rmk="highDetail" ${S.highDetail ? 'checked' : ''}><span><b>Sharper ground</b><small>Twice the ground texture detail. Much bigger files and longer packing.</small></span></label>` : ''}
         </div>
+        <details id="rmParts" class="more" ${partsOpen ? 'open' : ''}><summary>${partsText()}</summary>
+          <div class="chips">${PARTS.map(([k, label, sub]) => `<label title="${esc(sub)}"><input type="checkbox" data-rmk="${k}" ${S[k] ? 'checked' : ''}>${label}</label>`).join('')}</div>
+          <div class="grid two" style="margin-top:12px">
+            <label class="field"><span>Variation</span><input type="number" min="1" max="999999" step="1" value="${S.seed}" data-rmk="seed"><small class="hint">Another number places trees, bushes and look-alike buildings differently.</small></label>
+            ${S.size >= 10240 ? `<label class="check"><input type="checkbox" data-rmk="highDetail" ${S.highDetail ? 'checked' : ''}><span><b>Sharper ground</b><small>Twice the ground texture detail. Much bigger files and longer packing.</small></span></label>` : ''}
+          </div>
+        </details>
       </div>
       <div class="card">
         <h3>4. Make it</h3>
@@ -542,13 +548,19 @@
         : '<p class="hint">Making maps needs the Windows app (DayZAIO.exe): it downloads the real heights and map data and writes the map files on your PC. You can still look around the globe here.</p>'}
       </div>`;
   }
+  /** '3. What goes on it' folded: how many of the switches are on, and which are off. */
+  function partsText() {
+    const off = PARTS.filter(([k]) => !S[k]).map(([, label]) => label);
+    return `<span>${off.length ? `${PARTS.length - off.length} of ${PARTS.length} things are on. Off: ${esc(off.join(', '))}.`
+      : `Everything is on (${PARTS.length} things: roads, buildings, woods, water, yards…).`} <span class="link">Change</span></span>`;
+  }
   function resultsHtml() {
     if (!results.length) return '';
     return results.slice(0, 8).map((r, i) => `<button class="it" data-rm="result" data-v="${i}">${esc(r.name.split(',')[0])}<small>${esc(r.name.split(',').slice(1).join(',').trim() || r.detail || '')}</small></button>`).join('');
   }
   function busy() { return !!(job || (st && st.busy)); }
 
-  const JOB_WHAT = { build: 'Making the map', pack: 'Packing the map', scan: 'Measuring DayZ\'s buildings', navmesh: 'Making the navigation mesh' };
+  const JOB_WHAT = { build: 'Making the map', pack: 'Packing the map', scan: 'Measuring DayZ\'s buildings', navmesh: 'Making the navigation mesh', play: 'Starting your map' };
   // the steps of each job, by the step name the desktop app sends
   const JOB_STEPS = {
     build: [['heights', 'Real ground heights'], ['osm', 'Roads, buildings and forests from OpenStreetMap'], ['build', 'Building the world'], ['write', 'Writing the map files'], ['mission', 'Server mission']],
@@ -621,38 +633,67 @@
     </div>`;
   }
 
-  function stepsHtml() {
-    if (!ctx.DESKTOP) return '';
-    const s = st || {}, m = opened, name = m ? m.name : S.name, status = (m && m.status) || {}, info = (m && m.info) || {};
+  /** What a map still needs before it can be played: packing (and installing), and its navigation mesh. */
+  function mapNeeds(m) {
+    const status = (m && m.status) || {}, info = (m && m.info) || {};
     // a navmesh made before the map was made again doesn't fit it
     const navOld = !!(status.navmesh && info.made && (!info.navmesh || new Date(info.navmesh) < new Date(info.made)));
     // changes saved in the 3D editor since the map was last packed (or its navmesh made) aren't in DayZ yet
     const packOld = !!(status.packed && info.edited && (!info.packed || new Date(info.packed) < new Date(info.edited)));
     const navEdited = !!(status.navmesh && !navOld && info.edited && info.navmesh && new Date(info.navmesh) < new Date(info.edited));
+    return { navOld, packOld, navEdited, pack: !status.packed || packOld || !status.onServer || !status.onGame, nav: !status.navmesh || navOld || navEdited };
+  }
+  /** What Play it in DayZ is going to do, in words. */
+  function playPlan(m) {
+    const n = mapNeeds(m), nav = n.nav && S.playNav !== false;
+    return [n.pack && 'pack the map and install it on your server and in DayZ', nav && 'make its navigation mesh', 'start your DayZ Server on it',
+      'join it with DayZ as soon as it has loaded'].filter(Boolean);
+  }
+  const sentence = (list) => (list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1] : list[0] || '');
+
+  function stepsHtml() {
+    if (!ctx.DESKTOP) return '';
+    const s = st || {}, m = opened, name = m ? m.name : S.name, status = (m && m.status) || {}, info = (m && m.info) || {};
+    const { navOld, packOld, navEdited } = mapNeeds(m);
     const scanN = s.scan ? s.scan.buildings : 0;
     const scanW = (s.scan && s.scan.worlds) || [], serverW = (s.scan && s.scan.serverWorlds) || [];
     // a scan of only some of the server's maps (or from before every map was scanned)
     const scanMissing = scanN > 0 && serverW.filter((x) => !scanW.includes(x));
     const scanMaps = serverW.length ? serverW.join(', ') : 'every DayZ map your server has (Chernarus, Livonia, Sakhal, Nasdara)';
-    const tick = (ok, yes, no) => `<span class="status ${ok ? 'on' : ''}">${ok ? '✓ ' + yes : no}</span>`;
+    const item = (state, title, detail, btn) => `<li class="ck-${state}"><span class="ck-i" aria-hidden="true">${state === 'ok' ? '✓' : state === 'bad' ? '!' : '○'}</span>
+        <div class="ck-t"><b>${title}</b><small>${detail}</small></div>${btn || ''}</li>`;
+    const free = !busy();
+    const plan = m ? playPlan(m) : [];
+    const why = !s.server ? 'Set your DayZ Server folder on the <b>Test in DayZ</b> page first.' : !m ? 'Make a map first (above).' : `One click: the app will ${esc(sentence(plan))}. What's already done is skipped.`;
+    const scanState = s.scan && s.scan.old ? 'bad' : scanN > 0 ? 'ok' : 'todo';
+    const scanText = s.scan && s.scan.old ? 'Your scan is from an older version (buildings could float): scan again, then make the map again.'
+      : scanN > 0 ? `${scanN} buildings measured${scanW.length ? ' from ' + esc(scanW.join(', ')) : ''}${scanMissing && scanMissing.length ? `. Scan again to add ${esc(scanMissing.join(', '))}` : ''}.`
+        : 'Not done yet: without it the map only uses the buildings whose sizes come with the app.';
+    const toolsOk = s.tools && !s.workDrive;
     return `<div class="card wide"><h3>Put it in DayZ</h3>
-      <ol class="steps">
-        <li><div><b>Measure DayZ's buildings</b> (once) ${s.scan && s.scan.old ? '<span class="status bad">scan again: your scan is from an older version, which didn\'t measure how deep buildings go into the ground (they could float)</span>' : tick(scanN > 0, `${scanN} buildings measured${scanW.length ? ' from ' + esc(scanW.join(', ')) : ''}${s.scan && s.scan.when ? ' on ' + new Date(s.scan.when).toLocaleDateString() : ''}`, 'not done yet')}${scanMissing && scanMissing.length ? ` <span class="status">scan again to add ${esc(scanMissing.join(', '))}</span>` : ''}<br>
-          <small class="hint">${s.server ? '' : '<span class="bad">Set your DayZ Server folder on the Test in DayZ page first.</span> '}Starts your DayZ Server on each of its maps in turn (${esc(scanMaps)}; 10 to 30 minutes for each) with a small mission that measures every DayZ building, how deep Bohemia sets it into the ground, every kind of tree and bush, and what Bohemia put around buildings, so every building stands exactly on the ground and towns look lived in, then stops it. Without it the map only uses the buildings whose sizes come with the app${scanN ? '' : ', so towns look samey'}. Make the map again afterwards.</small></div>
-          <button data-rm="scan" ${s.server && !busy() && !s.serverRunning ? '' : 'disabled'}>${scanN ? 'Scan again' : 'Scan buildings'}</button></li>
-        <li><div><b>DayZ Tools and the P: drive</b> ${tick(s.tools && !s.workDrive, 'ready', s.tools ? 'P: not ready' : 'DayZ Tools not found')}<br>
-          <small class="hint">${s.workDrive ? esc(s.workDrive) : 'Packing a map needs DayZ Tools (free in Steam → Library → Tools) with the work drive mounted and the game data extracted: open DayZ Tools, then Work Drive → Mount, then Extract Game Data. It takes a while the first time.'}</small></div>
-          <button data-rm="recheck" class="ghost">Check again</button></li>
-        <li><div><b>Pack and install</b> ${tick(status.packed && !packOld, 'packed' + (status.onServer ? ', on your server' : '') + (status.onGame ? ' and game' : ''), packOld ? 'your 3D changes aren\'t in it yet: pack it again' : m ? 'not packed yet' : 'make a map first')}<br>
-          <small class="hint">Converts the textures, packs @${esc(name)} with Addon Builder (big maps take a long time), signs it with your key, and copies it and its mission to your DayZ Server and DayZ folders. Your serverDZ.cfg isn't changed: the map gets its own ${esc(status.cfg || 'dzmm_' + String(name).toLowerCase() + '.cfg')}.</small></div>
-          <button class="primary" data-rm="pack" ${m && s.tools && !s.workDrive && !busy() ? '' : 'disabled'}>Pack and install</button></li>
-        <li><div><b>Navigation mesh</b> (so infected and animals can find their way) ${tick(status.navmesh && !navOld && !navEdited, 'made' + (info.navmesh ? ' ' + new Date(info.navmesh).toLocaleDateString() : ''), navOld ? 'made for the old map: make it again' : navEdited ? 'made before your 3D changes: make it again' : m ? 'not made yet' : 'make a map first')}<br>
-          <small class="hint">Done for you: starts DayZ's diag server with your map, an empty mission and its navmesh data server, waits until the map has loaded, opens NavMeshGenerator from DayZ Tools, clicks Connect Data Server (and OK), Generate and Save NavMesh in it, then packs the map again with the navmesh. Leave both windows alone until it's done (big maps take a long time). If a click doesn't work on your PC, the progress line says which menu to click yourself, and the app carries on when the file is saved. <a href="#" data-rm="navwiki">Bohemia's guide</a></small></div>
-          <button class="primary" data-rm="navmesh" ${status.onGame && s.tools && !s.workDrive && !busy() ? '' : 'disabled'}>${status.navmesh && !navOld ? 'Make it again' : 'Make navmesh'}</button></li>
-        <li><div><b>Play it</b><br><small class="hint">Starts your DayZ Server on the map, then DayZ joins it. The first start of a new map takes longer than usual.</small></div>
-          <div class="row"><button data-rm="server" ${status.onServer && !s.serverRunning && !busy() ? '' : 'disabled'}>Start server</button><button data-rm="join" ${status.onGame && !busy() ? '' : 'disabled'}>Join</button></div></li>
-      </ol>
-      ${log.length ? `<div class="rm-log">${log.map((l) => `<div class="msg ${l.kind}">${esc(l.text)}</div>`).join('')}</div>` : ''}
+      <div class="play">
+        <button class="primary big" data-rm="play" ${m && s.server && free ? '' : 'disabled'} data-tip="Does every step below that isn't done yet, then starts your DayZ Server on the map and joins it.">▶ Play it in DayZ</button>
+        <div class="play-t"><p>${why}</p>
+          ${m && mapNeeds(m).nav ? `<label class="check"><input type="checkbox" data-rmk="playNav" ${S.playNav !== false ? 'checked' : ''}><span><b>Make the navigation mesh too</b><small>So infected and animals can walk the map. It opens DayZ's diag server and NavMeshGenerator by itself: leave them alone until it's done.</small></span></label>` : ''}</div>
+      </div>
+      <ul class="checklist">
+        ${item(scanState, 'DayZ\'s buildings measured', scanText, `<button class="small ghost" data-rm="scan" ${s.server && free && !s.serverRunning ? '' : 'disabled'} data-tip="Starts your DayZ Server on each of its maps in turn (10 to 30 minutes each) and measures every building, tree and bush, so buildings stand exactly on the ground. Make the map again afterwards.">${scanN ? 'Scan again' : 'Scan'}</button>`)}
+        ${item(toolsOk ? 'ok' : 'bad', 'DayZ Tools and the P: drive', toolsOk ? 'Ready.' : s.workDrive ? esc(s.workDrive) : 'DayZ Tools isn\'t installed (free in Steam → Library → Tools).', `<button class="small ghost" data-rm="recheck" data-tip="Looks again for DayZ Tools and the P: drive.">Check again</button>`)}
+        ${item(status.packed && !packOld && status.onServer && status.onGame ? 'ok' : packOld ? 'bad' : 'todo', 'Packed and installed', packOld ? 'Your 3D changes aren\'t in it yet.' : status.packed ? `Packed${status.onServer ? ', on your server' : ''}${status.onGame ? ' and in DayZ' : ''}. It has its own ${esc(status.cfg || 'dzmm_' + String(name).toLowerCase() + '.cfg')}; your serverDZ.cfg isn't changed.` : m ? 'Not yet.' : 'Make a map first.',
+          `<button class="small ghost" data-rm="pack" ${m && toolsOk && free ? '' : 'disabled'} data-tip="Converts the textures, packs @${esc(name)} with Addon Builder, signs it and copies it and its mission to your DayZ Server and DayZ folders.">${status.packed ? 'Pack again' : 'Pack'}</button>`)}
+        ${item(status.navmesh && !navOld && !navEdited ? 'ok' : navOld || navEdited ? 'bad' : 'todo', 'Navigation mesh', status.navmesh && !navOld && !navEdited ? 'Made' + (info.navmesh ? ' ' + esc(new Date(info.navmesh).toLocaleDateString()) : '') + '.' : navOld ? 'Made for the old map: make it again.' : navEdited ? 'Made before your 3D changes: make it again.' : m ? 'Not made yet: infected and animals can\'t walk the map without it.' : 'Make a map first.',
+          `<button class="small ghost" data-rm="navmesh" ${status.onGame && toolsOk && free ? '' : 'disabled'} data-tip="Starts DayZ's diag server with your map, opens NavMeshGenerator, clicks through it and packs the map again with the navmesh.">${status.navmesh && !navOld ? 'Make again' : 'Make'}</button>`)}
+        ${item(s.serverRunning ? 'ok' : 'todo', 'Your DayZ Server', s.serverRunning ? 'Running.' : 'Stopped.',
+          `<span class="btns"><button class="small ghost" data-rm="server" ${status.onServer && !s.serverRunning && free ? '' : 'disabled'}>Start</button><button class="small ghost" data-rm="join" ${status.onGame && free ? '' : 'disabled'}>Join</button></span>`)}
+      </ul>
+      <details class="more"><summary>What each step does</summary>
+        <p class="hint"><b>Measuring DayZ's buildings</b> (once) starts your DayZ Server on each of its maps in turn (${esc(scanMaps)}; 10 to 30 minutes each) with a small mission that measures every DayZ building, how deep Bohemia sets it into the ground, every kind of tree and bush, and what Bohemia put around buildings, so every building stands exactly on the ground and towns look lived in, then stops it.</p>
+        <p class="hint"><b>DayZ Tools</b> is free in Steam → Library → Tools. Packing needs its work drive mounted with the game data on it: in DayZ Tools, click Work Drive → Mount, then Extract Game Data (it takes a while the first time). Play asks to open DayZ Tools for you if P: isn't ready, and carries on by itself when it is.</p>
+        <p class="hint"><b>Packing</b> converts the textures, packs @${esc(name)} with Addon Builder (big maps take a long time), signs it with your key, and copies it and its mission to your DayZ Server and DayZ folders.</p>
+        <p class="hint"><b>The navigation mesh</b> starts DayZ's diag server with your map, an empty mission and its navmesh data server, waits until the map has loaded, opens NavMeshGenerator from DayZ Tools, clicks Connect Data Server (and OK), Generate and Save NavMesh in it, then packs the map again with the navmesh. If a click doesn't work on your PC, the progress line says which menu to click yourself, and the app carries on when the file is saved. <a href="#" data-rm="navwiki">Bohemia's guide</a></p>
+        <p class="hint"><b>Playing</b> starts your DayZ Server on the map and waits until it has really loaded (the first start of a new map takes longer). If the server crashes while loading, the app repairs the map and starts it again; if that isn't enough, it offers to find what crashes it and fix that.</p>
+      </details>
+      ${log.length ? `<div class="rm-log">${log.slice(0, 6).map((l) => `<div class="msg ${l.kind}">${esc(l.text)}</div>`).join('')}${log.length > 6 ? `<details><summary>Older messages (${log.length - 6})</summary>${log.slice(6).map((l) => `<div class="msg ${l.kind}">${esc(l.text)}</div>`).join('')}</details>` : ''}</div>` : ''}
     </div>`;
   }
 
@@ -1262,9 +1303,8 @@
     if (!S.place) n = { text: 'Search for a place, or click the globe where the middle of your map should be. Zoom in to place it exactly.' };
     else if (!d) n = { text: 'Making the map needs the Windows app (DayZAIO.exe). Here you can look around the globe.' };
     else if (!made) n = { text: 'Check the size, the name and what goes on the map, then make it. Downloads are kept, so making it again is quicker.', label: 'Make the map', rm: 'build', off: !validName(S.name) };
-    else if (!s.packed) n = { text: 'Your map is made. Next: pack it into its mod and install it on your server and in DayZ.', label: 'Pack and install', rm: 'pack' };
-    else if (!s.navmesh) n = { text: 'Packed. Make the navigation mesh next, so infected and animals can walk the map.', label: 'Make navmesh', rm: 'navmesh' };
-    else n = { text: 'All done: start your server and join to play the map. You can change it in the 3D editor any time.', label: 'Start server', rm: 'server' };
+    else if (!st || !st.server) n = { text: 'Your map is made. Set your DayZ Server folder on the Test in DayZ page, then play it.' };
+    else n = { text: `Your map is made. Play it: the app will ${sentence(playPlan(made))}.`, label: '▶ Play it in DayZ', rm: 'play' };
     return `<div class="next" role="status"><b>Next</b><p>${esc(n.text)}</p>${n.label ? `<button class="small primary" data-rm="${n.rm}" ${n.off ? 'disabled' : ''}>${esc(n.label)}</button>` : ''}<button class="small ghost x" data-rm="nextoff" aria-label="Hide these notes" data-tip="Hide these notes about what to do next. Turn them on again on Mod details.">✕</button></div>`;
   }
   function paintNext() { const el = $('#rmNext'); if (el) el.innerHTML = nextHtml(); }
@@ -1312,6 +1352,65 @@
       roads: S.roads, trails: S.trails, buildings: S.buildings, forests: S.forests, water: S.water, walls: S.walls, power: S.power, fillTowns: S.fillTowns, satTrees: S.satTrees, details: S.details,
       dressing: S.dressing, townGround: S.townGround, satColours: S.satColours, wrecks: S.wrecks, livonia: S.livonia, sakhal: S.sakhal, nasdara: S.nasdara,
     };
+  }
+  /**
+   * Play it in DayZ: packs and installs the map if it needs it, makes its navigation mesh (if asked), starts DayZ Server
+   * on it, waits until the server has really loaded it, then joins. Steps already done are skipped. If the server crashes
+   * while loading, the app has repaired the map (DebugBridge): it starts the server once more. Returns { crashed } when
+   * that wasn't enough.
+   */
+  async function playMap(m) {
+    playing = true; playStop = false; playWaiting = false;
+    try {
+      const title = (m.info && m.info.options && m.info.options.title) || m.name;
+      const need = mapNeeds(m), nav = need.nav && S.playNav !== false;
+      if ((need.pack || nav) && !(await ctx.ask(`Play ${title} in DayZ? The app will ${sentence(playPlan(m))}.${nav ? ' While the navigation mesh is made, DayZ\'s diag server and NavMeshGenerator open by themselves: leave them alone.' : ''}`))) return null;
+      if (need.pack) {
+        job.job = 'pack'; paintJob();
+        const r = await ctx.call('realmap.pack', { name: m.name });
+        r.log.forEach((t) => say(t));
+        opened = m = r.map; paintRest();
+      }
+      if (playStop) throw new Error('Stopped.');
+      if (nav) {
+        Object.assign(job, { job: 'navmesh', fraction: 0, text: 'Starting…', step: '' }); paintJob();
+        const r = await ctx.call('realmap.navmesh', { name: m.name });
+        r.log.forEach((t) => say(t));
+        opened = m = r.map; paintRest();
+      }
+      for (let tries = 0; ; tries++) {
+        if (playStop) throw new Error('Stopped.');
+        Object.assign(job, { job: 'play', fraction: 0.02, text: tries ? 'Starting DayZ Server again…' : 'Starting DayZ Server on your map…', step: '' }); paintJob();
+        (await ctx.call('realmap.server', { name: m.name })).filter((t) => !/^Then click Join/.test(t)).forEach((t) => say(t));
+        playWaiting = true;
+        const how = await ctx.waitServer(900, (stage, secs) => {
+          if (!job) return;
+          job.text = `DayZ Server is loading the map: ${stage} (${secs} s). DayZ starts as soon as it's ready.`;
+          job.fraction = Math.min(0.95, 0.05 + secs / 400);
+          progressText();
+        }, () => !playStop);
+        playWaiting = false;
+        if (playStop) throw new Error('Stopped. DayZ wasn\'t started; your DayZ Server is still running (close its window to stop it).');
+        if (how === 'loaded' || how === 'timeout') {
+          if (how === 'timeout') say('DayZ Server is taking a long time to load the map; starting DayZ anyway.', 'w');
+          break;
+        }
+        const c = ctx.lastCrash();
+        if (how === 'crashed' && tries === 0 && c && c.repaired && c.repaired.length) { say('Fixed it by itself: ' + c.repaired.join(' ') + ' Starting the server again…'); continue; }
+        if (how === 'crashed') return { crashed: (c && c.mission) || (m.info && m.info.mission) || '', title };
+        throw new Error('DayZ Server closed before it finished loading the map, so DayZ wasn\'t started. The Debug page shows where it stopped.');
+      }
+      Object.assign(job, { job: 'play', fraction: 1, text: 'Starting DayZ…' }); paintJob();
+      (await ctx.call('realmap.join', { name: m.name })).forEach((t) => say(t));
+      ctx.toast(`Starting DayZ on ${title}…`);
+      return null;
+    } finally { playing = false; playWaiting = false; ctx.health(); }
+  }
+  /** Updates the top bar's text and bar from job without drawing it again. */
+  function progressText() {
+    const bar = document.getElementById('rmBar'), t = document.getElementById('rmJobText'), p = document.getElementById('rmJobPct');
+    const pct = Math.round((job.fraction || 0) * 100);
+    if (bar && t && p) { bar.style.width = pct + '%'; bar.parentElement.setAttribute('aria-valuenow', pct); t.textContent = job.text; t.title = job.text; p.textContent = pct + '%'; } else paintJob();
   }
   const ACT = {
     nextoff: () => { try { localStorage.setItem('dzmm.nextstep.off', '1'); } catch (e) { /* ignore */ } paintNext(); ctx.toast('Notes about what to do next are off. Turn them on again on Mod details.'); },
@@ -1370,11 +1469,25 @@
         if (existing && !(await ctx.ask(`There's already a map called ${existing.name}. Make it again from scratch (its files are replaced)?`))) return;
         opened = await ctx.call('realmap.build', options());
         loot = null; lootBase = null;
-        say(`Made ${opened.info.options.title || opened.name}: ${(opened.info.stats['buildings placed'] || 0)} buildings, ${(opened.info.stats.trees || 0).toLocaleString()} trees. Next: pack and install it below.`);
+        say(`Made ${opened.info.options.title || opened.name}: ${(opened.info.stats['buildings placed'] || 0)} buildings, ${(opened.info.stats.trees || 0).toLocaleString()} trees. Next: click Play it in DayZ below.`);
         setTimeout(() => { const r = $('#rmResult'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
       });
     },
-    cancel: async () => { try { (await ctx.call('realmap.cancel')).forEach((t) => ctx.toast(t)); } catch (e) { say(e.message, 'e'); } },
+    cancel: async () => {
+      if (playing) playStop = true;
+      if (ctx.stopWaiting) ctx.stopWaiting(); // a fix waiting for the user (the P: drive) gives up too
+      if (playWaiting) { ctx.toast('Stopping…'); return; } // nothing of the desktop app's is running: Play is waiting for the server
+      try { (await ctx.call('realmap.cancel')).forEach((t) => ctx.toast(t)); } catch (e) { say(e.message, 'e'); }
+    },
+    play: async () => {
+      if (!opened) return ctx.toast('Make a map first');
+      const r = await run('play', () => playMap(opened));
+      // the server crashed while loading the map and repairing it wasn't enough: offer to find what crashes it
+      if (r && r.crashed) {
+        if (await ctx.ask(`DayZ Server crashed while loading ${r.title}, and repairing it by itself wasn't enough. Find what crashes it and fix that now? The app starts DayZ Server by itself a few times (a few minutes each, leave its windows alone), then changes only what crashes it, after a backup.`))
+          ctx.findAndFix(r.crashed);
+      }
+    },
     scan: () => run('scan', async () => {
       if (!(await ctx.ask('Measure DayZ\'s buildings now? This starts your DayZ Server by itself on each of its maps in turn, 10 to 30 minutes for each map (its window shows), and stops it when done.'))) return;
       const r = await ctx.call('realmap.scan');
@@ -1387,10 +1500,10 @@
         const r = await ctx.call('realmap.pack', { name: opened.name });
         r.log.forEach((t) => say(t));
         opened = r.map;
-        say(`@${opened.name} is ready. Click Start server, then Join.`);
+        say(`@${opened.name} is packed and installed. Click Play it in DayZ to start it.`);
       });
     },
-    server: async () => { if (!opened) return; try { (await ctx.call('realmap.server', { name: opened.name })).forEach((t) => say(t)); } catch (e) { say(e.message, 'e'); } refresh(); },
+    server: async () => { if (!opened) return; try { (await ctx.call('realmap.server', { name: opened.name })).forEach((t) => say(t)); } catch (e) { say(e.message, 'e'); } refresh(); ctx.health(); },
     join: async () => { if (!opened) return; try { (await ctx.call('realmap.join', { name: opened.name })).forEach((t) => say(t)); } catch (e) { say(e.message, 'e'); } },
     navwiki: () => ctx.call('shell.url', { url: NAVMESH_WIKI }).catch(() => {}),
     navmesh: () => {
@@ -1400,7 +1513,7 @@
         const r = await ctx.call('realmap.navmesh', { name: opened.name });
         r.log.forEach((t) => say(t));
         opened = r.map;
-        say(`The navigation mesh of @${opened.name} is in the map. Start the server and join to try it.`);
+        say(`The navigation mesh of @${opened.name} is in the map. Click Play it in DayZ to try it.`);
       });
     },
     folder: () => { if (opened) ctx.call('shell.open', { path: opened.dir }).catch((e) => say(e.message, 'e')); },
@@ -1510,7 +1623,12 @@
       if (el.dataset.lk) { lootInput(el); return; }
       if (el.dataset.lz) { lootZoneInput(el); return; }
       if (!k) return;
-      if (el.type === 'checkbox') S[k] = el.checked;
+      if (el.type === 'checkbox') {
+        S[k] = el.checked;
+        const sum = el.closest('#rmParts') && $('#rmParts > summary');
+        if (sum) sum.innerHTML = partsText();
+        if (k === 'playNav') { const n = $('#rmNext'); if (n) paintNext(); const pt = $('.play-t > p'); if (pt && opened) pt.innerHTML = `One click: the app will ${esc(sentence(playPlan(opened)))}. What's already done is skipped.`; }
+      }
       else if (k === 'name') {
         S.name = el.value.trim(); S.nameEdited = true;
         const h = $('#rmNameHint');
@@ -1529,6 +1647,8 @@
     root.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.target.id === 'rmQuery') { e.preventDefault(); ACT.search(); }
     });
+    // 'toggle' doesn't bubble: listen while it goes down
+    root.addEventListener('toggle', (e) => { if (e.target.id === 'rmParts') partsOpen = e.target.open; }, true);
     // Esc stops drawing a tier zone, Enter finishes it (one listener, however often the page is shown)
     if (!bindPage.keys) {
       bindPage.keys = true;
@@ -1571,5 +1691,8 @@
   /** What isn't saved on this page, for the warning when the app closes ('' when nothing). */
   const unsaved = () => (loot && loot.dirty ? `the loot tiers of ${loot.name} on the Real-world map page` : '');
 
-  window.DZRealMap = { html, mount, progress, nameFrom, unsaved };
+  /** A line for the top bar while a job waits on something (the P: drive being mounted). */
+  function note(text) { if (job) { job.text = text; progressText(); } }
+
+  window.DZRealMap = { html, mount, progress, nameFrom, unsaved, note };
 })();

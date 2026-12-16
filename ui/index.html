@@ -19,6 +19,7 @@
   </div>
   <div id="topJob" class="top-job" role="status" hidden></div>
   <div class="actions">
+    <button id="healthBtn" class="health" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="healthPanel"></button>
     <label class="sel">
       <span class="sr">Start from a template</span>
       <select id="template"><option value="">New from template…</option></select>
@@ -29,6 +30,7 @@
     <button id="saveBtn" class="ghost">Save project</button>
     <button id="buildBtn" class="primary">Build mod (.zip)</button>
   </div>
+  <div id="healthPanel" class="health-panel" role="dialog" aria-label="Check-up: what the app needs" hidden></div>
   <input type="file" id="openFile" accept=".dzmod,.json" hidden>
   <input type="file" id="typesFile" accept=".xml" hidden>
 </header>

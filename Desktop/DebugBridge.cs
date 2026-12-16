@@ -39,11 +39,25 @@ internal sealed partial class Bridge
                 var what = code == unchecked((int)0xC0000094) ? "with \"Integer division by zero\""
                     : code == unchecked((int)0xC0000005) ? "with an access violation (a crash)"
                     : code != 0 ? $"with error code 0x{code:X8}" : "before it finished loading";
-                var text = $"DayZ Server closed {what}. It got to: {log.Stage}. Open the Debug page to see why, and copy the report from there.";
+                // a mission the app made: repaired at once, the way Start server repairs it
+                var mission = MissionOfStart(serverDir, psi.Arguments);
+                var missionDir = mission == null ? null : Path.Combine(serverDir, "mpmissions", mission);
+                bool ours = missionDir != null && File.Exists(Path.Combine(missionDir, MapPacker.Marker));
+                var repaired = new List<string>();
+                if (ours)
+                {
+                    var vanilla = Path.Combine(serverDir, "mpmissions", MissionWriter.BaseMission);
+                    try { repaired = MissionWriter.Repair(missionDir!, Directory.Exists(vanilla) ? vanilla : null); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Xml.XmlException) { }
+                }
+                var text = $"DayZ Server closed {what}. It got to: {log.Stage}. " + (repaired.Count > 0
+                    ? $"The app fixed {mission} by itself ({string.Join(", ", repaired)}). Start it again."
+                    : ours ? "Open the Debug page and click Find and fix: it finds what crashes it and fixes it by itself."
+                    : "Open the Debug page to see why, and copy the report from there.");
                 Diagnostics.LogError(AppSettings.DefaultFolder, "DayZ Server", text, log.File);
                 _win.Dispatcher.BeginInvoke(() =>
                 {
-                    try { _web.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "server.crashed", text, stage = log.Stage, code }, Json)); }
+                    try { _web.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "server.crashed", text, stage = log.Stage, code, mission, ours, repaired }, Json)); }
                     catch (Exception) { /* the window is closing */ }
                 });
             };

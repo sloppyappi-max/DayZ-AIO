@@ -52,7 +52,7 @@ sunk into the ground), **remove** map objects by class name or model, **clear an
 | **Custom code** | Your own Enforce Script for `3_Game`, `4_World` and `5_Mission`, with example snippets. This is how you make anything the other pages don't cover. |
 | **Files & textures** | Add `.paa`, `.rvmat`, `.p3d`, `.ogg` or any file. **Convert PNG/TGA/JPG to .paa** with one click (needs DayZ Tools). |
 | **Build & export** | Checks for mistakes (including misspelled class names once a `types.xml` is loaded), builds the mod into a folder, signs it for public servers, exports a `.zip`, or opens the DayZ Tools **Publisher** for the Steam Workshop. |
-| **Test in DayZ** | **Quick test** does everything in one click: build, install on your local DayZ Server (with loot settings) and in your game, set the server up for local testing, restart the server, then start DayZ and join. Or do each step yourself. **Stop server**, live-refreshing logs with script errors picked out, and **Undo server changes** (puts the backups back). Your test server also gets the **in-game Test menu** (below). |
+| **Test in DayZ** | **Quick test** does everything in one click: build, install on your local DayZ Server (with loot settings) and in your game, set the server up for local testing, restart the server, then start DayZ and join as soon as the server has really loaded. If the server crashes while loading a map made here, the app repairs the map and starts it once more. Under **More**: each step on its own, **Stop server**, live-refreshing logs with script errors picked out, plain DayZ with no mods, and **Undo server changes** (puts the backups back). Your test server also gets the **in-game Test menu** (below). |
 
 Templates (**New from template…**) give a working starting point: clothing pack, PvP server essentials,
 survival food & crafting, loot & stack rebalance, safe zone hub server, hardcore survival server,
@@ -168,14 +168,20 @@ every building, tree, rock, wall, road and pole as a simple shape of its real si
 
 **Save** writes the changes into the map's own files: the world file, the grass shading where the ground changed,
 the mission's loot spots (`mapgrouppos.xml`) and infected areas for moved, new and deleted buildings, and the
-preview. Then **Pack and install** again (and make the navigation mesh again) to have them in DayZ; the page says
-when that's needed. Your changes are also kept in the map's `editor` folder, so **making the map again keeps
+preview. Then **Play it in DayZ** again to have them in DayZ (it packs the map again, and makes the navigation mesh
+again if you leave that ticked); the page says when that's needed. Your changes are also kept in the map's `editor` folder, so **making the map again keeps
 them** (objects you moved or deleted are found again by their model and place). Changes made for another place,
 size or hill height are set aside there instead of being lost, and **View → Undo all my 3D changes** puts the map
 back as the map maker made it. For the official maps (Chernarus, Livonia, Sakhal), use **Build mode** in the in-game
 Test menu instead.
 
-Then, under **Put it in DayZ**:
+Then, under **Put it in DayZ**, click **▶ Play it in DayZ**. One click does every step that isn't done yet: it packs
+the map and installs it on your server and in DayZ, makes its navigation mesh (untick **Make the navigation mesh
+too** to skip it), starts your DayZ Server on the map, waits until the server has really loaded it, and joins it with
+DayZ. It asks once before a long step. If the server crashes while loading, the app repairs the map and starts it
+again; if that isn't enough, it offers **Find and fix** (Debug page). If DayZ Tools' P: drive isn't ready, it offers
+to open DayZ Tools and carries on by itself once P: is mounted. The checklist under the button shows each step, with
+a button to do just that one:
 
 - **Measure DayZ's buildings** (once): starts your DayZ Server for a few minutes with a small mission that measures
   every DayZ building and stops it again. Without it only the buildings whose sizes come with the app are used.
@@ -192,7 +198,7 @@ Then, under **Put it in DayZ**:
   windows alone until it's done; big maps take a long time. If a click doesn't work on your PC, the progress line
   says which menu to click yourself, and the app carries on as soon as the file is saved. Make it again after you
   make the map again (the page tells you).
-- **Play it**: **Start server** runs your server on the map, **Join** starts DayZ on it.
+- **Your DayZ Server**: **Start** runs your server on the map, **Join** starts DayZ on it.
 
 Good to know:
 
@@ -451,15 +457,24 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
   where to start; on a page with nothing in it yet, how to fill it; then fixing problems, building, saving and
   testing in game. On the Real-world map page it leads from picking a place to making, packing and playing the map.
   The ✕ hides these notes; **Show what to do next** on Mod details brings them back.
+- **The check-up** (the chip at the top: **✓ Ready** or **⚠ 2 to fix**): when the app starts and whenever you come
+  back to it, it looks for DayZ, DayZ Server and DayZ Tools in Steam, picks a server mission, repairs the missions of
+  maps made by older versions, and notices when the last server start crashed or the P: drive isn't ready. What it
+  can't fix by itself is listed with a button that does it (install in Steam, show where it is, Find and fix…).
+- **Fixed by itself**: when a step fails for a reason the app knows (DayZ still open, the server still running, a
+  folder not found, no mission picked, the internet dropping for a moment, a file in use, the mod not built or
+  installed yet, the P: drive not mounted), it fixes that and tries the step again, and says so. Anything that
+  closes DayZ or stops your server asks first.
 - **Debug** (under Finish): when something goes wrong it shows where DayZ Server stopped while loading and why, its
-  last log lines and crash files, the game's script errors and this app's own errors. **Check a mission** finds a
-  loot file that can't be read or would crash the server (and repairs your own maps). **Find what crashes a map**
-  starts DayZ Server by itself a few times on test copies of a map's mission, each with some of its files swapped
-  for Chernarus's, until it knows which file makes the server crash; when it's the loot tiers file, it goes on to
-  find which loot flag in it and where on the map, and when it's the loot spots file, which building. **Repair map**
-  then puts in the fix for just that (the map keeps its own loot) after checking with one start of DayZ Server that
-  the repaired map loads; making the map again puts the fix in again. **Use Chernarus's …** is the fallback: it uses
-  Chernarus's files for what was found. **Copy report** copies all of it to send.
+  last log lines and crash files, the game's script errors and this app's own errors. Under **Fix a mission**:
+  **Check and fix** reads every file of a mission, finds a loot file that can't be read or would crash the server,
+  and fixes your own maps by itself (in seconds). **Find and fix a crash** starts DayZ Server by itself a few times
+  on test copies of a map's mission, each with some of its files swapped for Chernarus's, until it knows which file
+  makes the server crash; when it's the loot tiers file, it goes on to find which loot flag in it and where on the
+  map, and when it's the loot spots file, which building. Then it puts in the fix for just that (the map keeps its
+  own loot), after checking with one start of DayZ Server that the repaired map loads and making a backup; making
+  the map again puts the fix in again. **Use Chernarus's …** is the fallback: it uses Chernarus's files for what was
+  found. After a crash, the page shows **Find and fix it** at the top. **Copy report** copies all of it to send.
 
 ## Things to know
 
