@@ -58,7 +58,7 @@
     function draw() {
       if (!W) return;
       ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = '#12160d';
+      ctx.fillStyle = '#0c0d0e';
       ctx.fillRect(0, 0, W, H);
       const [x0, y0] = toScreen(0, size());
       const [x1, y1] = toScreen(size(), 0);
@@ -116,7 +116,7 @@
         if (m.kind === 'zone') {
           ctx.fillStyle = st.fill; ctx.strokeStyle = st.ring;
           ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-          dot(sx, sy, 4, st.ring, '#12160d');
+          dot(sx, sy, 4, st.ring, '#0c0d0e');
         } else if (m.kind === 'removal') {
           ctx.strokeStyle = st.fill;
           ctx.setLineDash([5, 4]);
@@ -175,13 +175,13 @@
         ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
         ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
-        dot(bx, by, 4, '#ffe08a', '#12160d');
+        dot(bx, by, 4, '#ffe08a', '#0c0d0e');
         const d = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
         ctx.font = 'bold 13px "Segoe UI", system-ui, sans-serif';
         label(distText(d), (ax + bx) / 2 + 8, (ay + by) / 2 - 8);
         ctx.font = '12px "Segoe UI", system-ui, sans-serif';
       }
-      dot(ax, ay, 4, '#ffe08a', '#12160d');
+      dot(ax, ay, 4, '#ffe08a', '#0c0d0e');
     }
     function dot(x, y, r, fill, ring) {
       ctx.fillStyle = fill; ctx.strokeStyle = ring; ctx.lineWidth = 2;

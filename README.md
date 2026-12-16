@@ -453,6 +453,10 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
 
 - **Hover over anything** (or reach it with Tab) and a short note says what it does: every button, field, switch,
   tab and menu entry, in the 3D editor too.
+- **Files** (at the top): shows the files your mod is made of (config.cpp, types.xml and the rest) beside the page,
+  updated as you change things. Click a file to read it, **Copy** to copy it, ✕ to hide them again. They're hidden
+  until you click Files, and the app remembers. Pages that don't change your mod's files (Mod settings, Real-world
+  map, Test in DayZ, Debug) have none to show.
 - **Next**: a note at the top of each page says what to do next, with a button that does it: on an empty project,
   where to start; on a page with nothing in it yet, how to fill it; then fixing problems, building, saving and
   testing in game. On the Real-world map page it leads from picking a place to making, packing and playing the map.

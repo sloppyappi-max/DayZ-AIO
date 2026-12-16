@@ -83,8 +83,8 @@
         paint: { 'line-color': '#f6d77e', 'line-opacity': 0.95, 'line-dasharray': [2, 1.2],
           'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.9, 15, 1.8, 18, 3.2] } });
     s.layers.push(
-      { id: 'dz-square-fill', type: 'fill', source: 'dz-square', paint: { 'fill-color': '#e0702f', 'fill-opacity': 0.12 } },
-      { id: 'dz-square-line', type: 'line', source: 'dz-square', layout: { 'line-join': 'round' }, paint: { 'line-color': '#e0702f', 'line-width': 2.4 } });
+      { id: 'dz-square-fill', type: 'fill', source: 'dz-square', paint: { 'fill-color': '#ec5a50', 'fill-opacity': 0.12 } },
+      { id: 'dz-square-line', type: 'line', source: 'dz-square', layout: { 'line-join': 'round' }, paint: { 'line-color': '#ec5a50', 'line-width': 2.4 } });
     return s;
   }
 

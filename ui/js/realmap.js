@@ -250,8 +250,8 @@
       g.beginPath();
       cs.forEach(([qx, qy], i) => (i ? g.lineTo(qx, qy) : g.moveTo(qx, qy)));
       g.closePath();
-      g.fillStyle = 'rgba(224,112,47,0.14)'; g.fill();
-      g.lineWidth = 2; g.strokeStyle = '#e0702f'; g.stroke();
+      g.fillStyle = 'rgba(236,90,80,0.14)'; g.fill();
+      g.lineWidth = 2; g.strokeStyle = '#ec5a50'; g.stroke();
       if (side > 60) {
         g.font = '600 13px "Segoe UI", system-ui, sans-serif'; g.fillStyle = '#ece6d2'; g.textAlign = 'left';
         g.fillText(`${km(S.size)} × ${km(S.size)}`, cs[0][0] + 6, cs[0][1] + 17);
@@ -259,7 +259,7 @@
     }
     if (side < 40) {
       // too small to see: a target
-      g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.lineWidth = 2; g.strokeStyle = '#e0702f'; g.stroke();
+      g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.lineWidth = 2; g.strokeStyle = '#ec5a50'; g.stroke();
       g.beginPath(); g.moveTo(x - 15, y); g.lineTo(x - 5, y); g.moveTo(x + 5, y); g.lineTo(x + 15, y); g.moveTo(x, y - 15); g.lineTo(x, y - 5); g.moveTo(x, y + 5); g.lineTo(x, y + 15); g.stroke();
     }
     g.restore();

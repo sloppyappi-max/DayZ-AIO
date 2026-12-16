@@ -11,9 +11,9 @@
 <body>
 <header class="top">
   <div class="brand">
-    <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="3" y="9" width="34" height="24" rx="2" fill="#5b6b3a"/><rect x="3" y="9" width="34" height="6" fill="#47552c"/><rect x="16" y="9" width="8" height="24" fill="#c8b98a"/><rect x="3" y="31" width="34" height="2" fill="#2f381d"/></svg>
+    <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M6 20V6h14M44 6h14v14M58 44v14H44M20 58H6V44" fill="none" stroke="#6b6c72" stroke-width="3.5"/><circle cx="32" cy="32" r="14" fill="none" stroke="#ebe7df" stroke-width="3.5"/><path d="M32 11v11M32 42v11M11 32h11M42 32h11" stroke="#ebe7df" stroke-width="3.5"/><circle cx="32" cy="32" r="4.5" fill="#ec5a50"/></svg>
     <div>
-      <strong>DayZ AIO</strong>
+      <strong>DayZ <b>AIO</b></strong>
       <span id="modLabel">MyFirstMod</span>
     </div>
   </div>
@@ -24,11 +24,14 @@
       <span class="sr">Start from a template</span>
       <select id="template"><option value="">New from template…</option></select>
     </label>
-    <button id="undoBtn" class="ghost" title="Undo (Ctrl+Z)" disabled>Undo</button>
-    <button id="redoBtn" class="ghost" title="Redo (Ctrl+Y)" disabled>Redo</button>
-    <button id="openBtn" class="ghost">Open project</button>
-    <button id="saveBtn" class="ghost">Save project</button>
-    <button id="buildBtn" class="primary">Build mod (.zip)</button>
+    <span class="sep" aria-hidden="true"></span>
+    <button id="undoBtn" class="ghost ib only" data-ico="undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled></button>
+    <button id="redoBtn" class="ghost ib only" data-ico="redo" title="Redo (Ctrl+Y)" aria-label="Redo" disabled></button>
+    <span class="sep" aria-hidden="true"></span>
+    <button id="openBtn" class="ghost ib" data-ico="open" aria-label="Open project"><span class="bl">Open project</span></button>
+    <button id="saveBtn" class="ghost ib" data-ico="save" aria-label="Save project"><span class="bl">Save project</span></button>
+    <button id="filesBtn" class="ghost ib" data-ico="files" aria-pressed="false" aria-controls="preview" aria-label="Files"><span class="bl">Files</span></button>
+    <button id="buildBtn" class="primary ib" data-ico="build"><span class="bl">Build mod (.zip)</span></button>
   </div>
   <div id="healthPanel" class="health-panel" role="dialog" aria-label="Check-up: what the app needs" hidden></div>
   <input type="file" id="openFile" accept=".dzmod,.json" hidden>
@@ -38,10 +41,11 @@
 <div class="shell">
   <nav id="nav" class="nav" aria-label="Sections"></nav>
   <main id="editor" class="editor" tabindex="-1"></main>
-  <aside class="preview" aria-label="Generated files">
+  <aside id="preview" class="preview" aria-label="Your mod's files">
     <div class="ph">
       <h2>Your mod's files</h2>
       <button id="copyBtn" class="ghost small">Copy</button>
+      <button id="filesClose" class="ghost small" aria-label="Hide the files" title="Hide the files">✕</button>
     </div>
     <div id="tree" class="tree"></div>
     <pre id="code" class="code"></pre>

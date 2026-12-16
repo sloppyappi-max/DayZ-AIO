@@ -4,11 +4,44 @@
   const C = window.DZCatalog, G = window.DZGen, K = window.DZPack;
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // line icons (24×24, drawn in the text colour): one for each page in the menu, and the top bar's buttons
+  const ICONS = {
+    mod: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9',
+    items: 'M9.5 5.5V5a2.5 2.5 0 0 1 5 0v.5 M6 9.5A4 4 0 0 1 10 5.5h4a4 4 0 0 1 4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19z M6 12h12 M10 15.5h4',
+    tweaks: 'M14.7 6.3a4 4 0 0 0-5.3 5.3L4 17v3h3l5.4-5.4a4 4 0 0 0 5.3-5.3l-2.5 2.5-2.6-.4-.4-2.6z',
+    crafting: 'M13.5 3.5l7 7-2.8 2.8-7-7z M12.2 9.6L4 17.8 6.2 20l8.2-8.2',
+    scripts: 'M8 7l-5 5 5 5 M16 7l5 5-5 5 M13.5 4.5l-3 15',
+    assets: 'M4 5h16v14H4z M4 16l5-5 4.5 4.5 2.5-2.5L20 17 M17 9a1.5 1.5 0 1 1-3 0a1.5 1.5 0 1 1 3 0',
+    gameplay: 'M3 12h4l2.2-5.5 4.3 11L15.8 12H21',
+    loadout: 'M9 4l3 2 3-2 5 3-2 4.2-2-1V20H8V10.2l-2 1L4 7z',
+    vehicles: 'M5 11.5l1.5-4.3A2 2 0 0 1 8.4 6h7.2a2 2 0 0 1 1.9 1.2l1.5 4.3 M4 11.5h16V17H4z M6 17v2.5 M18 17v2.5 M7.5 14.3h1 M15.5 14.3h1',
+    admin: 'M12 3l7 3v5.2c0 4.6-3 8.2-7 9.8-4-1.6-7-5.2-7-9.8V6z M9 12l2 2 4-4',
+    loot: 'M3.5 10h17v9.5h-17z M5 10l1.8-4.5h10.4L19 10 M10 14h4',
+    events: 'M12 3c.8 3.6 5 5.4 5 10a5 5 0 0 1-10 0c0-2.4 1.3-4 2.5-5.2.4 1.9 1.4 3 2.6 3.2-.3-2.8-.9-5.2-.1-8z',
+    server: 'M4 4h16v7H4z M4 13h16v7H4z M7.5 7.5h.01 M7.5 16.5h.01 M11 7.5h6 M11 16.5h6',
+    modded: 'M12 3l9 4.5-9 4.5-9-4.5z M3 12l9 4.5 9-4.5 M3 16.5l9 4.5 9-4.5',
+    modsettings: 'M4 7h9 M17 7h3 M4 17h3 M11 17h9 M15 5v4 M9 15v4 M4 12h12 M20 12h0',
+    world: 'M3 6.5l6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5z M9 4v13.5 M15 6.5V20',
+    realmap: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0z M3.5 9h17 M3.5 15h17 M12 3c-2.6 3-3.5 6-3.5 9s.9 6 3.5 9 M12 3c2.6 3 3.5 6 3.5 9s-.9 6-3.5 9',
+    build: 'M12 3.5v10 M7.5 9.5l4.5 4.5 4.5-4.5 M4 14.5v4.5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4.5',
+    test: 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0z M10 8.3l5.6 3.7-5.6 3.7z',
+    debug: 'M9 8.5h6a3 3 0 0 1 3 3V14a6 6 0 0 1-12 0v-2.5a3 3 0 0 1 3-3z M9.2 8.5a2.8 2.8 0 0 1 5.6 0 M12 11.5V20 M6 13H3 M21 13h-3 M6.6 17.6L4.2 19.5 M17.4 17.6l2.4 1.9 M6.6 9.6L4.2 7.8 M17.4 9.6l2.4-1.8',
+    undo: 'M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+    redo: 'M15 14l5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+    open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    save: 'M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z M8 4v4.5h7V4 M8 20v-6h8v6',
+    files: 'M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6',
+  };
+  const ico = (name) => (ICONS[name] ? `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>` : '');
   const STORE = 'dzmm.project.v1', STORE_ASSETS = 'dzmm.assets.v1';
   const assets = new Map(); // asset path -> Uint8Array
   const ui = { sec: 'mod', item: 0, ov: 0, rec: 0, file: '',
     mapTool: 'move', mapCls: '', mapRmCls: '', mapRmR: 3, mapClearR: 30, mapZoneR: 100, mapView: {}, mapViewFor: '', mapSel: null };
   const STORE_DOC = 'dzmm.doc.v1', STORE_TYPES = 'dzmm.types.v1', STORE_EVENTS = 'dzmm.events.v1';
+  // the mod's files beside the page: hidden until you click Files (remembered)
+  const STORE_FILES = 'dzaio.files.shown';
+  try { ui.files = localStorage.getItem(STORE_FILES) === '1'; } catch (e) { ui.files = false; }
+  let appVersion = ''; // the Windows app's version, shown under the menu
   let P = load();
   let last = null;
   let lootDb = null; // a loaded types.xml: { file, list, map }
@@ -447,7 +480,11 @@
   function linesArea(label, key, arr, o = {}) {
     return `<label class="field ${o.half ? '' : 'wide'}"><span>${label}</span><textarea data-k="${key}" data-t="lines" ${o.mono ? 'class="mono" style="min-height:150px"' : ''} placeholder="${esc(o.ph || '')}" spellcheck="false">${esc((arr || []).join('\n'))}</textarea>${o.hint ? `<small class="hint">${o.hint}</small>` : ''}</label>`;
   }
-  const head = (title, text) => `<header><h1>${title}</h1>${text ? `<p>${text}</p>` : ''}</header>`;
+  // a page's title, with the part of the menu it's in above it
+  const head = (title, text) => {
+    const group = (NAV_GROUPS.find(([, ids]) => ids.includes(ui.sec)) || [''])[0];
+    return `<header>${group ? `<small class="kicker">${group}</small>` : ''}<h1>${title}</h1>${text ? `<p>${text}</p>` : ''}</header>`;
+  };
   const empty = (title, text, btn) => `<div class="empty"><b>${title}</b><p>${text}</p>${btn}</div>`;
 
   const filled = (a) => (a || []).filter((x) => String(x).trim());
@@ -513,7 +550,7 @@
 
   const R = {};
 
-  R.mod = () => `${head('Make a DayZ mod', 'Fill in the parts you want and leave the rest empty. The right-hand panel shows the real mod files as you go. When you\'re done, click <b>Build mod</b> to get a ready-to-use @mod folder with a packed .pbo' + (DESKTOP ? ', then test it in DayZ from the <b>Test in DayZ</b> page.' : '.'))}
+  R.mod = () => `${head('Make a DayZ mod', 'Fill in the parts you want and leave the rest empty. Click <b>Files</b> at the top to see the real mod files as you go. When you\'re done, click <b>Build mod</b> to get a ready-to-use @mod folder with a packed .pbo' + (DESKTOP ? ', then test it in DayZ from the <b>Test in DayZ</b> page.' : '.'))}
     <div class="card"><h3>Your mod</h3><div class="grid two">
       ${fld('Mod name', 'meta.name', P.meta.name, { hint: 'Letters, numbers and _ only. Used as the folder and class prefix.', on: 'name' })}
       ${fld('Author', 'meta.author', P.meta.author)}
@@ -754,13 +791,12 @@
     const loadBtns = DESKTOP
       ? `<button data-act="loot-server" ${paths && paths.server.ok ? '' : 'disabled title="Set your DayZ Server folder on Test in DayZ first"'}>${lootDb ? 'Reload' : 'Load'} from my server</button><button data-act="loot-pick">Open a types.xml…</button>`
       : '<button data-act="loot-pick">Open types.xml…</button>';
-    const filesBtn = `<button class="small ghost" data-act="loot-files">${ui.lootFiles ? 'Hide' : 'Show'} your mod's files</button>`;
     const src = lootDb
       ? `<p class="hint">${lootDb.list.length} item${lootDb.list.length === 1 ? '' : 's'} from <code>${esc(lootDb.file)}</code>. ${n} changed.</p>`
       : `<p class="hint">Load a types.xml to see every lootable item. ${DESKTOP ? 'It\'s in your server\'s <code>mpmissions\\&lt;mission&gt;\\db</code> folder.' : 'Find it in your server\'s <code>mpmissions/&lt;mission&gt;/db</code> folder.'}${n ? ` Your project already changes ${n} item${n > 1 ? 's' : ''}:` : ''}</p>`;
     if (!lootDb && !n) return h + `<div class="card wide"><h3>Loot table</h3>${src}<div class="row">${loadBtns}</div></div>`;
     const cats = [...new Set([...C.CATEGORIES, ...(lootDb ? lootDb.list.map((e) => e.category).filter(Boolean) : [])])].sort();
-    return h + `<div class="card wide"><h3>Loot table</h3>${src}<div class="row">${loadBtns}${filesBtn}</div>
+    return h + `<div class="card wide"><h3>Loot table</h3>${src}<div class="row">${loadBtns}</div>
       <div class="row" style="margin:14px 0 6px">
         <input type="search" data-on="lootq" value="${esc(lootUi.q)}" placeholder="Search class names" aria-label="Search class names" spellcheck="false" style="flex:1;min-width:180px">
         <select data-on="lootcat" aria-label="Category" style="width:auto"><option value="">All categories</option>${cats.map((c) => `<option ${c === lootUi.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
@@ -897,7 +933,7 @@
     const cmd = P.admin.enabled && P.admin.commands.car !== false;
     return head('Vehicles', 'Ready-to-drive cars and trucks at spots you choose: every wheel, door and part fitted, and fuel, oil, coolant and brake fluid full. A minute after the server starts, each spot without one gets a new vehicle.') + vehList() +
       `<div class="card wide"><h3>Add a vehicle</h3>
-        <div class="row">${G.VEHICLES.map((v) => `<button data-act="add-veh" data-v="${v.type}">+ ${esc(v.name)}</button>`).join('')}<span style="flex:1"></span><button class="small ghost" data-act="loot-files">${ui.lootFiles ? 'Hide' : 'Show'} your mod's files</button></div>
+        <div class="row">${G.VEHICLES.map((v) => `<button data-act="add-veh" data-v="${v.type}">+ ${esc(v.name)}</button>`).join('')}</div>
         <p class="hint" style="margin-top:8px">Quickest: <b>Map editor</b> → <b>Vehicle</b>, click where it should stand, then press Q or E to turn it.</p>
       </div>
       <div class="card wide"><h3>Your vehicles <span class="n">${P.vehicles.length}</span></h3>
@@ -1079,12 +1115,11 @@
       ? `<button data-act="ev-server" ${paths && paths.server.ok ? '' : 'disabled title="Set your DayZ Server folder on Test in DayZ first"'}>${evDb ? 'Reload' : 'Load'} from my server</button><button data-act="ev-pick">Open an events.xml…</button>`
       : '<button data-act="ev-pick">Open events.xml…</button>';
     const file = '<input type="file" id="evFile" accept=".xml,text/xml" data-on="evfile" hidden>';
-    const filesBtn = `<button class="small ghost" data-act="loot-files">${ui.lootFiles ? 'Hide' : 'Show'} your mod's files</button>`;
     const src = evDb
       ? `<p class="hint">${evDb.list.length} events from <code>${esc(evDb.file)}</code>. ${n} changed.</p>`
       : `<p class="hint">Load an events.xml to see every event. It's in your server's <code>mpmissions\\&lt;mission&gt;\\db</code> folder.${n ? ` Your project already changes ${n} event${n > 1 ? 's' : ''}:` : ''}</p>`;
     if (!evDb && !n) return h + `<div class="card wide"><h3>Events</h3>${src}<div class="row">${loadBtns}</div>${file}</div>`;
-    return h + `<div class="card wide"><h3>Events</h3>${src}<div class="row">${loadBtns}${filesBtn}</div>${file}
+    return h + `<div class="card wide"><h3>Events</h3>${src}<div class="row">${loadBtns}</div>${file}
       <div class="row" style="margin:14px 0 6px">
         <input type="search" data-on="evq" value="${esc(evUi.q)}" placeholder="Search events or what they spawn" aria-label="Search events" spellcheck="false" style="flex:1;min-width:180px">
         <select data-on="evgroup" aria-label="Kind of event" style="width:auto"><option value="">All kinds</option>${EV_GROUPS.map(([, g]) => `<option ${g === evUi.group ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
@@ -1441,7 +1476,7 @@
   R.world = () => {
     const key = picKey(), pic = !!mapImages[key];
     return head('Map editor', 'Change the map itself: place buildings and props, remove trees, rocks and buildings that are in the way, park vehicles, and drag safe zones, spawn points and airdrop points around. Everything is applied each time the server starts, so the map files stay untouched.') + vehList() +
-    `<div class="card wide"><div class="row end">${mapSelectHtml()}<button class="small ghost" data-act="loot-files" style="margin-left:auto">${ui.lootFiles ? 'Hide' : 'Show'} your mod's files</button></div>
+    `<div class="card wide"><div class="row end">${mapSelectHtml()}</div>
       <div class="tools" role="toolbar" aria-label="Map tools">${MAP_TOOLS.map(([id, label]) => `<button class="small" data-act="map-tool" data-v="${id}" aria-pressed="${mapTool() === id}">${label}</button>`).join('')}</div>
       <div id="mapOpts">${mapOptsHtml()}</div>
       <div class="mapwrap">
@@ -1527,8 +1562,7 @@
     loadMadeMaps();
     const h = head('Modded server', 'Run a DayZ server with Workshop mods (Community Framework, admin tools, traders, vehicles, maps…) together with your own mod. Pick the map and the mods; ' +
       (DESKTOP ? 'DayZ AIO puts them in your server folder with their keys and writes a start_server.bat.' : 'your build gets a start_server.bat and step-by-step instructions.'));
-    const on = `<div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start">${chk('modded.enabled', md.enabled, 'Make a modded server', 'Adds <code>server/start_server.bat</code> to your build' + (DESKTOP ? ' and loads these mods in Quick test.' : '.'), true)}
-      <button class="small ghost" data-act="loot-files">${ui.lootFiles ? 'Hide' : 'Show'} your mod's files</button></div></div>`;
+    const on = `<div class="card">${chk('modded.enabled', md.enabled, 'Make a modded server', 'Adds <code>server/start_server.bat</code> to your build' + (DESKTOP ? ' and loads these mods in Quick test.' : '.'), true)}</div>`;
     if (!md.enabled) {
       return h + on + `<div class="card"><h3>How it works</h3><ol class="hint" style="margin:0;padding-left:20px">
         <li>Turn it on, pick the map and add the mods: paste a Workshop link${DESKTOP ? ', or pick from the mods you\'ve downloaded in Steam' : ''}.</li>
@@ -1950,12 +1984,12 @@
   function renderNav() {
     const btn = ([id, label, n]) => {
       const c = n();
-      return `<button data-sec="${id}" aria-current="${ui.sec === id}">${label}${c !== '' && c !== 0 ? `<span class="n ${c === '!' ? 'bad' : ''}">${c}</span>` : ''}</button>`;
+      return `<button data-sec="${id}" aria-current="${ui.sec === id}">${ico(id)}<span class="nl">${label}</span>${c !== '' && c !== 0 ? `<span class="n ${c === '!' ? 'bad' : ''}">${c}</span>` : ''}</button>`;
     };
     nav.innerHTML = NAV_GROUPS.map(([group, ids]) => {
       const list = ids.filter((id) => DESKTOP || id !== 'test').map((id) => SECTIONS.find((s) => s[0] === id)).filter(Boolean);
       return list.length ? `<div class="navh">${group}</div>${list.map(btn).join('')}` : '';
-    }).join('');
+    }).join('') + (appVersion ? `<div class="navfoot">DayZ AIO ${esc(appVersion)}</div>` : '');
   }
   // ------------------------------------------------------------ what to do next (a short note at the top of each page)
   const NEXT_OFF = 'dzmm.nextstep.off';
@@ -2009,9 +2043,9 @@
 
   function renderEditor() {
     const y = window.scrollY;
-    // the loot table, the map and the mods list get the file preview's space
-    // (and Test in DayZ and Debug, which don't change the mod's files)
-    document.body.classList.toggle('wide', (['loot', 'world', 'modded', 'events', 'vehicles'].includes(ui.sec) && !ui.lootFiles) || ['realmap', 'modsettings', 'test', 'debug'].includes(ui.sec));
+    // the mod's files show beside the page when you ask for them (Files), except on pages that don't change them
+    document.body.classList.toggle('wide', !ui.files || NO_FILES.includes(ui.sec));
+    updateFilesBtn();
     editor.innerHTML = R[ui.sec]();
     const h = editor.querySelector(':scope > header');
     if (h) h.insertAdjacentHTML('afterend', nextHtml()); else editor.insertAdjacentHTML('afterbegin', nextHtml());
@@ -2025,6 +2059,21 @@
     if (ui.sec === 'loot' && DESKTOP && !lootDb && !lootTried && paths && paths.server.ok && paths.mission) { lootTried = true; A['loot-server'](); }
   }
   let lootTried = false;
+  const NO_FILES = ['realmap', 'modsettings', 'test', 'debug'];
+  function updateFilesBtn() {
+    const b = $('#filesBtn');
+    if (!b) return;
+    const none = NO_FILES.includes(ui.sec);
+    b.disabled = none;
+    b.setAttribute('aria-pressed', String(!none && ui.files));
+    b.dataset.tip = none ? 'This page doesn\'t change your mod\'s files, so there are none to show here.'
+      : ui.files ? 'Hide your mod\'s files.' : 'Show the files your mod is made of (config.cpp, types.xml and the rest) next to the page, updated as you change things.';
+  }
+  function setFiles(on) {
+    ui.files = !!on;
+    try { if (ui.files) localStorage.setItem(STORE_FILES, '1'); else localStorage.removeItem(STORE_FILES); } catch (e) { /* ignore */ }
+    renderEditor();
+  }
   function renderList() {
     const l = $('#list');
     if (!l) return;
@@ -2328,7 +2377,7 @@
       P.modded.enabled = true;
       renderEditor();
     },
-    'show-file': (v) => { ui.file = v; if (document.body.classList.contains('wide')) { ui.lootFiles = true; renderEditor(); } renderPreview(); toast('Showing ' + v.split('/').pop() + ' on the right'); },
+    'show-file': (v) => { ui.file = v; if (!ui.files) setFiles(true); renderPreview(); toast('Showing ' + v.split('/').pop() + ' on the right'); },
     'srv-setup': () => serverSetup(),
     'srv-start': async () => { const md = moddedLaunch(gen()); if (!md) return; await runStep('launch.server', md.server); pollServer(); },
     'srv-play': () => { const md = moddedLaunch(gen()); if (md) runStep('launch.game', md.game); },
@@ -2393,7 +2442,6 @@
       changed(true); renderEditor();
       toast(`Loaded ${lootDb.list.length} loot items`);
     },
-    'loot-files': () => { ui.lootFiles = !ui.lootFiles; renderEditor(); },
     'loot-page': (v) => { lootUi.page = +v; refreshLoot(); $('#lootTable').scrollIntoView({ block: 'start' }); },
     'loot-reset': (v) => { delete P.loot[v]; refreshLoot(); },
     'loot-mul': () => {
@@ -2511,7 +2559,7 @@
   // actions that don't change the project
   const VIEW_ONLY = new Set(['next-off', 'next-on', 'go', 'sel-item', 'sel-ov', 'sel-rec', 'build', 'save', 'open-recent', 'forget', 'choose-output', 'open-build',
     'open-file', 'sign', 'export-zip', 'choose-path', 'detect', 'install-server', 'install-game', 'prepare', 'launch-server', 'launch-game', 'launch-server-plain', 'launch-game-plain',
-    'logs', 'convert', 'del-item', 'clear-obj', 'loot-server', 'loot-pick', 'loot-files', 'loot-page', 'loot-mul', 'loot-life', 'loot-off', 'loot-reset-all',
+    'logs', 'convert', 'del-item', 'clear-obj', 'loot-server', 'loot-pick', 'loot-page', 'loot-mul', 'loot-life', 'loot-off', 'loot-reset-all',
     'cfg-load', 'cfg-save', 'cfg-clear', 'stop-server', 'restore-server', 'quick', 'quick-join', 'quick-cancel', 'publish', 'associate',
     'clear-rm', 'map-tool', 'map-fit', 'map-go', 'map-show', 'map-del', 'map-pic', 'map-pic-del', 'mod-link', 'ws-find', 'show-file',
     'srv-setup', 'srv-start', 'srv-play', 'map-initc', 'veh-map', 'ev-server', 'ev-pick', 'glob-load', 'glob-save', 'glob-clear', 'gc-check', 'gc-add', 'gc-discard']);
@@ -3088,6 +3136,14 @@
   }
 
   $('#buildBtn').addEventListener('click', build);
+  $('#filesBtn').addEventListener('click', () => setFiles(!ui.files));
+  $('#filesClose').addEventListener('click', () => setFiles(false));
+  document.querySelectorAll('[data-ico]').forEach((el) => el.insertAdjacentHTML('afterbegin', ico(el.dataset.ico)));
+  // the menu and the files stick under the top bar, whatever its height (it grows while a job runs)
+  const topBar = $('.top');
+  const setTop = () => document.documentElement.style.setProperty('--top', topBar.offsetHeight + 'px');
+  if (window.ResizeObserver) new ResizeObserver(setTop).observe(topBar);
+  setTop();
   $('#undoBtn').addEventListener('click', undo);
   $('#redoBtn').addEventListener('click', redo);
   $('#typesFile').addEventListener('change', (e) => {
@@ -3148,15 +3204,16 @@
     resetHistory();
     if (DESKTOP) {
       document.documentElement.classList.add('desktop');
-      $('#openBtn').textContent = 'Open…';
-      $('#saveBtn').textContent = 'Save';
-      $('#openBtn').title = 'Ctrl+O';
-      $('#saveBtn').title = 'Ctrl+S (Ctrl+Shift+S: save as)';
-      $('#buildBtn').textContent = 'Build mod';
-      $('#buildBtn').title = 'Ctrl+B';
+      $('#openBtn .bl').textContent = 'Open…';
+      $('#saveBtn .bl').textContent = 'Save';
+      $('#openBtn').title = 'Open a project you saved before (Ctrl+O)';
+      $('#saveBtn').title = 'Save this project (Ctrl+S; Ctrl+Shift+S: save as)';
+      $('#buildBtn .bl').textContent = 'Build mod';
+      $('#buildBtn').title = 'Check the mod and build it (Ctrl+B)';
       const s = await act(() => call('app.startup'));
       checkHealth(true);
       if (s) {
+        appVersion = s.version || '';
         paths = s.paths;
         associated = s.associated !== false;
         steamId = s.steamId || null;

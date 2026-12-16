@@ -34,6 +34,7 @@
     '#saveBtn': 'Save this project as a file, to work on it later or share it (Ctrl+S).',
     '#buildBtn': 'Build the mod: checks it, then makes the @mod folder with packed .pbo files (or a .zip in the browser).',
     '#copyBtn': 'Copy the file shown here, to paste it somewhere else.',
+    '#filesClose': 'Hide the files. The Files button at the top shows them again.',
 
     // Mod details
     'k:meta.author': 'Your name or your group\'s. Written into the mod\'s config.cpp and README.',
@@ -145,7 +146,6 @@
     'act:preset': (el) => 'Replace the loadout with the "' + el.dataset.v + '" example.',
     // Vehicles
     'act:add-veh': (el) => 'Add a ' + el.textContent.replace('+', '').trim() + ' to your vehicles, with all its parts.',
-    'act:loot-files': 'Show or hide the server files this page makes (on the right).',
     'k:vehicles.*.ori': 'Which way it faces, in degrees (0 is north, 90 east).',
     'k:vehicles.*.parts': 'The parts it spawns with, one class name per line (wheels, doors, battery, spark plug…).',
     'act:del-veh': 'Remove this vehicle.',
