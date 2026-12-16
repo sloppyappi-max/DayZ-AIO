@@ -146,7 +146,11 @@ public static partial class ConfigPatcher
     /// </summary>
     public static string Backup(string file)
     {
+        // The new name must sort after every backup already there: old ones in between get deleted, so a
+        // free name is not enough (it could land before the newest).
         var when = DateTime.Now;
+        var latest = Backups(file).Select(BackupTime).Where(x => x != null).Max();
+        if (latest is DateTime l && when <= l) when = l.AddMilliseconds(1);
         string bak;
         do
         {
@@ -157,6 +161,14 @@ public static partial class ConfigPatcher
         foreach (var extra in ExtraBackups(file))
             try { File.Delete(extra); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return bak;
+    }
+
+    static DateTime? BackupTime(string path)
+    {
+        var m = Regex.Match(Path.GetFileName(path), @"\.bak-(\d{8}-\d{6})(?:-(\d{3}))?$");
+        if (!m.Success || !DateTime.TryParseExact(m.Groups[1].Value, "yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var t)) return null;
+        return m.Groups[2].Success ? t.AddMilliseconds(int.Parse(m.Groups[2].Value)) : t;
     }
 
     /// <summary>How many of the newest backups of a file are kept (besides the oldest one, the original).</summary>

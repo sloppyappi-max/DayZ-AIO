@@ -68,6 +68,13 @@ public class AppFilesTests
         Assert.Equal(first, left[0]);
         Assert.Equal("original", File.ReadAllText(left[0]));
         Assert.Equal("change 8", File.ReadAllText(left[^1]));
+
+        // A newer name already there (the clock moved back, or a free name between two kept ones): the next one still goes last.
+        File.WriteAllText($"{f}.bak-{DateTime.Now.AddHours(1):yyyyMMdd-HHmmss-fff}", "later");
+        File.WriteAllText(f, "after");
+        var next = ConfigPatcher.Backup(f);
+        Assert.Equal(next, ConfigPatcher.Backups(f)[^1]);
+        Assert.Equal("original", File.ReadAllText(ConfigPatcher.Backups(f)[0]));
     }
 
     [Fact]
