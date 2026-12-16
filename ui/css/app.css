@@ -647,3 +647,33 @@ td details:not(.more) > summary { display: inline-flex; }
 /* the top bar's job line: the name and the percentage keep their room, the step text gives way */
 .tj-pct, .tj-clock, .tj-row > button { flex: none; }
 .tj-row > b { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------------------------------------------------------------- Files on this PC */
+.fs-row { display: grid; grid-template-columns: 22px minmax(150px, 1fr) minmax(0, 2.3fr) 96px 146px; gap: 12px; align-items: start;
+  padding: 10px 0; border-top: 1px solid var(--line); }
+.fs-row.tidy { grid-template-columns: minmax(170px, 1fr) minmax(0, 2.3fr) 96px 90px; }
+.card > h3 + .fs-row, .fs-place .hint + .fs-row, .row + .fs-row.tidy, .msg + .fs-row.tidy { border-top: 0; }
+.fs-row > .ico { margin-top: 2px; color: var(--khaki); }
+.fs-nm { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fs-nm b { word-break: break-word; }
+.fs-wh { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--mute); font-size: 13.5px; }
+.fs-sz { text-align: right; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; gap: 2px; }
+.fs-sz small { color: var(--mute); }
+.fs-bt { display: flex; gap: 6px; justify-content: flex-end; }
+.fs-state { font-weight: 600; }
+.fs-state.ok { color: var(--ok); }
+.fs-state.warn { color: var(--warn); }
+.fs-state.info { color: var(--khaki); }
+.fs-files summary { cursor: pointer; color: var(--khaki); font-size: 13px; }
+.fs-files ul { margin: 6px 0 0; padding-left: 18px; max-height: 220px; overflow: auto; }
+.fs-files code { font-size: 12px; word-break: break-all; }
+.fs-where { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.fs-where code { word-break: break-all; }
+.card .msg .grow { flex: 1; }
+.fs-check > .msg { display: flex; gap: 12px; align-items: center; }
+@media (max-width: 900px) {
+  .fs-row, .fs-row.tidy { grid-template-columns: minmax(0, 1fr) auto; }
+  .fs-row > .ico { display: none; }
+  .fs-wh { grid-column: 1 / -1; grid-row: 2; }
+  .fs-bt { grid-column: 1 / -1; justify-content: flex-start; }
+}

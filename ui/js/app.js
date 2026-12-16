@@ -31,6 +31,7 @@
     open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
     save: 'M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z M8 4v4.5h7V4 M8 20v-6h8v6',
     files: 'M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6',
+    storage: 'M3 13.5h18V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z M3 13.5L6.2 5h11.6L21 13.5 M7 16.8h.01 M11 16.8h6',
   };
   const ico = (name) => (ICONS[name] ? `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>` : '');
   const STORE = 'dzmm.project.v1', STORE_ASSETS = 'dzmm.assets.v1';
@@ -70,7 +71,8 @@
   // more. A fix that closes something of the user's asks first.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const NO_RETRY = new Set(['ui.ask', 'debug.log', 'app.state', 'app.close', 'server.stop', 'server.status', 'game.close', 'paths.detect',
-    'paths.choose', 'health.check', 'shell.url', 'shell.open', 'realmap.state', 'realmap.cancel', 'debug.findStop', 'debug.copy']);
+    'paths.choose', 'health.check', 'shell.url', 'shell.open', 'realmap.state', 'realmap.cancel', 'debug.findStop', 'debug.copy',
+    'files.scan', 'files.clean', 'files.remove', 'files.backupKeys']);
   const PROGRAM = { dayz: 'DayZ', server: 'DayZ Server', tools: 'DayZ Tools' };
   // a wait for something the user does (mounting P: in DayZ Tools…) ends early when they click Stop
   let waitGen = 0;
@@ -196,6 +198,7 @@
   }
   // the Debug page: what went wrong (filled from the desktop app), and errors on the page itself
   let dbg = null, dbgCrash = null, dbgCheck = null, dbgBusy = false;
+  let fsr = null, fsBusy = false, fsLog = []; // Files on this PC: the last look through the folders, and what the clean-ups did
   const dbgFind = { running: false, repairing: false, text: '', fraction: 0, result: null, repair: null };
   const pageErrors = [];
   function pageError(what, err) {
@@ -518,7 +521,7 @@
     ['Mod', ['mod', 'items', 'tweaks', 'crafting', 'scripts', 'assets']],
     ['Server', ['gameplay', 'loadout', 'vehicles', 'admin', 'loot', 'events', 'server', 'modded', 'modsettings']],
     ['Map', ['world', 'realmap']],
-    ['Finish', ['build', 'test', 'debug']],
+    ['Finish', ['build', 'test', 'debug', 'storage']],
   ];
   const SECTIONS = [
     ['mod', 'Mod details', () => ''],
@@ -546,6 +549,7 @@
     ['build', 'Build & export', () => (last && last.errors.length ? '!' : '')],
     ['test', 'Test in DayZ', () => (paths && !(paths.dayz.ok && paths.server.ok) ? '!' : '')],
     ['debug', 'Debug', () => (dbgCrash ? '!' : '')],
+    ['storage', 'Files on this PC', () => (fsr && !fsr.failed && fsProblems(fsr).some((x) => x.kind !== 'ok') ? '!' : '')],
   ];
 
   const R = {};
@@ -1981,13 +1985,80 @@
 
   // ------------------------------------------------------------ render
   const nav = $('#nav'), editor = $('#editor');
+
+  // ------------------------------------------------------------ Files on this PC
+  const fmtSize = (b) => (b < 1024 ? `${b} bytes` : b < 1048576 ? `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB` : b < 1073741824 ? `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} MB` : `${(b / 1073741824).toFixed(2)} GB`);
+  /** What the page should point out first: [{ kind: 'w'|'ok'|'e', text, act?, label? }] */
+  function fsProblems(r) {
+    const out = [];
+    const items = r.places.flatMap((p) => p.items.map((i) => Object.assign({ place: p.title.charAt(0).toLowerCase() + p.title.slice(1) }, i)));
+    if (r.keys.count && r.keys.needsCopy) {
+      out.push({ kind: 'w', text: r.keys.backedUp ? `You have a new signing key since your last copy (${r.keys.backedUp}). Copy them again so a new PC can still sign your mods.`
+        : `Your ${r.keys.count === 1 ? 'signing key has' : r.keys.count + ' signing keys have'} no copy anywhere else yet. If this PC breaks, servers won't accept new builds of your mods without it.`, act: 'fs-keys', label: 'Back up my keys…' });
+    } else if (r.keys.count) out.push({ kind: 'ok', text: `Your signing keys were copied on ${r.keys.backedUp}.` });
+    items.filter((i) => i.state === 'warn').forEach((i) => out.push({ kind: 'w', text: `${i.name} in ${i.place}: ${i.note}`, act: 'go', v: 'test', label: 'Test in DayZ' }));
+    const left = r.tidies.find((t) => t.id === 'leftovers');
+    if (left && left.count) out.push({ kind: 'w', text: `${left.count} leftover${left.count === 1 ? '' : 's'} of stopped jobs (${fmtSize(left.size)}).`, act: 'fs-clean', v: 'leftovers', label: 'Remove them' });
+    const orphans = items.filter((i) => i.kind === 'installed' && i.removable);
+    if (orphans.length) {
+      const one = orphans.length === 1;
+      out.push({ kind: 'w', text: `${orphans.map((i) => `${i.name} (in ${i.place})`).join(', ')}: ${one ? 'an old copy of a mod' : 'old copies of mods'} you no longer have a build of. Remove ${one ? 'it' : 'them'} below if you don't use ${one ? 'it' : 'them'} any more.` });
+    }
+    if (!out.some((x) => x.kind !== 'ok')) out.push({ kind: 'ok', text: 'Everything looks tidy: no leftovers, and every mod the app installed is the same as its build.' });
+    return out;
+  }
+  function loadFiles() {
+    if (fsBusy) return;
+    fsBusy = true;
+    call('files.scan').then((r) => { fsr = r; }).catch((e) => { fsr = { failed: e.message }; })
+      .finally(() => { fsBusy = false; renderNav(); if (ui.sec === 'storage') renderEditor(); });
+  }
+  const KIND_ICON = { build: 'build', map: 'realmap', projects: 'open', keys: 'admin', downloads: 'realmap', installed: 'mod', link: 'modded', logs: 'debug', backups: 'save', mission: 'world', ce: 'loot', saved: 'scripts', workdrive: 'world', leftover: 'debug' };
+  function fsItem(i) {
+    const st = i.state ? `<small class="fs-state ${esc(i.state)}">${i.state === 'ok' ? '✓ ' : i.state === 'warn' ? '! ' : ''}${esc(i.note)}</small>` : '';
+    const files = i.files && i.files.length ? `<details class="fs-files"><summary>${i.files.length === i.count || !i.count ? i.files.length : i.files.length + ' of ' + i.count} file${i.files.length === 1 ? '' : 's'}</summary><ul>${i.files.map((f) => `<li><code>${esc(f)}</code></li>`).join('')}</ul></details>` : '';
+    const when = i.changed ? `<small class="hint">${esc(i.changed)}</small>` : '';
+    return `<div class="fs-row">${ico(KIND_ICON[i.kind] || 'files')}<div class="fs-nm"><b>${esc(i.name).replace(/\\/g, '\\<wbr>')}</b>${when}</div>
+      <div class="fs-wh"><span>${esc(i.what)}</span>${st}${files}</div>
+      <div class="fs-sz">${i.kind === 'link' ? '' : fmtSize(i.size)}${i.count > 1 ? `<small>${i.count.toLocaleString()} files</small>` : ''}</div>
+      <div class="fs-bt"><button class="small ghost" data-act="open-file" data-v="${esc(i.path)}">Open</button>${i.removable ? `<button class="small ghost danger" data-act="fs-remove" data-v="${esc(i.path)}">Remove</button>` : ''}</div></div>`;
+  }
+  R.storage = () => {
+    const h = head('Files on this PC', 'Everything DayZ AIO keeps or has put on your PC: where it is, how big it is, and whether the mods it installed match your builds. <b>Open</b> shows a folder in File Explorer. The app removes its own leftovers by itself; the clean-ups below free more space.');
+    if (!DESKTOP) return h + '<div class="card"><h3>In the browser</h3><p class="hint">The web version puts nothing on your PC: your project stays in this browser, and the only files are the .zip files you download. The Windows app has this page to show everything it keeps.</p></div>';
+    if (!fsr) { loadFiles(); return h + '<div class="card"><p class="hint">Looking through the folders…</p></div>'; }
+    if (fsr.failed) return h + `<div class="msg e">Couldn't look through the folders: ${esc(fsr.failed)}</div><button data-act="fs-refresh">Try again</button>`;
+    const r = fsr;
+    const checks = fsProblems(r).map((x) => `<div class="msg ${x.kind}"><span class="grow">${esc(x.text)}</span>${x.act ? `<button class="small ${x.act === 'fs-keys' ? 'primary' : ''}" data-act="${x.act}" ${x.v ? `data-v="${esc(x.v)}"` : ''}>${esc(x.label)}</button>` : ''}</div>`).join('');
+    const tidies = r.tidies.map((t) => `<div class="fs-row tidy"><div class="fs-nm"><b>${esc(t.title)}</b>${t.safe ? '<small class="hint">also done by itself</small>' : ''}</div>
+      <div class="fs-wh"><span>${esc(t.what)}</span>${t.paths && t.paths.length ? `<details class="fs-files"><summary>What it removes</summary><ul>${t.paths.map((x) => `<li><code>${esc(x)}</code></li>`).join('')}${t.count > t.paths.length ? `<li>…and ${t.count - t.paths.length} more</li>` : ''}</ul></details>` : ''}</div>
+      <div class="fs-sz">${t.count ? fmtSize(t.size) : ''}<small>${t.count ? t.count.toLocaleString() + (t.id === 'downloads' ? ' folder' : ' item' + (t.count === 1 ? '' : 's')) : 'nothing'}</small></div>
+      <div class="fs-bt"><button class="small" data-act="fs-clean" data-v="${esc(t.id)}" ${t.count ? '' : 'disabled'}>${t.id === 'downloads' ? 'Clear' : 'Clean up'}</button></div></div>`).join('');
+    const safeCount = r.tidies.filter((t) => ['leftovers', 'backups', 'logs'].includes(t.id)).reduce((a, t) => a + t.count, 0);
+    const places = r.places.map((p) => `<div class="card fs-place"><h3>${esc(p.title)} <span class="n">${fmtSize(p.size)}</span></h3>
+      <div class="fs-where"><code>${esc(p.path)}</code>${p.found ? `<button class="small ghost" data-act="open-file" data-v="${esc(p.path)}">Open</button>` : '<small class="hint">not made yet</small>'}</div>
+      <p class="hint">${esc(p.what)}</p>
+      ${p.items.length ? p.items.map(fsItem).join('') : '<p class="hint">Nothing here.</p>'}
+      ${p.id === 'output' && p.items.some((i) => i.kind === 'map') ? '<p class="hint">Delete a map on the <b>Real-world map</b> page (it knows when one is busy).</p>' : ''}</div>`).join('');
+    return h + `<div class="card fs-check"><h3>Check</h3>${checks}
+        <div class="row"><button class="small ghost" data-act="fs-refresh">Look again</button><button class="small ghost" data-act="fs-keys">Back up my keys…</button>
+        <small class="hint grow" style="text-align:right">${r.places.length} places, ${fmtSize(r.total)} in all</small></div></div>
+      <div class="card"><h3>Clean up</h3>
+        <div class="row"><button class="primary" data-act="fs-clean" data-v="all" ${safeCount ? '' : 'disabled'}>Clean up leftovers, old backups and old logs</button><span class="hint">Your mods, maps, projects and keys are never touched.</span></div>
+        ${fsLog.length ? `<div class="msg ok" role="status">${fsLog.map((x) => esc(x)).join('<br>')}</div>` : ''}
+        ${tidies}</div>
+      ${places}
+      <div class="card"><h3>Windows settings</h3><p class="hint">${r.associated ? 'Double-clicking a .dzmod project opens it in DayZ AIO (a setting for your Windows user only, nothing else).' : 'Nothing: DayZ AIO doesn\'t change Windows settings, start with Windows or install anything.'}</p>
+        ${r.associated ? '' : '<div class="row"><button class="small" data-act="associate">Open .dzmod files with DayZ AIO</button></div>'}</div>`;
+  };
+
   function renderNav() {
     const btn = ([id, label, n]) => {
       const c = n();
       return `<button data-sec="${id}" aria-current="${ui.sec === id}">${ico(id)}<span class="nl">${label}</span>${c !== '' && c !== 0 ? `<span class="n ${c === '!' ? 'bad' : ''}">${c}</span>` : ''}</button>`;
     };
     nav.innerHTML = NAV_GROUPS.map(([group, ids]) => {
-      const list = ids.filter((id) => DESKTOP || id !== 'test').map((id) => SECTIONS.find((s) => s[0] === id)).filter(Boolean);
+      const list = ids.filter((id) => DESKTOP || !['test', 'storage'].includes(id)).map((id) => SECTIONS.find((s) => s[0] === id)).filter(Boolean);
       return list.length ? `<div class="navh">${group}</div>${list.map(btn).join('')}` : '';
     }).join('') + (appVersion ? `<div class="navfoot">DayZ AIO ${esc(appVersion)}</div>` : '');
   }
@@ -1995,7 +2066,7 @@
   const NEXT_OFF = 'dzmm.nextstep.off';
   const nextOff = () => { try { return localStorage.getItem(NEXT_OFF) === '1'; } catch (e) { return false; } };
   // how many parts of the mod are filled in (the menu's counts, without the pages that aren't part of the mod)
-  const contentCount = () => SECTIONS.filter(([id]) => !['mod', 'build', 'test', 'realmap', 'modsettings'].includes(id))
+  const contentCount = () => SECTIONS.filter(([id]) => !['mod', 'build', 'test', 'realmap', 'modsettings', 'debug', 'storage'].includes(id))
     .map(([, , n]) => n()).filter((c) => c !== '' && c !== 0 && c !== '!').length;
   /** { text, label, act, v } for the page shown, or null when there's nothing to suggest. */
   function nextStep() {
@@ -2013,7 +2084,7 @@
       modsettings: DESKTOP && paths && !paths.server.ok && { text: 'First tell the app where your DayZ Server is, on Test in DayZ.', label: 'Go there', act: 'go', v: 'test' },
     }[sec];
     if (page) return page;
-    if (sec === 'realmap' || sec === 'modsettings') return null; // they guide you themselves
+    if (sec === 'realmap' || sec === 'modsettings' || sec === 'storage') return null; // they guide you themselves
     if (!n) return sec === 'mod'
       ? { text: 'Start here: name your mod, then click below what it should do. Or start from an example under New from template (at the top).' }
       : sec === 'build' || sec === 'test' ? { text: 'Your mod doesn\'t do anything yet. Choose what it should do on Mod details first.', label: 'Mod details', act: 'go', v: 'mod' } : null;
@@ -2059,7 +2130,7 @@
     if (ui.sec === 'loot' && DESKTOP && !lootDb && !lootTried && paths && paths.server.ok && paths.mission) { lootTried = true; A['loot-server'](); }
   }
   let lootTried = false;
-  const NO_FILES = ['realmap', 'modsettings', 'test', 'debug'];
+  const NO_FILES = ['realmap', 'modsettings', 'test', 'debug', 'storage'];
   function updateFilesBtn() {
     const b = $('#filesBtn');
     if (!b) return;
@@ -2140,6 +2211,33 @@
     return res;
   }
   const A = {
+    'fs-refresh': () => { fsr = null; fsLog = []; renderEditor(); },
+    'fs-clean': async (v) => {
+      const t = fsr && fsr.tidies ? fsr.tidies.find((x) => x.id === v) : null;
+      if (v === 'downloads' && !(await ask(`Clear the map downloads (${fmtSize(t ? t.size : 0)})? The next map you make downloads its heights, map data and pictures again, which takes longer.`))) return;
+      const r = await act(() => call('files.clean', { id: v }));
+      if (!r) return;
+      fsr = r.report; fsLog = r.log;
+      toast(r.log[0] || 'Cleaned up');
+      renderNav(); renderEditor();
+    },
+    'fs-remove': async (v) => {
+      const it = fsr && fsr.places ? fsr.places.flatMap((p) => p.items).find((i) => i.path === v) : null;
+      const name = it ? `${it.name} (${fmtSize(it.size)})` : v;
+      if (!(await ask(`Remove ${name}?\n\n${v}\n\nIt goes for good (not to the Recycle Bin).`))) return;
+      const r = await act(() => call('files.remove', { path: v }));
+      if (!r) return;
+      fsr = r.report; fsLog = r.log;
+      toast(r.log[0]);
+      renderNav(); renderEditor();
+    },
+    'fs-keys': async () => {
+      const r = await act(() => call('files.backupKeys'));
+      if (!r) return;
+      fsr = r.report; fsLog = r.log;
+      notify(r.log[0]); toast('Copied your signing keys');
+      renderNav(); if (ui.sec === 'storage') renderEditor();
+    },
     'dbg-refresh': () => { dbg = null; dbgCrash = null; renderEditor(); renderNav(); },
     'dbg-check': async () => {
       const m = (editor.querySelector('#dbgMission') || {}).value;
@@ -2536,7 +2634,7 @@
     publish: () => runStep('tools.publisher'),
     associate: async () => {
       const r = await act(() => call('app.associate'));
-      if (r) { associated = r.associated; renderEditor(); toast('.dzmod files now open in DayZ AIO'); }
+      if (r) { associated = r.associated; if (fsr && !fsr.failed) fsr.associated = r.associated; renderEditor(); toast('.dzmod files now open in DayZ AIO'); }
     },
     'launch-server-plain': async () => { await runStep('launch.server', { vanilla: true }); pollServer(); },
     'launch-game-plain': () => runStep('launch.game', { vanilla: true }),
@@ -2561,7 +2659,7 @@
     'open-file', 'sign', 'export-zip', 'choose-path', 'detect', 'install-server', 'install-game', 'prepare', 'launch-server', 'launch-game', 'launch-server-plain', 'launch-game-plain',
     'logs', 'convert', 'del-item', 'clear-obj', 'loot-server', 'loot-pick', 'loot-page', 'loot-mul', 'loot-life', 'loot-off', 'loot-reset-all',
     'cfg-load', 'cfg-save', 'cfg-clear', 'stop-server', 'restore-server', 'quick', 'quick-join', 'quick-cancel', 'publish', 'associate',
-    'clear-rm', 'map-tool', 'map-fit', 'map-go', 'map-show', 'map-del', 'map-pic', 'map-pic-del', 'mod-link', 'ws-find', 'show-file',
+    'fs-refresh', 'fs-clean', 'fs-remove', 'fs-keys', 'clear-rm', 'map-tool', 'map-fit', 'map-go', 'map-show', 'map-del', 'map-pic', 'map-pic-del', 'mod-link', 'ws-find', 'show-file',
     'srv-setup', 'srv-start', 'srv-play', 'map-initc', 'veh-map', 'ev-server', 'ev-pick', 'glob-load', 'glob-save', 'glob-clear', 'gc-check', 'gc-add', 'gc-discard']);
 
   editor.addEventListener('click', (e) => {

@@ -11,6 +11,8 @@ public sealed class AppSettings
     public string? ToolsDir { get; set; }
     public string? OutputDir { get; set; }
     public string? Mission { get; set; }
+    /// <summary>When the signing keys were last copied somewhere safe (Files on this PC → Back up my keys).</summary>
+    public DateTime? KeysBackedUp { get; set; }
     public List<string> Recent { get; set; } = new();
 
     public static string DefaultFolder { get; } =

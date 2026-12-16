@@ -85,6 +85,9 @@ internal sealed partial class Bridge
                 // the output folder in order (Mods, Maps, Projects), with what older versions put elsewhere moved in
                 var moved = await Task.Run(OrganizeOutput);
                 var notes = MergeKeys().ToList();
+                // the app's own leftovers (stopped jobs) and old backups of server files go by themselves
+                var tidied = await Task.Run(AutoTidyFiles);
+                if (tidied.Count > 0) notes.Add(new { text = "Tidied up: " + string.Join(" ", tidied) + " (Files on this PC shows everything the app keeps.)", kind = "ok" });
                 if (moved.Count > 0)
                     notes.Add(new { text = $"Tidied your DayZ AIO folder ({_settings.EffectiveOutputDir}): builds are in Mods, maps in Maps, projects in Projects. {string.Join(" ", moved)}", kind = "ok" });
                 return new { version = typeof(Bridge).Assembly.GetName().Version?.ToString(3), paths = PathsInfo(), open, openError, associated = IsAssociated(), steamId = SteamLocator.CurrentUserId(SteamPath()), keyNotes = notes };
@@ -555,6 +558,8 @@ internal sealed partial class Bridge
                 return await HandleRealMap(cmd, a);
             case var dbg when dbg.StartsWith("debug.", StringComparison.Ordinal):
                 return await HandleDebug(cmd, a);
+            case var f when f.StartsWith("files.", StringComparison.Ordinal):
+                return await HandleFiles(cmd, a);
             case var h when h.StartsWith("health.", StringComparison.Ordinal) || h == "game.close":
                 return await HandleHealth(cmd, a);
             default:

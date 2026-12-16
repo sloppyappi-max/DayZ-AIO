@@ -334,7 +334,8 @@ YourMod\
 ```
 
 - Your private signing key is kept in `%AppData%\DayZAIO\keys`, never in the mod folder. Back it up:
-  you need the same key to sign updates for servers that already have your `.bikey`. See [Signing keys](#signing-keys).
+  you need the same key to sign updates for servers that already have your `.bikey` (**Files on this PC** → **Back up my
+  keys…** copies them to a folder you pick). See [Signing keys](#signing-keys).
 - Settings (your DayZ folders, recent projects) are in `%AppData%\DayZAIO\settings.json`.
 
 ### Signing keys
@@ -457,6 +458,10 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
   updated as you change things. Click a file to read it, **Copy** to copy it, ✕ to hide them again. They're hidden
   until you click Files, and the app remembers. Pages that don't change your mod's files (Mod settings, Real-world
   map, Test in DayZ, Debug) have none to show.
+- **Files on this PC** (in the menu under Finish): every file the app keeps or has put on your PC, with sizes and
+  **Open** buttons. It checks that the mods it installed in DayZ Server and DayZ match your builds, finds leftovers,
+  copies your signing keys somewhere safe (**Back up my keys…**) and cleans up old backups, old server logs and
+  downloads. Your mods, maps, projects and keys are never removed by a clean-up.
 - **Next**: a note at the top of each page says what to do next, with a button that does it: on an empty project,
   where to start; on a page with nothing in it yet, how to fill it; then fixing problems, building, saving and
   testing in game. On the Real-world map page it leads from picking a place to making, packing and playing the map.

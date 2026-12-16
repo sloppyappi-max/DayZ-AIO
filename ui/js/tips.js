@@ -24,6 +24,8 @@
     realmap: 'Make a whole new DayZ map from any real place: real hills, roads, buildings, woods and water.',
     build: 'Check the mod for mistakes and build it: a ready @mod folder with packed .pbo files, or a .zip.',
     test: 'Start DayZ and a local test server with your mod, to try it in game.',
+    debug: 'What went wrong and where: the server\'s and the game\'s logs, crash files, the app\'s own errors and a report to copy.',
+    storage: 'Every file DayZ AIO keeps or put on your PC, where it is and how big, with clean-ups and a copy of your signing keys.',
   };
   // controls by id or data attribute value (numbers in keys like items.3.name are written *)
   const TIPS = {
@@ -35,6 +37,15 @@
     '#buildBtn': 'Build the mod: checks it, then makes the @mod folder with packed .pbo files (or a .zip in the browser).',
     '#copyBtn': 'Copy the file shown here, to paste it somewhere else.',
     '#filesClose': 'Hide the files. The Files button at the top shows them again.',
+    'act:fs-refresh': 'Look through the folders again (after you changed something outside the app).',
+    'act:fs-keys': 'Copy your signing keys to a folder you pick (a USB stick or a cloud folder is best), so another PC can sign your mods the same way.',
+    'act:fs-remove': 'Remove this for good. Only things DayZ AIO made can be removed here.',
+    'act:fs-clean=all': 'Removes leftovers of stopped jobs, the old backups of server files (the first and newest are kept) and server logs older than a week.',
+    'act:fs-clean=leftovers': 'Removes what a stopped scan, navmesh or check left in your folders.',
+    'act:fs-clean=backups': 'Keeps each server file\'s first backup (how it was before DayZ AIO) and its newest ones, and removes the rest.',
+    'act:fs-clean=logs': 'Removes DayZ Server\'s logs older than a week. The newest stay for the Debug page.',
+    'act:fs-clean=downloads': 'Removes the downloaded heights, map data and satellite pictures. The next map you make downloads them again.',
+    'act:fs-clean=modbackups': 'Removes Mod settings backups older than a month.',
 
     // Mod details
     'k:meta.author': 'Your name or your group\'s. Written into the mod\'s config.cpp and README.',

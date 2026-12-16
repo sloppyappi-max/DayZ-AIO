@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace DayZAIO.Core;
 
 /// <summary>Small, careful edits to the server's own files. Callers make a backup first.</summary>
-public static class ConfigPatcher
+public static partial class ConfigPatcher
 {
     /// <summary>
     /// Makes sure cfgeconomycore.xml has &lt;ce folder="..."&gt; listing each file (types.xml, cfgspawnabletypes.xml…).
@@ -141,7 +141,8 @@ public static class ConfigPatcher
     /// <summary>
     /// Copies a file to name.bak-yyyyMMdd-HHmmss-fff next to it and returns the backup path. An older backup is
     /// never overwritten: two changes moments apart (the map, then test settings) each keep their own, so the
-    /// first one still holds the original file. The names sort oldest to newest.
+    /// first one still holds the original file. The names sort oldest to newest. Only the oldest (the file as it
+    /// was before DayZ AIO first changed it) and the newest <see cref="KeepBackups"/> are kept.
     /// </summary>
     public static string Backup(string file)
     {
@@ -153,6 +154,30 @@ public static class ConfigPatcher
             when = when.AddMilliseconds(1);
         } while (File.Exists(bak));
         File.Copy(file, bak, overwrite: false);
+        foreach (var extra in ExtraBackups(file))
+            try { File.Delete(extra); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return bak;
     }
+
+    /// <summary>How many of the newest backups of a file are kept (besides the oldest one, the original).</summary>
+    public const int KeepBackups = 5;
+
+    /// <summary>A file's backups, oldest first.</summary>
+    public static List<string> Backups(string file)
+    {
+        var dir = Path.GetDirectoryName(file)!;
+        if (!Directory.Exists(dir)) return new();
+        return Directory.GetFiles(dir, Path.GetFileName(file) + ".bak-*").Where(f => BackupName().IsMatch(Path.GetFileName(f)))
+            .OrderBy(f => f, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>The backups that are neither the oldest (the original) nor among the newest <paramref name="keep"/>.</summary>
+    public static List<string> ExtraBackups(string file, int keep = KeepBackups)
+    {
+        var all = Backups(file);
+        return all.Count <= keep + 1 ? new() : all.Skip(1).Take(all.Count - 1 - keep).ToList();
+    }
+
+    [GeneratedRegex(@"\.bak-\d{8}-\d{6}(-\d{3})?$")]
+    private static partial Regex BackupName();
 }
