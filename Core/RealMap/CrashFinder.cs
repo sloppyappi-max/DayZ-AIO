@@ -78,18 +78,24 @@ public static class CrashFinder
     /// </summary>
     public static void Build(string mapMission, string vanilla, IEnumerable<Part> swapped, string outDir)
     {
+        CopyMission(mapMission, outDir);
+        Swap(outDir, vanilla, swapped);
+        MissionWriter.Repair(outDir, vanilla);
+    }
+
+    /// <summary>Copies a mission's files into outDir, without its saved world (the storage_ folders).</summary>
+    public static void CopyMission(string missionDir, string outDir)
+    {
         Directory.CreateDirectory(outDir);
-        foreach (var file in Directory.EnumerateFiles(mapMission, "*", SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(missionDir, "*", SearchOption.AllDirectories))
         {
-            var rel = Path.GetRelativePath(mapMission, file);
+            var rel = Path.GetRelativePath(missionDir, file);
             var top = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
             if (top.StartsWith("storage_", StringComparison.OrdinalIgnoreCase)) continue;
             var dest = Path.Combine(outDir, rel);
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             File.Copy(file, dest, true);
         }
-        Swap(outDir, vanilla, swapped);
-        MissionWriter.Repair(outDir, vanilla);
     }
 
     /// <summary>Puts DayZ's files of these parts into a mission in place of its own (its own files of a part go first).</summary>
@@ -205,8 +211,11 @@ public static class CrashFinder
     /// <summary>One loot tiers file to try: DayZ's, with the map's own cells for these usage and value bits (in the area, or everywhere).</summary>
     public sealed record FlagTrial(uint UsageMask, uint ValueMask, Area? Region);
 
-    /// <summary>The loot flag found (null when none was), where on the map (null when it isn't one place), what it means, and the runs.</summary>
-    public sealed record FlagResult(string? Flag, Area? Region, string Summary, List<Run> Runs);
+    /// <summary>
+    /// The loot flag found (null when none was), where on the map (null when it isn't one place), what it means, the
+    /// runs, and whether the map's own file (as the app repairs it) loaded with Chernarus's copies of the other files.
+    /// </summary>
+    public sealed record FlagResult(string? Flag, Area? Region, string Summary, List<Run> Runs, bool Loads = false);
 
     /// <summary>Writes DayZ's loot tiers file with the map's own cells for the trial's bits in its area.</summary>
     public static void MixFlags(LootTiers.FlagLayers ours, LootTiers.FlagLayers theirs, FlagTrial t, string outFile)
@@ -249,7 +258,7 @@ public static class CrashFinder
             runs.Add(new Run(label, new List<string> { "areaflags" }, o, detail));
             return o;
         }
-        FlagResult Done(string summary, string? flag = null, Area? region = null) => new(flag, region, summary, runs);
+        FlagResult Done(string summary, string? flag = null, Area? region = null, bool loads = false) => new(flag, region, summary, runs, loads);
         const string tooLong = "DayZ Server took too long to load, so looking inside the loot tiers file stopped.";
         if (!Mixable(ours, theirs)) return Done("The map's loot tiers file isn't laid out like Chernarus's, so they can't be mixed.");
 
@@ -270,7 +279,7 @@ public static class CrashFinder
         if (start == Outcome.Crashed) return Done("With Chernarus's loot tiers file it crashes too now, so the cause isn't inside the loot tiers file.");
         var all = await Try(Of(items), "Loot tiers: Chernarus's file with every one of the map's own flags");
         if (all == Outcome.TooLong) return Done(tooLong);
-        if (all == Outcome.Loaded) return Done("Chernarus's loot tiers file with every flag of the map's own put in loads, so no flag was found.");
+        if (all == Outcome.Loaded) return Done("Chernarus's loot tiers file with every flag of the map's own put in loads (as the app repairs it now), so no flag was found.", loads: true);
 
         var c = items;
         bool tested = true;
@@ -324,6 +333,234 @@ public static class CrashFinder
                 return Done($"Found the loot flag: the map's own {item.Name} makes it crash, but not because of one place on the map.", item.Name);
         }
         return Done($"Found the loot flag: the map's own {item.Name} makes it crash, at {Where(region, f)}.", item.Name, region);
+    }
+
+    // ------------------------------------------------------------------ inside the loot spots file
+    /// <summary>
+    /// The buildings (groups) of the map's mapgroupproto.xml that Chernarus's hasn't or has otherwise (like the loot
+    /// spots borrowed from Livonia's, Sakhal's and Nasdara's missions), and its defaults when they differ. Names, in order.
+    /// </summary>
+    public static List<string> ProtoDiff(System.Xml.Linq.XDocument ours, System.Xml.Linq.XDocument theirs)
+    {
+        var l = new List<string>();
+        var their = Groups(theirs);
+        var ourDefaults = ours.Root?.Element("defaults");
+        if (ourDefaults != null && !System.Xml.Linq.XNode.DeepEquals(ourDefaults, theirs.Root?.Element("defaults"))) l.Add("defaults");
+        foreach (var (name, g) in Groups(ours))
+            if (!their.TryGetValue(name, out var t) || !System.Xml.Linq.XNode.DeepEquals(g, t)) l.Add(name);
+        return l;
+    }
+
+    private static Dictionary<string, System.Xml.Linq.XElement> Groups(System.Xml.Linq.XDocument d)
+    {
+        var map = new Dictionary<string, System.Xml.Linq.XElement>(StringComparer.Ordinal);
+        foreach (var g in d.Root?.Elements("group") ?? Enumerable.Empty<System.Xml.Linq.XElement>())
+            if ((string?)g.Attribute("name") is string n) map.TryAdd(n, g);
+        return map;
+    }
+
+    /// <summary>Writes Chernarus's mapgroupproto.xml with the map's own copy of these groups (or defaults) in place of (or after) its.</summary>
+    public static void MixProto(System.Xml.Linq.XDocument ours, System.Xml.Linq.XDocument theirs, IEnumerable<string> names, string outFile)
+    {
+        var d = new System.Xml.Linq.XDocument(theirs);
+        var mine = Groups(ours);
+        var there = Groups(d);
+        foreach (var n in names)
+        {
+            if (n == "defaults")
+            {
+                var od = ours.Root?.Element("defaults");
+                if (od == null) continue;
+                if (d.Root!.Element("defaults") is { } td) td.ReplaceWith(new System.Xml.Linq.XElement(od));
+                else d.Root.AddFirst(new System.Xml.Linq.XElement(od));
+            }
+            else if (mine.TryGetValue(n, out var g))
+            {
+                if (there.TryGetValue(n, out var t)) t.ReplaceWith(new System.Xml.Linq.XElement(g));
+                else d.Root!.Add(new System.Xml.Linq.XElement(g));
+            }
+        }
+        MissionWriter.Save(d, outFile);
+    }
+
+    /// <summary>
+    /// Finds a building group of the map's mapgroupproto.xml that makes the server crash: from Chernarus's file (which
+    /// loads) with the map's own copies of half of the groups that differ, then half of that half, and so on. Ends with
+    /// the group and its loot spots, for the report.
+    /// </summary>
+    public static async Task<ProtoResult> SearchProto(System.Xml.Linq.XDocument ours, System.Xml.Linq.XDocument theirs,
+        Func<IReadOnlyList<string>, string, Task<(Outcome, string)>> run, CancellationToken ct = default)
+    {
+        var runs = new List<Run>();
+        async Task<Outcome> Try(IReadOnlyList<string> names, string label)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (o, detail) = await run(names, label);
+            runs.Add(new Run(label, new List<string> { "proto" }, o, detail));
+            return o;
+        }
+        static string Some(IReadOnlyList<string> l) => l.Count <= 4 ? string.Join(", ", l) : $"{string.Join(", ", l.Take(3))} and {l.Count - 3} more";
+        const string tooLong = "DayZ Server took too long to load, so looking inside the loot spots file stopped.";
+        var items = ProtoDiff(ours, theirs);
+        if (items.Count == 0) return new(null, "The map's loot spots file has the same buildings as Chernarus's.", runs);
+        var start = await Try(Array.Empty<string>(), "Loot spots: Chernarus's file");
+        if (start == Outcome.TooLong) return new(null, tooLong, runs);
+        if (start == Outcome.Crashed) return new(null, "With Chernarus's loot spots file it crashes too now, so the cause isn't inside the loot spots file.", runs);
+        var all = await Try(items, $"Loot spots: Chernarus's file with all {items.Count} of the map's own buildings that differ");
+        if (all == Outcome.TooLong) return new(null, tooLong, runs);
+        if (all == Outcome.Loaded) return new(null, $"Chernarus's loot spots file with the map's own {items.Count} buildings that differ loads, so no building was found: the file written that way is the fix.", runs, Loads: true);
+        var c = items;
+        bool tested = true;
+        while (c.Count > 1)
+        {
+            var a = c.Take(c.Count / 2).ToList();
+            var o = await Try(a, $"Loot spots: the map's own {Some(a)}");
+            if (o == Outcome.TooLong) return new(null, tooLong, runs);
+            if (o == Outcome.Crashed) { c = a; tested = true; }
+            else { c = c.Skip(c.Count / 2).ToList(); tested = false; }
+        }
+        if (!tested)
+        {
+            var o = await Try(c, $"Loot spots: check, the map's own {c[0]} only");
+            if (o != Outcome.Crashed) return new(null, $"No single building of the {items.Count} that differ makes it crash: it takes more than one together.", runs);
+        }
+        var g = c[0] == "defaults" ? ours.Root?.Element("defaults") : Groups(ours).GetValueOrDefault(c[0]);
+        var xml = g?.ToString(System.Xml.Linq.SaveOptions.DisableFormatting) ?? "";
+        if (xml.Length > 1500) xml = xml[..1500] + "…";
+        bool borrowed = c[0] != "defaults" && !Groups(theirs).ContainsKey(c[0]);
+        return new(c[0], $"Found the building: the map's own loot spots of {c[0]}{(borrowed ? " (borrowed from another DayZ map; Chernarus's file hasn't it)" : "")} make it crash ({items.Count} buildings differ from Chernarus's). It reads: {xml}", runs);
+    }
+
+    /// <summary>
+    /// The building group found (null when none was), what it means, the runs, and whether Chernarus's file with every
+    /// one of the map's own buildings that differ loaded.
+    /// </summary>
+    public sealed record ProtoResult(string? Group, string Summary, List<Run> Runs, bool Loads = false);
+
+    // ------------------------------------------------------------------ the fix (Repair map)
+    /// <summary>
+    /// What Repair map changes in a map's mission for what the search found, on top of the repair Start server makes:
+    /// the loot flag taken out of the loot tiers file (in the place it crashed at, or everywhere), the loot spots file
+    /// written as Chernarus's with the map's own buildings but the one that crashes, and the parts nothing more exact
+    /// was found for, which use Chernarus's files.
+    /// </summary>
+    public sealed record Fix(string? Flag, Area? Region, bool Proto, string? Group, List<string> DayZ);
+
+    /// <summary>The file in a map's folder with the fix the last search found, and the one with the fix Repair map put in.</summary>
+    public const string FoundFile = "crash-found.json", FixFile = "crash-fix.json";
+
+    /// <summary>The fix for the parts found and what the searches inside them found (null when none ran). Null when nothing was found.</summary>
+    public static Fix? FixFor(IReadOnlyCollection<Part> cause, FlagResult? flags, ProtoResult? proto)
+    {
+        if (cause.Count == 0) return null;
+        string? flag = null, group = null;
+        Area? region = null;
+        bool p = false;
+        var dayz = new List<string>();
+        foreach (var part in cause)
+        {
+            if (part.Key == "areaflags" && flags != null && (flags.Flag != null || flags.Loads)) { flag = flags.Flag; region = flags.Region; }
+            else if (part.Key == "proto" && proto != null && (proto.Group != null || proto.Loads)) { p = true; group = proto.Group; }
+            else dayz.Add(part.Key);
+        }
+        return new Fix(flag, region, p, group, dayz);
+    }
+
+    /// <summary>What the fix does, a line each, in plain words.</summary>
+    public static List<string> Explain(Fix f)
+    {
+        var l = new List<string> { "Repairs the mission like Start server does (it takes out the kinds of land marked over much of the loot tiers file, which crashed DayZ Server)." };
+        if (f.Flag != null) l.Add($"Takes the {f.Flag} out of the loot tiers file {(f.Region != null ? "in the place where it crashed" : "everywhere")}. The loot tiers stay.");
+        if (f.Proto)
+            l.Add(f.Group == null ? "Writes the loot spots file as Chernarus's with the map's own buildings in it (that loaded)."
+                : f.Group == "defaults" ? "Writes the loot spots file with Chernarus's defaults and the map's own buildings."
+                : $"Keeps the map's own loot spots, but {f.Group}'s (which crashed) come from Chernarus's file, or are left out if Chernarus hasn't that building.");
+        var titles = Parts.Where(p => f.DayZ.Contains(p.Key)).ToList();
+        if (titles.Count > 0) l.Add($"Uses Chernarus's {Short(titles)}: nothing more exact was found in {(titles.Count == 1 ? "it" : "them")}.");
+        return l;
+    }
+
+    /// <summary>
+    /// Puts the fix into a map's mission: the repair Start server makes, then the fix's own changes. Returns what it
+    /// changed, a line each.
+    /// </summary>
+    public static List<string> ApplyFix(string missionDir, string vanilla, Fix fix)
+    {
+        var l = new List<string>();
+        var repaired = MissionWriter.Repair(missionDir, vanilla);
+        if (repaired.Count > 0) l.Add($"Repaired: {string.Join(", ", repaired)}.");
+        var flags = Path.Combine(missionDir, LootTiers.FlagsFile);
+        if (fix.Flag != null && File.Exists(flags) && ClearFlag(flags, Path.Combine(missionDir, "cfglimitsdefinition.xml"), fix.Flag, fix.Region))
+            l.Add($"Took the {fix.Flag} out of the loot tiers file" +
+                (fix.Region is { } r && LootTiers.FormatOf(flags) is { } f ? $" at {Where(r, f)}." : " everywhere."));
+        var proto = Path.Combine(missionDir, "mapgroupproto.xml");
+        var theirProto = Path.Combine(vanilla, "mapgroupproto.xml");
+        if (fix.Proto && File.Exists(proto) && File.Exists(theirProto))
+        {
+            try
+            {
+                var ours = System.Xml.Linq.XDocument.Load(proto);
+                var theirs = System.Xml.Linq.XDocument.Load(theirProto);
+                var keep = ProtoDiff(ours, theirs).Where(n => n != fix.Group).ToList();
+                MixProto(ours, theirs, keep, proto);
+                l.Add(fix.Group == null ? $"Wrote the loot spots file as Chernarus's with the map's own {keep.Count} buildings that differ."
+                    : $"Wrote the loot spots file as Chernarus's with the map's own {keep.Count} buildings that differ, but not {fix.Group}'s.");
+            }
+            catch (System.Xml.XmlException) { l.Add("The loot spots file couldn't be read, so it wasn't changed."); }
+        }
+        var parts = Parts.Where(p => fix.DayZ.Contains(p.Key)).ToList();
+        if (parts.Count > 0)
+        {
+            Swap(missionDir, vanilla, parts);
+            MissionWriter.Repair(missionDir, vanilla);
+            l.Add($"Uses Chernarus's {Short(parts)}.");
+        }
+        return l;
+    }
+
+    /// <summary>
+    /// Takes a flag ("place Hunting", "value Tier4", as the search names them) out of an areaflags.map, in an area of
+    /// cells or everywhere. Returns whether a cell changed.
+    /// </summary>
+    public static bool ClearFlag(string file, string limitsFile, string flag, Area? region)
+    {
+        if (LootTiers.ReadLayers(file) is not { } l) return false;
+        var (usageNames, valueNames) = LootTiers.FlagNames(limitsFile);
+        int space = flag.IndexOf(' ');
+        if (space < 0) return false;
+        var kind = flag[..space];
+        var name = flag[(space + 1)..];
+        if (kind != "place" && kind != "value") return false;
+        int bit = (kind == "place" ? usageNames : valueNames).IndexOf(name);
+        if (bit < 0 && name.StartsWith("bit ", StringComparison.Ordinal) && int.TryParse(name[4..], out var b)) bit = b;
+        if (bit is < 0 or > 31) return false;
+        var layer = kind == "place" ? l.Usage : l.Value;
+        var f = l.Format;
+        var a = region ?? new Area(0, 0, f.Width, f.Height);
+        uint m = 1u << bit;
+        bool changed = false;
+        for (int r = Math.Max(0, a.R0); r < Math.Min(f.Height, a.R1); r++)
+            for (int c = Math.Max(0, a.C0); c < Math.Min(f.Width, a.C1); c++)
+            {
+                long i = (long)r * f.Width + c;
+                if ((layer[i] & m) == 0) continue;
+                layer[i] &= ~m;
+                changed = true;
+            }
+        if (changed) LootTiers.WriteLayers(file, l);
+        return changed;
+    }
+
+    public static void SaveFix(string file, Fix fix)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+        File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(fix, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    public static Fix? LoadFix(string file)
+    {
+        try { return File.Exists(file) ? System.Text.Json.JsonSerializer.Deserialize<Fix>(File.ReadAllText(file)) : null; }
+        catch (Exception e) when (e is System.Text.Json.JsonException or IOException or NotSupportedException) { return null; }
     }
 
     private static string Titles(IEnumerable<Part> parts) => string.Join(", ", parts.Select(p => p.Title));

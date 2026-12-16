@@ -456,7 +456,10 @@ zones, rotating messages, weather, spawn loadout, airdrops and the admin command
   loot file that can't be read or would crash the server (and repairs your own maps). **Find what crashes a map**
   starts DayZ Server by itself a few times on test copies of a map's mission, each with some of its files swapped
   for Chernarus's, until it knows which file makes the server crash; when it's the loot tiers file, it goes on to
-  find which loot flag in it and where on the map. Then it can use Chernarus's file for it so the map loads. **Copy report** copies all of it to send.
+  find which loot flag in it and where on the map, and when it's the loot spots file, which building. **Repair map**
+  then puts in the fix for just that (the map keeps its own loot) after checking with one start of DayZ Server that
+  the repaired map loads; making the map again puts the fix in again. **Use Chernarus's …** is the fallback: it uses
+  Chernarus's files for what was found. **Copy report** copies all of it to send.
 
 ## Things to know
 

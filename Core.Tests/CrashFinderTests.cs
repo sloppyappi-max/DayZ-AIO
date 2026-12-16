@@ -104,6 +104,157 @@ public class CrashFinderTests
         Assert.Equal(24 + W * W * 5, new FileInfo(file).Length);
     }
 
+    private static System.Xml.Linq.XDocument Proto(params (string Name, string Usage)[] groups) =>
+        new(new System.Xml.Linq.XElement("prototype",
+            new System.Xml.Linq.XElement("defaults", new System.Xml.Linq.XElement("default", new System.Xml.Linq.XAttribute("name", "group"), new System.Xml.Linq.XAttribute("lootmax", "6"))),
+            groups.Select(g => new System.Xml.Linq.XElement("group", new System.Xml.Linq.XAttribute("name", g.Name),
+                new System.Xml.Linq.XElement("usage", new System.Xml.Linq.XAttribute("name", g.Usage)),
+                new System.Xml.Linq.XElement("container", new System.Xml.Linq.XAttribute("name", "lootFloor"),
+                    new System.Xml.Linq.XElement("point", new System.Xml.Linq.XAttribute("pos", "0 0 0"), new System.Xml.Linq.XAttribute("range", "1"), new System.Xml.Linq.XAttribute("height", "1")))))));
+
+    [Fact]
+    public async Task FindsTheBuildingWhoseLootSpotsCrashTheServer()
+    {
+        var dayz = Proto(("Land_A", "Town"), ("Land_B", "Town"), ("Land_C", "Farm"));
+        // the map's: B otherwise, and three borrowed from other maps
+        var ours = Proto(("Land_A", "Town"), ("Land_B", "Village"), ("Land_C", "Farm"), ("Land_D", "Military"), ("Land_E", "Industrial"), ("Land_F", "Coast"));
+        Assert.Equal(new[] { "Land_B", "Land_D", "Land_E", "Land_F" }, CrashFinder.ProtoDiff(ours, dayz));
+        var tried = new List<string>();
+        Task<(CrashFinder.Outcome, string)> Server(IReadOnlyList<string> names, string label)
+        {
+            tried.Add(label);
+            return Task.FromResult(names.Contains("Land_E") ? (CrashFinder.Outcome.Crashed, "access violation") : (CrashFinder.Outcome.Loaded, ""));
+        }
+        var r = await CrashFinder.SearchProto(ours, dayz, Server);
+        Assert.Equal("Land_E", r.Group);
+        Assert.False(r.Loads);
+        Assert.Contains("borrowed", r.Summary);
+        Assert.Contains("Industrial", r.Summary); // the group's own lines, for the report
+        Assert.Equal(tried.Count, r.Runs.Count);
+        Assert.True(r.Runs.Count <= 6, $"{r.Runs.Count} tries");
+
+        // with all of the map's own it loads: no building, and that file is the fix
+        var none = await CrashFinder.SearchProto(ours, dayz, (_, _) => Task.FromResult((CrashFinder.Outcome.Loaded, "")));
+        Assert.Null(none.Group);
+        Assert.True(none.Loads);
+
+        // the mixed file: Chernarus's, with the map's own B and D
+        using var t = new TempDir();
+        var file = Path.Combine(t.Path, "mapgroupproto.xml");
+        CrashFinder.MixProto(ours, dayz, new[] { "Land_B", "Land_D" }, file);
+        var mixed = System.Xml.Linq.XDocument.Load(file).Root!.Elements("group").ToDictionary(g => (string)g.Attribute("name")!, g => (string)g.Element("usage")!.Attribute("name")!);
+        Assert.Equal(new[] { "Land_A", "Land_B", "Land_C", "Land_D" }, mixed.Keys);
+        Assert.Equal("Village", mixed["Land_B"]);
+    }
+
+    [Fact]
+    public async Task RepairMapPutsInTheFixForWhatWasFound()
+    {
+        // what the searches found becomes the fix: the flag and place, the building, and Chernarus's files for the rest
+        var region = new CrashFinder.Area(48, 48, 64, 64);
+        var flags = new CrashFinder.FlagResult("place Hunting", region, "", new());
+        var proto = new CrashFinder.ProtoResult("Land_E", "", new());
+        var fix = CrashFinder.FixFor(new[] { P("areaflags"), P("proto"), P("spawns") }, flags, proto)!;
+        Assert.Equal("place Hunting", fix.Flag);
+        Assert.Equal(region, fix.Region);
+        Assert.True(fix.Proto);
+        Assert.Equal("Land_E", fix.Group);
+        Assert.Equal(new[] { "spawns" }, fix.DayZ);
+        Assert.Contains(CrashFinder.Explain(fix), l => l.Contains("Land_E"));
+        Assert.Contains(CrashFinder.Explain(fix), l => l.Contains("player spawns"));
+        Assert.Null(CrashFinder.FixFor(Array.Empty<CrashFinder.Part>(), null, null));
+        // nothing exact found inside a file: Chernarus's copy of it
+        var rough = CrashFinder.FixFor(new[] { P("areaflags"), P("proto") }, new CrashFinder.FlagResult(null, null, "", new()), null)!;
+        Assert.Equal(new[] { "areaflags", "proto" }, rough.DayZ);
+        // the map's own loot tiers file, as repaired, loaded: nothing more to change in it
+        var loads = CrashFinder.FixFor(new[] { P("areaflags") }, new CrashFinder.FlagResult(null, null, "", new(), Loads: true), null)!;
+        Assert.Null(loads.Flag);
+        Assert.Empty(loads.DayZ);
+
+        using var t = new TempDir();
+        var saved = Path.Combine(t.Path, "map", CrashFinder.FoundFile);
+        CrashFinder.SaveFix(saved, fix);
+        var back = CrashFinder.LoadFix(saved)!;
+        Assert.Equal((fix.Flag, fix.Region, fix.Proto, fix.Group), (back.Flag, back.Region, back.Proto, back.Group));
+        Assert.Equal(fix.DayZ, back.DayZ);
+        Assert.Null(CrashFinder.LoadFix(Path.Combine(t.Path, "none.json")));
+
+        // a map's mission and Chernarus's
+        string map = Path.Combine(t.Path, "dayzOffline.tuzla"), dayz = Path.Combine(t.Path, "dayzOffline.chernarusplus");
+        Directory.CreateDirectory(map);
+        Directory.CreateDirectory(dayz);
+        const int W = 64;
+        // Hunting in the north-east corner (under 5% of the map, so the repair alone leaves it), Military in the west
+        var layers = Layers(W, (c, r) => (c >= 56 && r >= 60 ? 1u << 9 : 0) | (c < 4 ? 1u : 0), (c, r) => 1u);
+        LootTiers.WriteLayers(Path.Combine(map, LootTiers.FlagsFile), layers);
+        Proto(("Land_A", "Town"), ("Land_B", "Village"), ("Land_E", "Industrial")).Save(Path.Combine(map, "mapgroupproto.xml"));
+        Proto(("Land_A", "Town"), ("Land_B", "Town")).Save(Path.Combine(dayz, "mapgroupproto.xml"));
+        File.WriteAllText(Path.Combine(map, "cfgplayerspawnpoints.xml"), "<playerspawnpoints>map</playerspawnpoints>");
+        File.WriteAllText(Path.Combine(dayz, "cfgplayerspawnpoints.xml"), "<playerspawnpoints>dayz</playerspawnpoints>");
+
+        File.WriteAllBytes(Path.Combine(map, "cfgweather.xml"), new byte[] { 0xEF, 0xBB, 0xBF }.Concat(System.Text.Encoding.UTF8.GetBytes("<weather/>")).ToArray());
+        // saved by .NET like older versions saved the loot spots file: both start with the 3 bytes
+        Assert.Equal(new[] { "cfgweather.xml", "mapgroupproto.xml" }, MissionWriter.StripBoms(map, fix: false).OrderBy(x => x));
+
+        var done = CrashFinder.ApplyFix(map, dayz, fix);
+        Assert.Contains(done, l => l.Contains("2 XML files that started with 3 hidden bytes"));
+        Assert.Equal("<weather/>", File.ReadAllText(Path.Combine(map, "cfgweather.xml"), new System.Text.UTF8Encoding(false)));
+        Assert.Equal((byte)'<', File.ReadAllBytes(Path.Combine(map, "mapgroupproto.xml"))[0]); // written like DayZ's own files
+        Assert.Empty(MissionWriter.StripBoms(map, fix: false));
+        Assert.Contains(done, l => l.StartsWith("Took the place Hunting out of the loot tiers file at x"));
+        Assert.Contains(done, l => l.Contains("but not Land_E's"));
+        Assert.Contains(done, l => l.Contains("player spawns"));
+        var after = LootTiers.ReadLayers(Path.Combine(map, LootTiers.FlagsFile))!;
+        Assert.All(after.Usage, u => Assert.Equal(0u, u & (1u << 9)));
+        Assert.Equal(1u, after.Usage[10 * W + 2]); // Military stays
+        Assert.All(after.Value, v => Assert.Equal(1u, v)); // and the tiers
+        var groups = System.Xml.Linq.XDocument.Load(Path.Combine(map, "mapgroupproto.xml")).Root!.Elements("group")
+            .ToDictionary(g => (string)g.Attribute("name")!, g => (string)g.Element("usage")!.Attribute("name")!);
+        Assert.Equal(new[] { "Land_A", "Land_B" }, groups.Keys); // the one that crashed is out
+        Assert.Equal("Village", groups["Land_B"]); // the map's own copy of the rest
+        Assert.Contains("dayz", File.ReadAllText(Path.Combine(map, "cfgplayerspawnpoints.xml")));
+
+        // a value flag everywhere
+        var file = Path.Combine(t.Path, "v.map");
+        LootTiers.WriteLayers(file, Layers(W, (c, r) => 0, (c, r) => c == 5 ? 8u | 1u : 1u));
+        Assert.True(CrashFinder.ClearFlag(file, Path.Combine(t.Path, "none.xml"), "value Tier4", null));
+        Assert.All(LootTiers.ReadLayers(file)!.Value, v => Assert.Equal(1u, v));
+        Assert.False(CrashFinder.ClearFlag(file, Path.Combine(t.Path, "none.xml"), "value Tier4", null)); // nothing left to take out
+        Assert.False(CrashFinder.ClearFlag(file, Path.Combine(t.Path, "none.xml"), "place Nowhere", null));
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public void RepairTakesOutTheKindsOfLandAndTheFill()
+    {
+        using var t = new TempDir();
+        const int W = 64;
+        var limits = Path.Combine(t.Path, "none.xml"); // DayZ's flag order
+        var names = new[] { "Military", "Police", "Medic", "Firefighter", "Industrial", "Farm", "Coast", "Town", "Village", "Hunting", "Office", "School", "Prison", "Lunapark", "SeasonalEvent", "ContaminatedArea", "Historical" };
+        uint Bit(string n) => 1u << Array.IndexOf(names, n);
+        uint fill = new[] { "Police", "Medic", "Firefighter", "Coast", "Office", "School", "Prison", "Lunapark", "SeasonalEvent", "ContaminatedArea", "Historical" }.Aggregate(0u, (a, n) => a | Bit(n));
+        // like Tuzla's: Hunting on half the map, Farm on a quarter, 2.13.5's fill on the town cells and Unique on Tier 4
+        var file = Path.Combine(t.Path, "areaflags.map");
+        LootTiers.WriteLayers(file, Layers(W,
+            (c, r) => (r < 32 ? Bit("Hunting") : 0) | (c < 16 ? Bit("Farm") : 0) | (c == 40 && r == 40 ? Bit("Town") | fill : 0) | (c == 63 ? Bit("Military") : 0),
+            (c, r) => c == 40 ? 8u | 16u : 2u));
+        var would = LootTiers.ThinUsage(file, limits, fix: false);
+        Assert.Equal(2, would.Count);
+        Assert.Equal(Bit("Hunting"), LootTiers.ReadLayers(file)!.Usage[0] & Bit("Hunting")); // only said, not done
+        Assert.Equal(2, LootTiers.ThinUsage(file, limits, fix: true).Count);
+        var l = LootTiers.ReadLayers(file)!;
+        for (int r = 0; r < W; r++)
+            for (int c = 0; c < W; c++)
+            {
+                Assert.Equal(c == 63 ? Bit("Military") : 0u, l.Usage[r * W + c]); // Military stays, the rest goes
+                Assert.Equal(c == 40 ? 8u : 2u, l.Value[r * W + c]); // tiers stay, the Unique put on Tier 4 goes
+            }
+        // a file like DayZ's own: a few small places, left alone
+        LootTiers.WriteLayers(file, Layers(W, (c, r) => c == 3 && r < 3 ? Bit("Hunting") : c == 10 ? Bit("Coast") : 0, (c, r) => 1u));
+        Assert.Empty(LootTiers.ThinUsage(file, limits, fix: true));
+        Assert.Equal(Bit("Hunting"), LootTiers.ReadLayers(file)!.Usage[3]);
+    }
+
     [Fact]
     public void TestMissionHasDayZsFilesForTheSwappedPartsOnly()
     {

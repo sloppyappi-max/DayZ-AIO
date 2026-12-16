@@ -60,7 +60,7 @@
   }
   // the Debug page: what went wrong (filled from the desktop app), and errors on the page itself
   let dbg = null, dbgCrash = null, dbgCheck = null, dbgBusy = false;
-  const dbgFind = { running: false, text: '', fraction: 0, result: null };
+  const dbgFind = { running: false, repairing: false, text: '', fraction: 0, result: null, repair: null };
   const pageErrors = [];
   function pageError(what, err) {
     const message = (err && err.message) || String(err);
@@ -1749,14 +1749,18 @@
     const fr = dbgFind.result;
     const find = !missions.length ? '<p class="hint">Your DayZ Server has no missions yet.</p>' : `
         <p class="hint">For a map made here that makes DayZ Server crash while it loads (like "Integer division by zero"). It starts DayZ Server by itself a few times, each time with some of the map's files swapped for Chernarus's, until it knows which file causes the crash. Each try takes a few minutes; leave the server windows alone. Your map isn't changed.</p>
-        ${dbgFind.running ? `<div class="bar" role="progressbar" aria-label="Finding what crashes it"><i id="dbgFindBar" style="width:${Math.round(dbgFind.fraction * 100)}%"></i></div>
+        ${dbgFind.running ? `<div class="bar" role="progressbar" aria-label="${dbgFind.repairing ? 'Checking the repaired map' : 'Finding what crashes it'}"><i id="dbgFindBar" style="width:${Math.round(dbgFind.fraction * 100)}%"></i></div>
           <p id="dbgFindText">${esc(dbgFind.text || 'Starting…')}</p><button class="ghost" data-act="dbg-find-stop">Stop</button>`
           : `<button class="primary" data-act="dbg-find">Find what crashes the mission picked above</button>`}
         ${fr ? `<div class="msg ${fr.cause.length ? 'ok' : 'w'}"><b>${esc(fr.mission)}:</b> ${esc(fr.summary)}</div>
           ${(fr.notes || []).map((x) => `<div class="msg w">${esc(x)}</div>`).join('')}
           <details><summary>Every try (${fr.runs.length})</summary><ul>${fr.runs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>
-          ${fr.cause.length && !dbgFind.running ? `<div class="row"><button data-act="dbg-use-dayz">Use Chernarus's ${esc(fr.cause.map((c) => c.title.replace(/^the /, '')).join(', '))} in ${esc(fr.mission)}</button></div>
-            <p class="hint">Lets you play the map now: those files come from Chernarus instead (the map's own go to a backup first). They don't fit your map exactly${fr.cause.some((c) => c.key === 'areaflags') ? ' (the loot tiers would follow Chernarus\'s towns, not yours)' : ''}. Click <b>Copy report</b> above and send it too, so the real cause gets fixed in the app.</p>` : ''}` : ''}`;
+          ${dbgFind.repair ? `<div class="msg ${dbgFind.repair.ok ? 'ok' : 'w'}" role="status">${dbgFind.repair.lines.map((x) => esc(x)).join('<br>')}</div>` : ''}
+          ${fr.cause.length && !dbgFind.running && !(dbgFind.repair && dbgFind.repair.ok) ? `${fr.fix ? `<div class="row"><button class="primary" data-act="dbg-repair-map">Repair map</button></div>
+            <p class="hint"><b>The right fix, recommended.</b> Keeps your map's own loot. It changes only what crashes:</p><ul class="hint">${fr.fix.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+            <p class="hint">It starts DayZ Server once by itself to check the fix first (a few minutes). Only if the map loads does it change your map (a backup is made first).</p>` : ''}
+            <div class="row"><button ${fr.fix ? 'class="ghost"' : ''} data-act="dbg-use-dayz">Use Chernarus's ${esc(fr.cause.map((c) => c.title.replace(/^the /, '')).join(', '))} in ${esc(fr.mission)}</button></div>
+            <p class="hint">${fr.fix ? 'If Repair map doesn\'t work: ' : ''}lets you play the map now: those files come from Chernarus instead (the map's own go to a backup first). They don't fit your map exactly${fr.cause.some((c) => c.key === 'areaflags') ? ' (the loot tiers would follow Chernarus\'s towns, not yours)' : ''}. Click <b>Copy report</b> above and send it too, so the real cause gets fixed in the app.</p>` : ''}` : ''}`;
     const cl = dbg.client;
     const client = !cl ? '<p class="hint">No DayZ script log yet (it\'s written when you play).</p>' : `
         <p class="hint">Log: <code>${esc(cl.file)}</code> (${esc(cl.modified)})</p>
@@ -1988,7 +1992,7 @@
     'dbg-find': async () => {
       const m = (editor.querySelector('#dbgMission') || {}).value;
       if (!m || dbgFind.running) return;
-      Object.assign(dbgFind, { running: true, text: '', fraction: 0, result: null });
+      Object.assign(dbgFind, { running: true, repairing: false, text: '', fraction: 0, result: null, repair: null });
       renderEditor();
       const r = await act(() => call('debug.find', { mission: m }));
       dbgFind.running = false;
@@ -1997,6 +2001,17 @@
       if (ui.sec === 'debug') renderEditor();
     },
     'dbg-find-stop': async () => { await act(() => call('debug.findStop')); },
+    'dbg-repair-map': async () => {
+      const fr = dbgFind.result;
+      if (!fr || !fr.fix || dbgFind.running) return;
+      Object.assign(dbgFind, { running: true, repairing: true, text: '', fraction: 0, repair: null });
+      renderEditor();
+      const r = await act(() => call('debug.repairMap', { mission: fr.mission }));
+      Object.assign(dbgFind, { running: false, repairing: false });
+      if (r) { dbgFind.repair = r; notify(r.lines[0], r.ok ? 'ok' : 'w'); toast(r.ok ? 'Map repaired and checked: DayZ Server loads it.' : 'The fix didn\'t work: nothing was changed.'); }
+      dbg = null; dbgCheck = null; // the logs and the mission changed
+      if (ui.sec === 'debug') renderEditor();
+    },
     'dbg-use-dayz': async () => {
       const fr = dbgFind.result;
       if (!fr || !fr.cause.length) return;

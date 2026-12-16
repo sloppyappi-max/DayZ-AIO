@@ -194,7 +194,7 @@ public static class MissionWriter
         if (added > 0)
         {
             var tmp = protoFile + ".tmp";
-            doc.Save(tmp);
+            Save(doc, tmp);
             File.Move(tmp, protoFile, overwrite: true);
         }
         return added;
@@ -296,7 +296,8 @@ public static class MissionWriter
 
     private static XElement El(string name, string value) => new(name, value);
 
-    private static void Save(XDocument doc, string file)
+    /// <summary>Saves a mission's XML file like DayZ's own: UTF-8 without the 3 bytes (BOM) .NET puts first otherwise.</summary>
+    public static void Save(XDocument doc, string file)
     {
         var settings = new System.Xml.XmlWriterSettings { Indent = true, IndentChars = "    ", Encoding = new UTF8Encoding(false), NewLineChars = "\r\n" };
         using var x = System.Xml.XmlWriter.Create(file, settings);
@@ -382,6 +383,7 @@ public static class MissionWriter
     /// </summary>
     public static List<string> Repair(string missionDir, string? baseMissionDir = null)
     {
+        int boms = StripBoms(missionDir, fix: true).Count;
         var off = FixEvents(missionDir);
         var clusters = FixClusters(missionDir);
         off.AddRange(clusters.Where(n => !off.Contains(n)));
@@ -389,12 +391,38 @@ public static class MissionWriter
         if (matrix > 0) off.Add($"{matrix} fruit, mushroom or stone spawn grids (clusterMatrix lines in mapgroupproto.xml) that were missing (now put back)");
         if (baseMissionDir != null && LootTiers.FixHeader(Path.Combine(missionDir, LootTiers.FlagsFile), Path.Combine(baseMissionDir, LootTiers.FlagsFile), fix: true))
             off.Add("the loot tiers file's header (areaflags.map), now like DayZ's own");
-        var nowhere = LootTiers.FillMissingFlags(Path.Combine(missionDir, LootTiers.FlagsFile), Path.Combine(missionDir, "cfglimitsdefinition.xml"), fix: true);
-        if (nowhere.Count > 0) off.Add($"loot flags no part of the map had in areaflags.map ({string.Join(", ", nowhere)}), now on the town cells (values on the highest tier)");
+        var thinned = LootTiers.ThinUsage(Path.Combine(missionDir, LootTiers.FlagsFile), Path.Combine(missionDir, "cfglimitsdefinition.xml"), fix: true);
+        if (thinned.Count > 0) off.Add($"loot places in areaflags.map that DayZ's own maps don't mark ({string.Join("; ", thinned)}), now taken out (the loot tiers stay)");
         if (FixSpawns(missionDir)) off.Add("an empty player spawn list (spots added by the infected areas)");
         int areas = FixTerritories(missionDir, baseMissionDir);
         if (areas > 0) off.Add($"{areas} animal areas missing a kind of zone (now added)");
+        if (boms > 0) off.Add($"{boms} XML files that started with 3 hidden bytes (a UTF-8 BOM) DayZ's own files don't have, now taken out");
         return off;
+    }
+
+    /// <summary>
+    /// The mission's XML files that start with a UTF-8 BOM (3 bytes DayZ's own files never start with; older versions
+    /// saved the loot spots file that way), as paths relative to it. With fix, the bytes are taken out.
+    /// </summary>
+    public static List<string> StripBoms(string missionDir, bool fix)
+    {
+        var l = new List<string>();
+        if (!Directory.Exists(missionDir)) return l;
+        foreach (var f in Directory.EnumerateFiles(missionDir, "*.xml", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(missionDir, f);
+            if (rel.StartsWith("storage_", StringComparison.OrdinalIgnoreCase)) continue;
+            var head = new byte[3];
+            using (var fs = File.OpenRead(f))
+                if (fs.Read(head, 0, 3) < 3 || head[0] != 0xEF || head[1] != 0xBB || head[2] != 0xBF) continue;
+            l.Add(rel.Replace(Path.DirectorySeparatorChar, '/'));
+            if (!fix) continue;
+            var bytes = File.ReadAllBytes(f);
+            var tmp = f + ".tmp";
+            File.WriteAllBytes(tmp, bytes[3..]);
+            File.Move(tmp, f, overwrite: true);
+        }
+        return l;
     }
 
     /// <summary>

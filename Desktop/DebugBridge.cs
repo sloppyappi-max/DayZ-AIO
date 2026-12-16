@@ -125,6 +125,8 @@ internal sealed partial class Bridge
                 return new[] { "Stopping…" };
             case "debug.useDayZ":
                 return await UseDayZFiles(Str(a, "mission") ?? "", a);
+            case "debug.repairMap":
+                return await RepairMap(Str(a, "mission") ?? "");
             case "debug.copy":
                 Clipboard.SetText(Str(a, "text") ?? "");
                 return null;
@@ -209,21 +211,35 @@ internal sealed partial class Bridge
             }, ct);
             var allRuns = result.Runs.ToList();
             var summary = result.Summary;
+            CrashFinder.FlagResult? flags = null;
+            CrashFinder.ProtoResult? proto = null;
             // the loot tiers file: which of its flags, and where on the map
             if (result.Cause.Any(p => p.Key == "areaflags"))
             {
                 // with Chernarus's copies of the other files that crash it, so only the loot tiers' own cause is left
                 var others = result.Cause.Where(p => p.Key != "areaflags").ToList();
-                var deep = await FlagsSearch(server, name, mapMission, vanilla, world, others, () => done, d => { done = d; }, () => guess, g => { guess = g; }, ct);
-                if (deep != null) { allRuns.AddRange(deep.Runs); summary += " " + deep.Summary; }
+                flags = await FlagsSearch(server, name, mapMission, vanilla, world, others, () => done, d => { done = d; }, () => guess, g => { guess = g; }, ct);
+                if (flags != null) { allRuns.AddRange(flags.Runs); summary += " " + flags.Summary; }
+            }
+            if (result.Cause.Any(p => p.Key == "proto"))
+            {
+                var others = result.Cause.Where(p => p.Key != "proto").ToList();
+                proto = await ProtoSearch(server, name, mapMission, vanilla, world, others, () => done, d => { done = d; }, () => guess, g => { guess = g; }, ct);
+                if (proto != null) { allRuns.AddRange(proto.Runs); summary += " " + proto.Summary; }
             }
             FindProgress(1, "Done");
             var lines = allRuns.Select(r => $"{r.Label}: {(r.Result == CrashFinder.Outcome.Loaded ? "loaded" : r.Result == CrashFinder.Outcome.Crashed ? "crashed" : "took too long")} ({r.Detail})").ToList();
             Diagnostics.LogError(AppSettings.DefaultFolder, "Find what crashes " + mission, summary, string.Join(" | ", lines.Concat(parts.n)));
+            // what Repair map would change, kept in the map's folder for it
+            var fix = CrashFinder.FixFor(result.Cause, flags, proto);
+            var found = Path.Combine(MapDir(name), CrashFinder.FoundFile);
+            if (fix != null) CrashFinder.SaveFix(found, fix);
+            else if (File.Exists(found)) File.Delete(found);
             return new
             {
                 mission, summary, notes = parts.n, runs = lines,
                 cause = result.Cause.Select(p => new { key = p.Key, title = p.Title }).ToList(),
+                fix = fix == null ? null : CrashFinder.Explain(fix),
             };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -253,7 +269,7 @@ internal sealed partial class Bridge
             {
                 File.Copy(Path.Combine(mapMission, LootTiers.FlagsFile), tmp);
                 LootTiers.FixHeader(tmp, Path.Combine(vanilla, LootTiers.FlagsFile), fix: true);
-                LootTiers.FillMissingFlags(tmp, limits, fix: true);
+                LootTiers.ThinUsage(tmp, limits, fix: true);
                 return (LootTiers.ReadLayers(tmp), LootTiers.ReadLayers(Path.Combine(vanilla, LootTiers.FlagsFile)));
             }
             finally { try { File.Delete(tmp); } catch (IOException) { } }
@@ -267,6 +283,30 @@ internal sealed partial class Bridge
             var r = await CrashRun(server, name, mapMission, vanilla, world, others,
                 f => FindProgress((done + f) / getGuess(), $"Try {done + 1}: {label}. " + (f < 0.05 ? "Getting it ready…" : "Waiting for DayZ Server…")), ct,
                 dir => CrashFinder.MixFlags(ours, theirs, trial, Path.Combine(dir, LootTiers.FlagsFile)));
+            setDone(done + 1);
+            setGuess(Math.Max(getGuess(), done + 2));
+            return r;
+        }, ct);
+    }
+
+    /// <summary>Looks inside the map's loot spots file (see CrashFinder.SearchProto), with Chernarus's copies of the other files that crash it.</summary>
+    private async Task<CrashFinder.ProtoResult?> ProtoSearch(string server, string name, string mapMission, string vanilla, string world,
+        IReadOnlyList<CrashFinder.Part> others, Func<int> getDone, Action<int> setDone, Func<int> getGuess, Action<int> setGuess, CancellationToken ct)
+    {
+        System.Xml.Linq.XDocument ours, theirs;
+        try
+        {
+            ours = await Task.Run(() => System.Xml.Linq.XDocument.Load(Path.Combine(mapMission, "mapgroupproto.xml")), ct);
+            theirs = await Task.Run(() => System.Xml.Linq.XDocument.Load(Path.Combine(vanilla, "mapgroupproto.xml")), ct);
+        }
+        catch (System.Xml.XmlException) { return null; }
+        setGuess(getDone() + 12);
+        return await CrashFinder.SearchProto(ours, theirs, async (names, label) =>
+        {
+            int done = getDone();
+            var r = await CrashRun(server, name, mapMission, vanilla, world, others,
+                f => FindProgress((done + f) / getGuess(), $"Try {done + 1}: {label}. " + (f < 0.05 ? "Getting it ready…" : "Waiting for DayZ Server…")), ct,
+                dir => CrashFinder.MixProto(ours, theirs, names, Path.Combine(dir, "mapgroupproto.xml")));
             setDone(done + 1);
             setGuess(Math.Max(getGuess(), done + 2));
             return r;
@@ -343,6 +383,75 @@ internal sealed partial class Bridge
                 proc?.Dispose();
                 t.Clean();
             });
+        }
+    }
+
+    /// <summary>
+    /// Repair map: puts the fix for what the last search found into a test copy of the map's mission and starts DayZ
+    /// Server on it once. Only when it loads is the fix put into the map's mission (on the server and in the map's
+    /// folder, after a backup), and kept so making the map again puts it in again.
+    /// </summary>
+    private async Task<object> RepairMap(string mission)
+    {
+        var server = RequireServer();
+        if (!SteamLocator.Missions(server).Contains(mission, StringComparer.OrdinalIgnoreCase)) throw new ArgumentException("Pick one of your server's missions.");
+        var name = MapOfMission(mission) ?? throw new InvalidOperationException($"{mission} wasn't made by DayZ AIO on this PC, so it isn't changed here.");
+        var foundFile = Path.Combine(MapDir(name), CrashFinder.FoundFile);
+        var fix = CrashFinder.LoadFix(foundFile) ?? throw new InvalidOperationException("Click Find what crashes first: Repair map puts in the fix for what it finds.");
+        if (!Directory.Exists(Path.Combine(server, "@" + name)) || !File.Exists(Path.Combine(server, MapCfg(name))))
+            throw new InvalidOperationException($"Pack the map {name} first: it isn't on your server yet.");
+        var vanilla = Path.Combine(server, "mpmissions", MissionWriter.BaseMission);
+        if (!Directory.Exists(vanilla)) throw new InvalidOperationException($"Your server has no {MissionWriter.BaseMission} mission to compare with. Verify DayZ Server's files in Steam.");
+        if (ServerProcesses(server).Count > 0) throw new InvalidOperationException("Stop DayZ Server first: this starts it by itself once to check the fix.");
+        if (_mapJob != null) throw new InvalidOperationException($"The map maker is busy ({_mapJobName}). Wait for it, or stop it.");
+        if (_findJob != null) throw new InvalidOperationException("It is already busy. Wait for it, or click Stop.");
+        var mapMission = Path.Combine(server, "mpmissions", mission);
+        var world = Path.GetExtension(mission).TrimStart('.');
+        _findJob = new CancellationTokenSource();
+        var ct = _findJob.Token;
+        try
+        {
+            var (outcome, detail) = await CrashRun(server, name, mapMission, vanilla, world, Array.Empty<CrashFinder.Part>(),
+                f => FindProgress(f, "Checking the repaired map: " + (f < 0.05 ? "getting a test copy ready…" : "waiting for DayZ Server…")), ct,
+                dir => CrashFinder.ApplyFix(dir, vanilla, fix));
+            FindProgress(1, "Done");
+            Diagnostics.LogError(AppSettings.DefaultFolder, "Repair map " + mission, outcome == CrashFinder.Outcome.Loaded ? "the repaired copy loaded" : "the repaired copy didn't load", detail);
+            if (outcome != CrashFinder.Outcome.Loaded)
+                return new
+                {
+                    ok = false,
+                    lines = new[]
+                    {
+                        $"With the fix, DayZ Server still didn't load the map: it {detail}. Nothing was changed.",
+                        "Click Find what crashes again (it looks at the map as it is now), or use Chernarus's files with the other button. Copy the report and send it.",
+                    },
+                };
+            var backup = Path.Combine(MapDir(name), "backups", $"{mission}-before-repair-{DateTime.Now:yyyyMMdd-HHmmss}");
+            var l = await Task.Run(() =>
+            {
+                var notes = new List<string> { $"Checked first: DayZ Server loaded the repaired map ({detail})." };
+                foreach (var (md, where) in new[] { (mapMission, "server"), (Path.Combine(MapDir(name), "mission", mission), "map folder") })
+                {
+                    if (!Directory.Exists(md)) continue;
+                    CrashFinder.CopyMission(md, Path.Combine(backup, where));
+                    var changed = CrashFinder.ApplyFix(md, vanilla, fix);
+                    if (where == "server") notes.AddRange(changed);
+                }
+                CrashFinder.SaveFix(Path.Combine(MapDir(name), CrashFinder.FixFile), fix);
+                File.Delete(foundFile);
+                notes.Add($"Repaired {mission} on the server and in the map's folder. The files before are in {backup}. Making the map again puts this fix in again.");
+                return notes;
+            });
+            return new { ok = true, lines = l };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Stopped. Nothing was changed.");
+        }
+        finally
+        {
+            _findJob.Dispose();
+            _findJob = null;
         }
     }
 

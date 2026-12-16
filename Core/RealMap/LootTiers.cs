@@ -415,9 +415,11 @@ public static class LootTiers
         var (usageNames, valueNames) = FlagNames(Path.Combine(missionDir, "cfglimitsdefinition.xml"));
         // what to write for each zone cell
         var usageOf = new uint[256];
+        // only the small places DayZ's own maps mark (bases, factories, the coast): kinds of land marked over much of the
+        // map crash DayZ Server ("Integer division by zero")
         for (int u = 0; u < 256; u++)
             foreach (var (bit, flag) in Areas)
-                if ((u & bit) != 0 && usageNames.IndexOf(flag) is int k and >= 0 and < 32) usageOf[u] |= 1u << k;
+                if ((u & bit) != 0 && MarkedUsage.Contains(flag) && usageNames.IndexOf(flag) is int k and >= 0 and < 32) usageOf[u] |= 1u << k;
         var tierBit = new uint[5];
         for (int t = 1; t <= 4; t++) if (valueNames.IndexOf(TierFlags[t - 1]) is int k and >= 0 and < 32) tierBit[t] = 1u << k;
         var value = new uint[N * N];
@@ -458,7 +460,6 @@ public static class LootTiers
             WriteLayer(bw, grid, valueBits, (row, col) => value[row * N + zoneCol[col]]);
         }
         File.Move(tmp, file, true);
-        FillMissingFlags(file, Path.Combine(missionDir, "cfglimitsdefinition.xml"), fix: true);
         return Shares(z, tiers);
     }
 
@@ -630,60 +631,67 @@ public static class LootTiers
         return (Count(u, f.UsageBits), Count(v, f.ValueBits));
     }
 
-    /// <summary>
-    /// The usage and value flags of the mission's cfglimitsdefinition.xml that no cell of its areaflags.map has, and with
-    /// fix, gives them cells: the places (Police, Medic, School, Coast…) go on the town cells (village cells on a map
-    /// with no town, every cell with no village either), the values (Unique…) on the cells of the highest tier there is.
-    /// A flag that is nowhere on the map makes DayZ Server crash with "Integer division by zero" while it loads the loot
-    /// setup: a map with no sea has no Coast, and the app only paints the kinds of land it knows. Returns the flags' names.
-    /// </summary>
-    public static List<string> FillMissingFlags(string file, string limitsFile, bool fix)
+    /// <summary>The usage and value flags of the mission's cfglimitsdefinition.xml that no cell of an areaflags.map has (for the check).</summary>
+    public static List<string> MissingFlags(string file, string limitsFile)
     {
         var missing = new List<string>();
-        if (FormatOf(file) is not FlagFormat f) return missing;
+        if (ReadLayers(file) is not FlagLayers l) return missing;
         var (usageNames, valueNames) = FlagNames(limitsFile);
-        long cells = (long)f.Width * f.Height;
-        byte[] header;
-        uint[] u, v;
-        using (var br = new BinaryReader(new BufferedStream(File.OpenRead(file), 1 << 20)))
-        {
-            header = br.ReadBytes(24);
-            u = ReadLayer(br, cells, f.UsageBits);
-            v = ReadLayer(br, cells, f.ValueBits);
-        }
         uint uAll = 0, vAll = 0;
-        foreach (var c in u) uAll |= c;
-        foreach (var c in v) vAll |= c;
-        var addU = Enumerable.Range(0, Math.Min(usageNames.Count, f.UsageBits)).Where(k => (uAll >> k & 1) == 0).ToList();
-        var addV = Enumerable.Range(0, Math.Min(valueNames.Count, f.ValueBits)).Where(k => (vAll >> k & 1) == 0).ToList();
-        missing.AddRange(addU.Select(k => usageNames[k]));
-        missing.AddRange(addV.Select(k => valueNames[k]));
-        if (!fix || missing.Count == 0) return missing;
+        foreach (var c in l.Usage) uAll |= c;
+        foreach (var c in l.Value) vAll |= c;
+        missing.AddRange(Enumerable.Range(0, Math.Min(usageNames.Count, l.Format.UsageBits)).Where(k => (uAll >> k & 1) == 0).Select(k => usageNames[k]));
+        missing.AddRange(Enumerable.Range(0, Math.Min(valueNames.Count, l.Format.ValueBits)).Where(k => (vAll >> k & 1) == 0).Select(k => valueNames[k]));
+        return missing;
+    }
 
-        // where they go: the first of these the map has
-        uint Host(List<string> names, uint all, params string[] prefer)
+    /// <summary>The usage flags DayZ's own loot tiers files mark: small places (bases, factories, the coast), not kinds of land.</summary>
+    public static readonly string[] MarkedUsage = { "Military", "Industrial", "Coast" };
+
+    /// <summary>Kinds of land older versions marked over much of the map (DayZ's own files mark them on well under 1%).</summary>
+    private static readonly string[] LandUsage = { "Farm", "Hunting", "Village", "Town" };
+
+    /// <summary>Flags version 2.13.5 put on every town cell (and Unique on every Tier 4 cell) when they were nowhere on the map.</summary>
+    private static readonly string[] FilledUsage = { "Police", "Medic", "Firefighter", "Coast", "Office", "School", "Prison", "Lunapark", "SeasonalEvent", "ContaminatedArea", "Historical" };
+
+    /// <summary>
+    /// Takes out of a map's areaflags.map what older versions of the app marked and DayZ's own maps don't: kinds of land
+    /// (Farm, Hunting, Village, Town) over much of the map (when they are on more than 5% of it), and the flags 2.13.5
+    /// put on every town cell. DayZ Server crashed with "Integer division by zero" on Tuzla's Hunting cells in its
+    /// north-east corner. The loot tiers (values) stay. A file like DayZ's own isn't changed. Returns what was (or with
+    /// fix false, would be) taken out.
+    /// </summary>
+    public static List<string> ThinUsage(string file, string limitsFile, bool fix)
+    {
+        var done = new List<string>();
+        if (ReadLayers(file) is not FlagLayers l) return done;
+        var (usageNames, valueNames) = FlagNames(limitsFile);
+        uint Mask(IEnumerable<string> names, List<string> all) =>
+            names.Select(n => all.IndexOf(n)).Where(k => k is >= 0 and < 32).Aggregate(0u, (a, k) => a | 1u << k);
+        uint land = Mask(LandUsage, usageNames), filled = Mask(FilledUsage, usageNames);
+        uint unique = Mask(new[] { "Unique" }, valueNames), tier4 = Mask(new[] { "Tier4" }, valueNames);
+        long cells = l.Usage.Length, landCells = 0, filledCells = 0;
+        foreach (var c in l.Usage)
         {
-            foreach (var p in prefer)
-                if (names.IndexOf(p) is int k and >= 0 && k < 32 && (all >> k & 1) != 0) return 1u << k;
-            return 0; // every cell
+            if ((c & land) != 0) landCells++;
+            if (filled != 0 && System.Numerics.BitOperations.PopCount(filled) >= 5 && (c & filled) == filled) filledCells++;
         }
-        uint hostU = Host(usageNames, uAll, "Town", "Village", "Industrial", "Farm", "Hunting", "Military");
-        uint hostV = Host(valueNames, vAll, "Tier4", "Tier3", "Tier2", "Tier1");
-        uint orU = addU.Aggregate(0u, (a, k) => a | 1u << k), orV = addV.Aggregate(0u, (a, k) => a | 1u << k);
+        bool thinLand = land != 0 && landCells > cells / 20, unfill = filledCells > 0;
+        if (!thinLand && !unfill) return done;
+        if (thinLand) done.Add($"{string.Join(", ", LandUsage.Where(n => usageNames.Contains(n)))} marked on {100.0 * landCells / cells:0}% of the map");
+        if (unfill) done.Add($"{string.Join(", ", FilledUsage.Where(n => usageNames.Contains(n)))} marked on every town cell");
+        if (!fix) return done;
         for (long i = 0; i < cells; i++)
         {
-            if (orU != 0 && (hostU == 0 || (u[i] & hostU) != 0)) u[i] |= orU;
-            if (orV != 0 && (hostV == 0 || (v[i] & hostV) != 0)) v[i] |= orV;
+            uint c = l.Usage[i];
+            if (unfill && (c & filled) == filled) c &= ~filled;
+            if (thinLand) c &= ~land;
+            l.Usage[i] = c;
         }
-        var tmp = file + ".tmp";
-        using (var bw = new BinaryWriter(new BufferedStream(File.Create(tmp), 1 << 20)))
-        {
-            bw.Write(header);
-            WriteLayer(bw, u, f.UsageBits);
-            WriteLayer(bw, v, f.ValueBits);
-        }
-        File.Move(tmp, file, true);
-        return missing;
+        if (unfill && unique != 0 && tier4 != 0)
+            for (long i = 0; i < cells; i++) if ((l.Value[i] & tier4) != 0) l.Value[i] &= ~unique; // Unique went on every Tier 4 cell
+        WriteLayers(file, l);
+        return done;
     }
 
     /// <summary>Reads one cell of an areaflags.map (for checks): its usage and value bits at a place on the map.</summary>

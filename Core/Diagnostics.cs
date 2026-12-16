@@ -200,17 +200,20 @@ public static class Diagnostics
         if (File.Exists(flags))
         {
             var limits = Path.Combine(missionDir, "cfglimitsdefinition.xml");
-            var nowhere = RealMap.LootTiers.FillMissingFlags(flags, limits, fix: false);
-            var dayzNowhere = baseFlags != null && File.Exists(baseFlags) ? RealMap.LootTiers.FillMissingFlags(baseFlags, limits, fix: false) : null;
-            var theirs = dayzNowhere == null ? "" : dayzNowhere.Count == 0 ? " Chernarus's has every one somewhere." : $" Chernarus's has none of: {string.Join(", ", dayzNowhere)}.";
-            if (nowhere.Count > 0)
-                res.Add(new("w", RealMap.LootTiers.FlagsFile, $"Would crash the server: no part of the map has these loot flags: {string.Join(", ", nowhere)}. \"Repair\" puts them on the town cells.{theirs}"));
-            else res.Add(new("ok", RealMap.LootTiers.FlagsFile, "Every loot flag is somewhere on the map." + theirs));
+            var thin = RealMap.LootTiers.ThinUsage(flags, limits, fix: false);
+            if (thin.Count > 0)
+                res.Add(new("w", RealMap.LootTiers.FlagsFile, $"Would crash the server: it marks loot places DayZ's own maps don't ({string.Join("; ", thin)}). \"Repair\" takes them out; the loot tiers stay."));
+            var nowhere = RealMap.LootTiers.MissingFlags(flags, limits);
+            var dayzNowhere = baseFlags != null && File.Exists(baseFlags) ? RealMap.LootTiers.MissingFlags(baseFlags, limits) : null;
+            res.Add(new("ok", RealMap.LootTiers.FlagsFile, (nowhere.Count == 0 ? "Every loot flag is somewhere on the map." : $"No part of the map has: {string.Join(", ", nowhere)}.") +
+                (dayzNowhere == null ? "" : dayzNowhere.Count == 0 ? " Chernarus's has every one somewhere." : $" Chernarus's has none of: {string.Join(", ", dayzNowhere)}.")));
             if (RealMap.LootTiers.Describe(flags, limits) is string mine)
                 res.Add(new("ok", RealMap.LootTiers.FlagsFile, "This one holds " + mine));
             if (baseFlags != null && File.Exists(baseFlags) && RealMap.LootTiers.Describe(baseFlags, limits) is string dayz)
                 res.Add(new("ok", RealMap.LootTiers.FlagsFile, "Chernarus's holds " + dayz));
         }
+        foreach (var rel in RealMap.MissionWriter.StripBoms(missionDir, fix: false))
+            res.Add(new("w", rel.Replace('/', '\\'), "Starts with 3 hidden bytes (a UTF-8 BOM) that DayZ's own files never start with, which may stop DayZ Server reading it. \"Repair\" takes them out."));
         // the loot setup files a map keeps from Chernarus: where they differ from the server's own
         if (baseMissionDir != null)
             foreach (var name in new[] { "mapgroupproto.xml", "mapclusterproto.xml", "cfglimitsdefinition.xml", "cfglimitsdefinitionuser.xml", "cfgeconomycore.xml" })

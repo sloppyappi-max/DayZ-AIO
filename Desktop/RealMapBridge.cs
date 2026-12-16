@@ -208,7 +208,13 @@ internal sealed partial class Bridge
                 if (samePlace && oldZones != null) zones.Paint = oldZones.Paint;
                 var lootSettings = samePlace && old?.Loot != null ? old.Loot : new LootTiers.Settings();
                 LootTiers.Save(Path.Combine(dir, LootTiers.DataFile), zones);
-                if (baseMission != null && Directory.Exists(baseMission)) log.AddRange(MissionWriter.Write(w, baseMission, missionDir, zones, lootSettings));
+                if (baseMission != null && Directory.Exists(baseMission))
+                {
+                    log.AddRange(MissionWriter.Write(w, baseMission, missionDir, zones, lootSettings));
+                    // the fix Repair map (Debug page) put in and checked: in again
+                    if (CrashFinder.LoadFix(Path.Combine(dir, CrashFinder.FixFile)) is { } fix)
+                        log.AddRange(CrashFinder.ApplyFix(missionDir, baseMission, fix).Select(x => "Repair map's fix: " + x));
+                }
                 else
                 {
                     SafeFiles.DeleteFolder(missionDir);
