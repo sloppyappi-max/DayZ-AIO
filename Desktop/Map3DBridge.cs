@@ -9,12 +9,58 @@ namespace DayZAIO.Desktop;
 
 /// <summary>
 /// The 3D map editor (realmap.edit3d / save3d / reset3d): opens a made map in 3D, saves what was changed into the map's
-/// files, or puts the map back as the map maker made it. The page reads the big files (world.bin, ground.rgb) straight
-/// from the map's editor folder at https://map3d.dayzaio/.
+/// files, or puts the map back as the map maker made it. The page reads the big files (world.bin, ground.rgb) of the
+/// open map's editor folder at https://map3d.dayzaio/, which the app answers itself (like the globe's tiles).
 /// </summary>
 internal sealed partial class Bridge
 {
     private const string EditorHost = "map3d.dayzaio";
+    /// <summary>The editor folder of the map open in 3D: the only folder https://map3d.dayzaio/ serves from.</summary>
+    private volatile string? _editorDir;
+
+    /// <summary>
+    /// Answers the page's requests for the open map's 3D files. A folder mapped to a second host name isn't always
+    /// readable by fetch from the app's page (some WebView2 versions refuse it: "Failed to fetch"), so the app hands
+    /// the files over itself, saying the page may read them. Only world.bin and ground.rgb, only by GET.
+    /// </summary>
+    private void ServeEditorFiles()
+    {
+        _web.AddWebResourceRequestedFilter($"https://{EditorHost}/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        _web.WebResourceRequested += OnEditorFileRequested;
+    }
+
+    private async void OnEditorFileRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs a)
+    {
+        if (!Uri.TryCreate(a.Request.Uri, UriKind.Absolute, out var uri) || !uri.Host.Equals(EditorHost, StringComparison.OrdinalIgnoreCase)) return;
+        var deferral = a.GetDeferral();
+        try
+        {
+            string file = uri.AbsolutePath.TrimStart('/');
+            string? dir = _editorDir;
+            string cors = $"Access-Control-Allow-Origin: https://{MainWindow.Host}\r\nCache-Control: no-store";
+            if (a.Request.Method != "GET")
+                a.Response = _web.Environment.CreateWebResourceResponse(null, 405, "Method Not Allowed", cors);
+            else if (dir == null || !(file.Equals(MapEditor.WorldFile, StringComparison.OrdinalIgnoreCase) || file.Equals(MapEditor.GroundFile, StringComparison.OrdinalIgnoreCase)))
+                a.Response = _web.Environment.CreateWebResourceResponse(null, 404, "Not Found", cors);
+            else
+            {
+                var path = Path.Combine(dir, file);
+                byte[]? body = await Task.Run(() => File.Exists(path) ? File.ReadAllBytes(path) : null);
+                a.Response = body == null
+                    ? _web.Environment.CreateWebResourceResponse(null, 404, "Not Found", cors)
+                    : _web.Environment.CreateWebResourceResponse(new MemoryStream(body, false), 200, "OK", "Content-Type: application/octet-stream\r\n" + cors);
+            }
+        }
+        catch (Exception)
+        {
+            try { a.Response = _web.Environment.CreateWebResourceResponse(null, 500, "Internal Server Error", $"Access-Control-Allow-Origin: https://{MainWindow.Host}\r\nCache-Control: no-store"); }
+            catch (Exception) { /* the window is closing */ }
+        }
+        finally
+        {
+            try { deferral.Complete(); } catch (Exception) { /* gone */ }
+        }
+    }
 
     private async Task<object> OpenEditor(string name)
     {
@@ -66,8 +112,8 @@ internal sealed partial class Bridge
                 notes,
             };
         });
-        // the page fetches the files from the map's editor folder (allowed from the app's own page)
-        _web.SetVirtualHostNameToFolderMapping(EditorHost, MapEditor.EditorDir(dir), CoreWebView2HostResourceAccessKind.Allow);
+        // the page fetches the files from the map's editor folder, which OnEditorFileRequested hands over
+        _editorDir = MapEditor.EditorDir(dir);
         return result;
     }
 

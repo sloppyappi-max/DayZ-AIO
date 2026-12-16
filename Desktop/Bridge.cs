@@ -31,6 +31,7 @@ internal sealed partial class Bridge
         _win = win;
         _web = web;
         _startupFile = startupFile;
+        ServeEditorFiles();
         if (SteamLocator.Detect(_settings, SteamPath())) TrySaveSettings();
     }
 

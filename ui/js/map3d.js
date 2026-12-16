@@ -1504,13 +1504,16 @@
     const info = await ctx.call('realmap.edit3d', { name });
     if (gone()) return false;
     $('.m3-load').textContent = 'Loading the objects and the ground…';
-    const res = await fetch(info.world, { cache: 'no-store' });
+    let res;
+    try { res = await fetch(info.world, { cache: 'no-store' }); } catch (e) {
+      throw new Error('The app couldn\'t hand the map\'s 3D file (world.bin) to this page (' + e.message + '). Close the app, open it again and try once more.');
+    }
     if (!res.ok) throw new Error('The map\'s 3D file could not be read (' + res.status + ').');
     const buf = await res.arrayBuffer();
     let ground = null;
     if (info.ground) {
-      const g = await fetch(info.ground.url, { cache: 'no-store' });
-      if (g.ok) ground = new Uint8Array(await g.arrayBuffer());
+      const g = await fetch(info.ground.url, { cache: 'no-store' }).catch(() => null); // without it, plain ground colours
+      if (g && g.ok) ground = new Uint8Array(await g.arrayBuffer());
       if (ground && ground.length !== info.ground.n * info.ground.n * 3) ground = null;
     }
     if (gone()) return false;
