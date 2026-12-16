@@ -1110,15 +1110,21 @@ public class RealMapTests
         // a wood OpenStreetMap hasn't drawn (300 to 700 by 1700 to 2200), a row of trees along a field (x 1000) and
         // garden trees in the village (every 40 m at z 1200)
         static bool Garden(double x, double z) => x is > 600 and < 1400 && Math.Abs(z - 1200) < 6 && Math.Abs((x - 600) % 40 - 20) < 6;
-        var sat = Picture(proj, (x, z) => x is > 300 and < 700 && z is > 1700 and < 2200 || Math.Abs(x - 1000) < 5 && z is > 300 and < 900 || Garden(x, z));
+        // and a wood inside the farmland (1600 to 2200 by 350 to 850) that OpenStreetMap drew as one big field
+        var sat = Picture(proj, (x, z) => x is > 300 and < 700 && z is > 1700 and < 2200 || Math.Abs(x - 1000) < 5 && z is > 300 and < 900 || Garden(x, z)
+            || x is > 1700 and < 1900 && z is > 450 and < 750);
         Assert.Equal((18, 36, 15), sat.At(500, 1950)!.Value);
         Assert.Equal((48, 60, 33), sat.At(1500, 300)!.Value);
         var o = new RealMapOptions { Name = "Sat", Lat = Lat, Lon = Lon, Size = Size };
         var w = WorldGen.Build(o, Hills(proj), OsmData.Parse(Village(proj), proj), null, default, sat);
         string stats = string.Join(", ", w.Stats.Select(kv => kv.Key + "=" + kv.Value));
-        Assert.InRange(w.Stats.GetValueOrDefault("woods from the satellite picture (ha)"), 15, 21);   // 400 × 500 m = 20 ha
+        Assert.InRange(w.Stats.GetValueOrDefault("woods from the satellite picture (ha)"), 20, 27);   // 400 × 500 m = 20 ha, and 6 ha in the farmland
         Assert.Equal(Cover.Forest, w.CoverAt(500, 1950));
         Assert.NotEqual(Cover.Forest, w.CoverAt(1500, 300));
+        // the wood in the farmland becomes forest; the fields around it stay fields
+        Assert.Equal(Cover.Forest, w.CoverAt(1800, 600));
+        Assert.Equal(Cover.Farm, w.CoverAt(2050, 600));
+        Assert.InRange(w.Stats.GetValueOrDefault("woods from the satellite picture: in farmland (ha)"), 4.5, 6.5);   // 200 × 300 m = 6 ha
         bool Plant(WrpObject x) => DayZModels.KindOf(x.Model) is "conifer" or "leaftree" or "bush";
         Assert.True(w.Objects.Count(x => Plant(x) && x.X is > 320 and < 680 && x.Z is > 1720 and < 2180) > 500, stats);
         // the tree row becomes a strip of wood; the garden trees stay in the village's gardens
@@ -1146,7 +1152,13 @@ public class RealMapTests
         // DayZ refuses long chains of + in one statement ("Formula too complex")
         var code = System.Text.RegularExpressions.Regex.Replace(c, "\"(?:[^\"\\\\]|\\\\.)*\"", "\"\"");
         foreach (var statement in code.Split(';', '{', '}'))
+        {
             Assert.True(statement.Split('+').Length - 1 <= 10, statement);
+            // Enforce works a sum out in the type it's put into: % in a float sum is "Unknown operator '%'", and / divides
+            // as decimals there, so whole-number sums go into an int first
+            if (System.Text.RegularExpressions.Regex.IsMatch(statement, @"^\s*float\s+\w+\s*="))
+                Assert.DoesNotContain("%", statement);
+        }
     }
 
     [Fact]

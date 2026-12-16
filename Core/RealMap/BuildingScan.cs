@@ -186,8 +186,11 @@ public static class BuildingScan
 
         	void SurveyCell(int cell)
         	{
-        		float x0 = (cell % m_Cells) * m_Step;
-        		float z0 = (cell / m_Cells) * m_Step;
+        		// whole numbers first: Enforce works a sum out in the type it's put into, and % is only for whole numbers
+        		int col = cell % m_Cells;
+        		int row = cell / m_Cells;
+        		float x0 = col * m_Step;
+        		float z0 = row * m_Step;
         		array<Object> found = new array<Object>;
         		array<CargoBase> cargo = new array<CargoBase>;
         		GetGame().GetObjectsAtPosition(Vector(x0 + m_Step * 0.5, 0, z0 + m_Step * 0.5), m_Step * 0.71, found, cargo);

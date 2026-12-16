@@ -196,8 +196,10 @@ public static partial class WorldGen
     // ------------------------------------------------------------------ trees from the satellite picture
     /// <summary>
     /// Woods the satellite picture shows where OpenStreetMap has only grass, meadow, scrub or wetland drawn become
-    /// forest (planted with the other forests). The picture is looked at every 3.5 m and smoothed a little, so single
-    /// dark pixels don't make specks of wood.
+    /// forest (planted with the other forests). So do woods inside farmland: OpenStreetMap's farmland is often drawn
+    /// as one big shape over fields and the woods between them. A field of tall green crops can look a little like
+    /// trees, so farmland needs the picture to be surely woods. The picture is looked at every 3.5 m and smoothed a
+    /// little, so single dark pixels don't make specks of wood.
     /// </summary>
     private static void SatelliteWoods(World w, Imagery sat)
     {
@@ -210,11 +212,11 @@ public static partial class WorldGen
             for (int c = 0; c < nb; c++)
                 can[r * nb + c] = (float)sat.Canopy(sg.X(Math.Min(sg.N - 1, c * step + step / 2)), sg.Z(Math.Min(sg.N - 1, r * step + step / 2)));
         });
-        long px = 0;
+        long px = 0, farm = 0;
         object lk = new();
         Parallel.For(0, nb, r =>
         {
-            long mine = 0;
+            long mine = 0, fields = 0;
             for (int c = 0; c < nb; c++)
             {
                 double s = 0; int n = 0;
@@ -225,19 +227,25 @@ public static partial class WorldGen
                         if (rr < 0 || cc < 0 || rr >= nb || cc >= nb) continue;
                         s += can[rr * nb + cc] * (dr == 0 && dc == 0 ? 2 : 1); n += dr == 0 && dc == 0 ? 2 : 1;
                     }
-                if (s / n < 0.5) continue;
+                double mean = s / n;
+                if (mean < 0.5) continue;
                 for (int y = r * step; y < Math.Min(sg.N, (r + 1) * step); y++)
                     for (int x = c * step; x < Math.Min(sg.N, (c + 1) * step); x++)
                     {
                         int i = sg.Index(x, y);
-                        if ((w.Cov[i] & 15) is Cover.Grass or Cover.Meadow or Cover.Scrub or Cover.Wetland && (w.Cov[i] >> 4) == Detail.None)
+                        if ((w.Cov[i] >> 4) != Detail.None) continue;
+                        byte cov = (byte)(w.Cov[i] & 15);
+                        if (cov is Cover.Grass or Cover.Meadow or Cover.Scrub or Cover.Wetland)
                         { w.SetCover(i, Cover.Forest); mine++; }
+                        else if (cov == Cover.Farm && mean >= 0.75)
+                        { w.SetCover(i, Cover.Forest); mine++; fields++; }
                     }
             }
-            lock (lk) px += mine;
+            lock (lk) { px += mine; farm += fields; }
         });
-        double ha = px * w.L.SatRes * w.L.SatRes / 10_000;
+        double ha = px * w.L.SatRes * w.L.SatRes / 10_000, fha = farm * w.L.SatRes * w.L.SatRes / 10_000;
         if (ha >= 0.1) w.Stats["woods from the satellite picture (ha)"] = Math.Round(ha, 1);
+        if (fha >= 0.1) w.Stats["woods from the satellite picture: in farmland (ha)"] = Math.Round(fha, 1);
     }
 
     /// <summary>

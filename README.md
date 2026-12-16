@@ -87,7 +87,7 @@ a new one from a real place) and **Finish** (build and test).
    along streets OpenStreetMap has no houses drawn on; yards like Bohemia's (the fences, sheds, wood piles, wrecks,
    bins and garden trees Bohemia put around the same building on its own maps); which maps' buildings and trees to
    use (Livonia, Sakhal and Nasdara's Takistan style, besides Chernarus); trees where the satellite picture shows
-   them (woods OpenStreetMap hasn't drawn, tree rows, gardens and river banks: the picture is Sentinel-2 cloudless by
+   them (woods OpenStreetMap hasn't drawn, also inside its big farmland shapes, tree rows, gardens and river banks: the picture is Sentinel-2 cloudless by
    EOX, about 7 to 10 m a pixel, and woods show dark green in it); street lamps along town streets and the bus stops,
    benches, playgrounds, fuel pumps and bins OpenStreetMap has; pavements, concrete forecourts and driveways; the
    ground's real colours from the same satellite picture (brown fields, dry meadows and green ones where they really
