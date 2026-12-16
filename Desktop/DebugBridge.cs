@@ -210,9 +210,11 @@ internal sealed partial class Bridge
             var allRuns = result.Runs.ToList();
             var summary = result.Summary;
             // the loot tiers file: which of its flags, and where on the map
-            if (result.Cause.Count == 1 && result.Cause[0].Key == "areaflags")
+            if (result.Cause.Any(p => p.Key == "areaflags"))
             {
-                var deep = await FlagsSearch(server, name, mapMission, vanilla, world, () => done, d => { done = d; }, () => guess, g => { guess = g; }, ct);
+                // with Chernarus's copies of the other files that crash it, so only the loot tiers' own cause is left
+                var others = result.Cause.Where(p => p.Key != "areaflags").ToList();
+                var deep = await FlagsSearch(server, name, mapMission, vanilla, world, others, () => done, d => { done = d; }, () => guess, g => { guess = g; }, ct);
                 if (deep != null) { allRuns.AddRange(deep.Runs); summary += " " + deep.Summary; }
             }
             FindProgress(1, "Done");
@@ -240,7 +242,7 @@ internal sealed partial class Bridge
     /// mission with Chernarus's loot tiers file, some of whose flags are the map's own. Null when the files can't be mixed.
     /// </summary>
     private async Task<CrashFinder.FlagResult?> FlagsSearch(string server, string name, string mapMission, string vanilla, string world,
-        Func<int> getDone, Action<int> setDone, Func<int> getGuess, Action<int> setGuess, CancellationToken ct)
+        IReadOnlyList<CrashFinder.Part> others, Func<int> getDone, Action<int> setDone, Func<int> getGuess, Action<int> setGuess, CancellationToken ct)
     {
         var limits = Path.Combine(mapMission, "cfglimitsdefinition.xml");
         var (ours, theirs) = await Task.Run(() =>
@@ -262,7 +264,7 @@ internal sealed partial class Bridge
         return await CrashFinder.SearchFlags(ours, theirs, usageNames, valueNames, async (trial, label) =>
         {
             int done = getDone();
-            var r = await CrashRun(server, name, mapMission, vanilla, world, Array.Empty<CrashFinder.Part>(),
+            var r = await CrashRun(server, name, mapMission, vanilla, world, others,
                 f => FindProgress((done + f) / getGuess(), $"Try {done + 1}: {label}. " + (f < 0.05 ? "Getting it ready…" : "Waiting for DayZ Server…")), ct,
                 dir => CrashFinder.MixFlags(ours, theirs, trial, Path.Combine(dir, LootTiers.FlagsFile)));
             setDone(done + 1);

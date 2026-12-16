@@ -43,6 +43,20 @@ public class DiagnosticsTests
     }
 
     [Fact]
+    public void SaysWhereALootFileDiffersFromDayZs()
+    {
+        using var t = new TempDir();
+        string a = Path.Combine(t.Path, "a.xml"), b = Path.Combine(t.Path, "b.xml");
+        File.WriteAllText(a, "<prototype>\n  <defaults>\n\t<x/>\n  </defaults>\n<group name=\"Land_A\"/>\n</prototype>\n");
+        File.WriteAllText(b, "<prototype>\n<defaults>\n<x/>\n<y/>\n</defaults>\n\n</prototype>\n");
+        var d = Diagnostics.CompareLines(a, b);
+        Assert.Contains("1 lines only here, 1 only in Chernarus's", d);
+        Assert.Contains("5: <group name=\"Land_A\"/>", d);
+        Assert.Contains("4: <y/>", d);
+        Assert.Equal("The same as Chernarus's.", Diagnostics.CompareLines(a, a));
+    }
+
+    [Fact]
     public void KeepsAListOfTheAppsErrors()
     {
         using var t = new TempDir();

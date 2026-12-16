@@ -41,9 +41,15 @@ public class CrashFinderTests
         Assert.Equal(2, always.Runs.Count);
         Assert.Contains("terrain mod", always.Summary);
 
-        var two = await CrashFinder.Search(CrashFinder.Parts, CrashesWith("areaflags", "spawns"));
-        Assert.Empty(two.Cause);
-        Assert.Contains("more than one", two.Summary);
+        // two files together (like the loot tiers and the loot spots): both found, with no try made twice
+        foreach (var pair in new[] { ("areaflags", "proto"), ("areaflags", "spawns"), ("pos", "gas"), ("proto", "events") })
+        {
+            var two = await CrashFinder.Search(CrashFinder.Parts, CrashesWith(pair.Item1, pair.Item2));
+            Assert.Equal(new[] { pair.Item1, pair.Item2 }.OrderBy(k => k), two.Cause.Select(p => p.Key).OrderBy(k => k));
+            Assert.Contains("2 of the map's files together", two.Summary);
+            Assert.Equal(two.Runs.Count, two.Runs.Select(r => string.Join(",", r.Swapped.OrderBy(k => k))).Distinct().Count());
+            Assert.True(two.Runs.Count <= 16, $"{two.Runs.Count} tries");
+        }
     }
 
     private static LootTiers.FlagLayers Layers(int w, Func<int, int, uint> usage, Func<int, int, uint> value)

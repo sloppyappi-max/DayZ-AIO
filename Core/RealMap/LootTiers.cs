@@ -594,6 +594,29 @@ public static class LootTiers
         File.Move(tmp, file, true);
     }
 
+    /// <summary>
+    /// What an areaflags.map holds, in a line for the report: the share of the map with each value and usage flag, the
+    /// most common sets of values in a cell, and the cells with none. Null when it can't be read.
+    /// </summary>
+    public static string? Describe(string file, string limitsFile)
+    {
+        if (ReadLayers(file) is not FlagLayers l) return null;
+        var (un, vn) = FlagNames(limitsFile);
+        double n = l.Usage.Length;
+        string Pct(long k) => $"{100 * k / n:0.##}%";
+        string Name(IReadOnlyList<string> names, int b) => b < names.Count ? names[b] : "bit " + b;
+        string Bits(uint[] layer, int bits, IReadOnlyList<string> names)
+        {
+            var count = new long[bits];
+            long none = 0;
+            foreach (var c in layer) { if (c == 0) none++; for (int b = 0; b < bits; b++) if ((c >> b & 1) != 0) count[b]++; }
+            return string.Join(", ", Enumerable.Range(0, bits).Where(b => count[b] > 0).Select(b => $"{Name(names, b)} {Pct(count[b])}")) + $", none {Pct(none)}";
+        }
+        var sets = l.Value.GroupBy(c => c).Select(g => (Set: g.Key, N: g.LongCount())).OrderByDescending(x => x.N).Take(8)
+            .Select(x => $"{(x.Set == 0 ? "none" : string.Join("+", Enumerable.Range(0, 32).Where(b => (x.Set >> b & 1) != 0).Select(b => Name(vn, b))))} {Pct(x.N)}");
+        return $"values: {Bits(l.Value, l.Format.ValueBits, vn)}; most common value sets: {string.Join(", ", sets)}; places: {Bits(l.Usage, l.Format.UsageBits, un)}.";
+    }
+
     /// <summary>How many cells of an areaflags.map have each usage and each value flag (by bit), or null when it can't be read.</summary>
     public static (long[] Usage, long[] Value)? CountFlags(string file)
     {

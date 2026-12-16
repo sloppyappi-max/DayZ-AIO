@@ -151,26 +151,47 @@ public static class CrashFinder
         if (all == Outcome.TooLong) return new Result(new(), runs, tooLong);
         if (all == Outcome.Crashed)
             return new Result(new(), runs, "It still crashes with Chernarus's files, so the cause isn't in the mission's files: it is in the map itself (its terrain mod) or in DayZ Server. Copy the report from the Debug page and send it.");
+        // what each set of swapped parts did, so no set is tried twice
+        var known = new Dictionary<string, Outcome>();
+        string Key(IEnumerable<Part> l) => string.Join(",", l.Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal));
+        known[Key(parts)] = Outcome.Loaded;
+        async Task<Outcome> TryOnce(List<Part> swap, string label)
+        {
+            if (known.TryGetValue(Key(swap), out var o)) return o;
+            return known[Key(swap)] = await Try(swap, label);
+        }
         var c = parts.ToList();
-        bool tested = true; // whether c on its own was seen to load
+        var loaded = parts.ToList(); // the smallest set seen to load
         int step = 0;
         while (c.Count > 1)
         {
             var a = c.Take(c.Count / 2).ToList();
             var b = c.Skip(c.Count / 2).ToList();
-            var o = await Try(a, $"Step {++step}: with Chernarus's {Short(a)}");
+            var o = await TryOnce(a, $"Step {++step}: with Chernarus's {Short(a)}");
             if (o == Outcome.TooLong) return new Result(new(), runs, tooLong);
-            if (o == Outcome.Loaded) { c = a; tested = true; }
-            else { c = b; tested = false; } // the rest, then: it loaded with all of c
+            if (o == Outcome.Loaded) { c = a; loaded = a; }
+            else c = b; // the rest, then (if one part does it): it loaded with all of c
         }
-        if (!tested)
+        if (Key(c) != Key(loaded))
         {
-            var o = await Try(c, $"Check: with only Chernarus's {Short(c)}");
+            var o = await TryOnce(c, $"Check: with only Chernarus's {Short(c)}");
             if (o == Outcome.TooLong) return new Result(new(), runs, tooLong);
-            if (o != Outcome.Loaded)
-                return new Result(new(), runs, "It crashes unless more than one of the map's files is swapped, so no single file was found. Copy the report from the Debug page and send it: the runs below help.");
+            if (o == Outcome.Loaded) loaded = c;
         }
-        return new Result(c, runs, $"Found it: DayZ Server crashes because of {Titles(c)}. With Chernarus's instead, it loads.");
+        // the fewest parts that must be Chernarus's for it to load: each one of the set it loaded with that it still
+        // loads without goes
+        foreach (var p in loaded.ToList())
+        {
+            if (loaded.Count == 1) break;
+            var without = loaded.Where(x => x != p).ToList();
+            var o = await TryOnce(without, $"Check: with Chernarus's {Short(without)}, not its {Short(new[] { p })}");
+            if (o == Outcome.TooLong) return new Result(new(), runs, tooLong);
+            if (o == Outcome.Loaded) loaded = without;
+        }
+        if (loaded.Count == 1)
+            return new Result(loaded, runs, $"Found it: DayZ Server crashes because of {Titles(loaded)}. With Chernarus's instead, it loads.");
+        return new Result(loaded, runs, $"Found it: DayZ Server crashes because of {loaded.Count} of the map's files together: {Titles(loaded)}. " +
+            "With Chernarus's instead of only one of them it still crashes; with Chernarus's instead of all of them, it loads.");
     }
 
     // ------------------------------------------------------------------ inside the loot tiers file

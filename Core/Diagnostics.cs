@@ -206,7 +206,18 @@ public static class Diagnostics
             if (nowhere.Count > 0)
                 res.Add(new("w", RealMap.LootTiers.FlagsFile, $"Would crash the server: no part of the map has these loot flags: {string.Join(", ", nowhere)}. \"Repair\" puts them on the town cells.{theirs}"));
             else res.Add(new("ok", RealMap.LootTiers.FlagsFile, "Every loot flag is somewhere on the map." + theirs));
+            if (RealMap.LootTiers.Describe(flags, limits) is string mine)
+                res.Add(new("ok", RealMap.LootTiers.FlagsFile, "This one holds " + mine));
+            if (baseFlags != null && File.Exists(baseFlags) && RealMap.LootTiers.Describe(baseFlags, limits) is string dayz)
+                res.Add(new("ok", RealMap.LootTiers.FlagsFile, "Chernarus's holds " + dayz));
         }
+        // the loot setup files a map keeps from Chernarus: where they differ from the server's own
+        if (baseMissionDir != null)
+            foreach (var name in new[] { "mapgroupproto.xml", "mapclusterproto.xml", "cfglimitsdefinition.xml", "cfglimitsdefinitionuser.xml", "cfgeconomycore.xml" })
+            {
+                string a = Path.Combine(missionDir, name), b = Path.Combine(baseMissionDir, name);
+                if (File.Exists(a) && File.Exists(b)) res.Add(new("ok", name, CompareLines(a, b)));
+            }
 
         // what the repair would change, on a copy
         var tmp = Path.Combine(Path.GetTempPath(), "dzaio_check_" + Guid.NewGuid().ToString("N")[..8]);
@@ -227,6 +238,36 @@ public static class Diagnostics
 
         if (!res.Any(r => r.Kind != "ok")) res.Add(new("ok", "", $"All {files} files read fine, and nothing in the loot setup is known to crash the server."));
         return res;
+    }
+
+    /// <summary>
+    /// How a text file differs from DayZ's copy, line by line (spaces at the ends and empty lines don't count): the lines
+    /// only in it, with their line numbers, and the lines only in DayZ's, at most 25 of each.
+    /// </summary>
+    public static string CompareLines(string file, string dayz, int most = 25)
+    {
+        try
+        {
+            var mine = File.ReadAllLines(file).Select((l, i) => (Line: l.Trim(), No: i + 1)).Where(x => x.Line.Length > 0).ToList();
+            var theirs = File.ReadAllLines(dayz).Select((l, i) => (Line: l.Trim(), No: i + 1)).Where(x => x.Line.Length > 0).ToList();
+            List<(string Line, int No)> Only(List<(string Line, int No)> a, List<(string Line, int No)> b)
+            {
+                var left = b.GroupBy(x => x.Line, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+                var l = new List<(string, int)>();
+                foreach (var x in a)
+                    if (left.TryGetValue(x.Line, out var k) && k > 0) left[x.Line] = k - 1;
+                    else l.Add(x);
+                return l;
+            }
+            var here = Only(mine, theirs);
+            var there = Only(theirs, mine);
+            if (here.Count == 0 && there.Count == 0) return "The same as Chernarus's.";
+            static string Cut(string t) => t.Length > 160 ? t[..160] + "…" : t;
+            string List(List<(string Line, int No)> l) => string.Join(" | ", l.Take(most).Select(x => $"{x.No}: {Cut(x.Line)}")) + (l.Count > most ? $" | … {l.Count - most} more" : "");
+            return $"Differs from Chernarus's: {here.Count} lines only here, {there.Count} only in Chernarus's." +
+                (here.Count > 0 ? " Only here: " + List(here) + "." : "") + (there.Count > 0 ? " Only in Chernarus's: " + List(there) + "." : "");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return "Couldn't compare it with Chernarus's: " + e.Message; }
     }
 
     /// <summary>The mission's own files, without the saved world (storage_*).</summary>
